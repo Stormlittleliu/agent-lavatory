@@ -1,16 +1,23 @@
 {
-  "name": "project-docs-mcp",
-  "version": "0.1.0",
+  "name": "mcp-agent-lavatory",
+  "version": "0.2.0",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "bin": {
-    "project-docs-mcp": "server.mjs"
+    "mcp-agent-lavatory": "launcher.mjs",
+    "lavatory": "cli.mjs"
   },
   "files": [
     "server.mjs",
+    "launcher.mjs",
+    "project.mjs",
     "store.mjs",
+    "patch.mjs",
+    "cli.mjs",
+    "build-dsh.mjs",
+    "dsh",
     "README.md"
   ],
   "scripts": {

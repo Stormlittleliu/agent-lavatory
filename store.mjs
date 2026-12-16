@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { preferredEnvValue, resolveDefaultDataDir } from './project.mjs';
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 const TITLE_MAX = 160;
@@ -10,6 +10,19 @@ const BODY_MAX = 100000;
 const SOURCE_MAX = 200;
 const BUSY_TIMEOUT_MS = 10000;
 const DB_FILE = 'docs.sqlite';
+const SCOPES_MAX = 12;
+const SUMMARY_MAX_CODE_POINTS = 120;
+const KINDS = Object.freeze([
+  'note',
+  'decision',
+  'contract',
+  'plan',
+  'handoff',
+  'investigation',
+  'report',
+]);
+const KIND_SET = new Set(KINDS);
+const KIND_SQL_LIST = KINDS.map((kind) => `'${kind}'`).join(', ');
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -17,6 +30,10 @@ function isPlainObject(value) {
 
 function isValidName(value) {
   return typeof value === 'string' && NAME_RE.test(value);
+}
+
+function isValidKind(value) {
+  return typeof value === 'string' && KIND_SET.has(value);
 }
 
 function hasForbiddenText(value) {
@@ -57,6 +74,66 @@ function archivedFailure(currentVersion) {
   return { ok: false, code: 'ARCHIVED', current_version: currentVersion };
 }
 
+function normalizeScopes(value) {
+  if (!Array.isArray(value) || value.length > SCOPES_MAX) {
+    return null;
+  }
+  const seen = new Set();
+  const scopes = [];
+  for (const scope of value) {
+    if (!isValidName(scope) || seen.has(scope)) {
+      return null;
+    }
+    seen.add(scope);
+    scopes.push(scope);
+  }
+  return scopes;
+}
+
+function parseScopes(value) {
+  if (Array.isArray(value)) {
+    return value.filter((scope) => typeof scope === 'string');
+  }
+  if (typeof value !== 'string') {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value);
+    if (!Array.isArray(parsed) || parsed.some((scope) => typeof scope !== 'string')) {
+      return [];
+    }
+    return parsed;
+  } catch {
+    return [];
+  }
+}
+
+function sameScopes(left, right) {
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function summarize(body) {
+  const normalized = body.replace(/\s+/g, ' ').trim();
+  let summary = '';
+  let codePoints = 0;
+  for (const character of normalized) {
+    if (codePoints >= SUMMARY_MAX_CODE_POINTS) {
+      break;
+    }
+    summary += character;
+    codePoints += 1;
+  }
+  return summary;
+}
+
 function toDoc(row) {
   return {
     id: row.id,
@@ -64,6 +141,8 @@ function toDoc(row) {
     title: row.title,
     body: row.body,
     source: row.source,
+    kind: row.kind,
+    scopes: parseScopes(row.scopes),
     version: row.version,
     status: row.status,
     updated_at: row.updated_at,
@@ -76,10 +155,12 @@ function toListItem(row) {
     key: row.key,
     title: row.title,
     source: row.source,
+    kind: row.kind,
+    scopes: parseScopes(row.scopes),
     version: row.version,
     status: row.status,
     updated_at: row.updated_at,
-    summary: row.body.replace(/\s+/g, ' ').trim().slice(0, 120),
+    summary: summarize(row.body),
   };
 }
 
@@ -92,7 +173,7 @@ function nextTimestamp(previous) {
   return new Date(now).toISOString();
 }
 
-const SCHEMA_SQL = `
+const CREATE_DOCS_SQL = `
 CREATE TABLE IF NOT EXISTS docs (
   project TEXT NOT NULL,
   [key] TEXT NOT NULL,
@@ -103,22 +184,54 @@ CREATE TABLE IF NOT EXISTS docs (
   source TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('active', 'superseded', 'archived')),
   updated_at TEXT NOT NULL,
-  PRIMARY KEY (project, [key], version)
+  kind TEXT NOT NULL DEFAULT 'note' CHECK (kind IN (${KIND_SQL_LIST})),
+  scopes TEXT NOT NULL DEFAULT '[]'
 );
+`;
+
+const INDEX_SQL = `
 CREATE INDEX IF NOT EXISTS idx_docs_project_status_key
   ON docs (project, status, [key]);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_docs_one_active
   ON docs (project, [key]) WHERE status = 'active';
 `;
 
+function ensureSchema(db) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(CREATE_DOCS_SQL);
+    const columns = new Set(
+      db.prepare('PRAGMA table_info(docs)').all().map((row) => row.name),
+    );
+    if (!columns.has('kind')) {
+      db.exec(
+        `ALTER TABLE docs ADD COLUMN kind TEXT NOT NULL DEFAULT 'note' CHECK (kind IN (${KIND_SQL_LIST}))`,
+      );
+    }
+    if (!columns.has('scopes')) {
+      db.exec(`ALTER TABLE docs ADD COLUMN scopes TEXT NOT NULL DEFAULT '[]'`);
+    }
+    db.exec(INDEX_SQL);
+    db.exec('COMMIT');
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+    }
+    throw error;
+  }
+}
+
 export function openStore(options = {}) {
   if (!isPlainObject(options)) {
     throw new TypeError('openStore requires an options object');
   }
 
-  const project = options.project !== undefined ? options.project : process.env.PROJECT_DOCS_PROJECT;
+  const project = options.project !== undefined
+    ? options.project
+    : preferredEnvValue(process.env, 'LAVATORY_PROJECT', 'PROJECT_DOCS_PROJECT');
   if (!isValidName(project)) {
-    throw new Error('PROJECT_DOCS_PROJECT is required and must match lowercase ASCII [a-z0-9][a-z0-9._-]{0,79}');
+    throw new Error('LAVATORY_PROJECT is required and must match lowercase ASCII [a-z0-9][a-z0-9._-]{0,79}');
   }
 
   let dataDir;
@@ -128,18 +241,14 @@ export function openStore(options = {}) {
     }
     dataDir = path.normalize(options.dataDir);
   } else {
-    const envHome = process.env.PROJECT_DOCS_HOME;
-    if (typeof envHome === 'string' && envHome.length > 0) {
+    const envHome = preferredEnvValue(process.env, 'LAVATORY_HOME', 'PROJECT_DOCS_HOME');
+    if (envHome !== undefined) {
       if (!path.isAbsolute(envHome)) {
-        throw new Error('PROJECT_DOCS_HOME must be an absolute path');
+        throw new Error('LAVATORY_HOME must be an absolute path');
       }
       dataDir = path.normalize(envHome);
     } else {
-      const home = os.homedir();
-      if (typeof home !== 'string' || home.length === 0 || !path.isAbsolute(home)) {
-        throw new Error('Unable to determine an absolute home directory');
-      }
-      dataDir = path.join(home, '.project-docs-mcp');
+      dataDir = resolveDefaultDataDir();
     }
   }
 
@@ -150,7 +259,7 @@ export function openStore(options = {}) {
   try {
     db = new DatabaseSync(dbPath);
     db.exec('PRAGMA busy_timeout = ' + BUSY_TIMEOUT_MS + ';');
-    db.exec(SCHEMA_SQL);
+    ensureSchema(db);
   } catch (error) {
     if (db) {
       try {
@@ -162,13 +271,13 @@ export function openStore(options = {}) {
   }
 
   const stmtActive = db.prepare(`
-    SELECT id, [key], title, body, source, version, status, updated_at
+    SELECT id, [key], title, body, source, kind, scopes, version, status, updated_at
     FROM docs
     WHERE project = ? AND [key] = ? AND status = 'active'
     LIMIT 1
   `);
   const stmtByVersion = db.prepare(`
-    SELECT id, [key], title, body, source, version, status, updated_at
+    SELECT id, [key], title, body, source, kind, scopes, version, status, updated_at
     FROM docs
     WHERE project = ? AND [key] = ? AND version = ?
     LIMIT 1
@@ -181,8 +290,8 @@ export function openStore(options = {}) {
     LIMIT 1
   `);
   const stmtInsert = db.prepare(`
-    INSERT INTO docs (project, [key], version, id, title, body, source, status, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)
+    INSERT INTO docs (project, [key], version, id, title, body, source, kind, scopes, status, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
   `);
   const stmtSupersede = db.prepare(`
     UPDATE docs
@@ -194,31 +303,33 @@ export function openStore(options = {}) {
     SET status = 'archived', updated_at = ?
     WHERE project = ? AND [key] = ? AND version = ? AND status = 'active'
   `);
-  const stmtCountAll = db.prepare(`
+  const stmtCountFiltered = db.prepare(`
     SELECT COUNT(*) AS total
     FROM docs
     WHERE project = ? AND status = 'active'
+      AND (? IS NULL OR kind = ?)
+      AND (? IS NULL OR EXISTS (
+        SELECT 1 FROM json_each(docs.scopes) AS scope_item WHERE scope_item.value = ?
+      ))
+      AND (? = '' OR instr([key], ?) > 0 OR instr(title, ?) > 0 OR instr(body, ?) > 0)
   `);
-  const stmtListAll = db.prepare(`
-    SELECT id, [key], title, body, source, version, status, updated_at
+  const stmtListFiltered = db.prepare(`
+    SELECT id, [key], title, body, source, kind, scopes, version, status, updated_at
     FROM docs
     WHERE project = ? AND status = 'active'
+      AND (? IS NULL OR kind = ?)
+      AND (? IS NULL OR EXISTS (
+        SELECT 1 FROM json_each(docs.scopes) AS scope_item WHERE scope_item.value = ?
+      ))
+      AND (? = '' OR instr([key], ?) > 0 OR instr(title, ?) > 0 OR instr(body, ?) > 0)
     ORDER BY [key] ASC
     LIMIT ? OFFSET ?
   `);
-  const stmtCountQuery = db.prepare(`
-    SELECT COUNT(*) AS total
+  const stmtSnapshot = db.prepare(`
+    SELECT id, [key], title, body, source, kind, scopes, version, status, updated_at
     FROM docs
     WHERE project = ? AND status = 'active'
-      AND (instr([key], ?) > 0 OR instr(title, ?) > 0 OR instr(body, ?) > 0)
-  `);
-  const stmtListQuery = db.prepare(`
-    SELECT id, [key], title, body, source, version, status, updated_at
-    FROM docs
-    WHERE project = ? AND status = 'active'
-      AND (instr([key], ?) > 0 OR instr(title, ?) > 0 OR instr(body, ?) > 0)
     ORDER BY [key] ASC
-    LIMIT ? OFFSET ?
   `);
 
   let closed = false;
@@ -257,7 +368,7 @@ export function openStore(options = {}) {
     if (closed || !isPlainObject(args)) {
       return invalidInput();
     }
-    const { key, title, body, source, expected_version } = args;
+    const { key, title, body, source, expected_version, kind, scopes } = args;
     if (!isValidName(key)) {
       return invalidInput();
     }
@@ -292,6 +403,23 @@ export function openStore(options = {}) {
       return invalidInput();
     }
 
+    let requestedKind;
+    if (kind !== undefined) {
+      if (!isValidKind(kind)) {
+        return invalidInput();
+      }
+      requestedKind = kind;
+    }
+
+    let requestedScopes;
+    if (scopes !== undefined) {
+      const normalized = normalizeScopes(scopes);
+      if (normalized === null) {
+        return invalidInput();
+      }
+      requestedScopes = normalized;
+    }
+
     return inImmediateTransaction(() => {
       const active = stmtActive.get(project, key);
       if (!active) {
@@ -303,17 +431,32 @@ export function openStore(options = {}) {
           return versionConflict(0);
         }
         const now = new Date().toISOString();
+        const nextKind = requestedKind === undefined ? 'note' : requestedKind;
+        const nextScopes = requestedScopes === undefined ? [] : requestedScopes;
         const doc = {
           id: randomUUID(),
           key,
           title,
           body,
           source,
+          kind: nextKind,
+          scopes: nextScopes,
           version: 1,
           status: 'active',
           updated_at: now,
         };
-        stmtInsert.run(project, key, 1, doc.id, title, body, source, now);
+        stmtInsert.run(
+          project,
+          key,
+          1,
+          doc.id,
+          title,
+          body,
+          source,
+          nextKind,
+          JSON.stringify(nextScopes),
+          now,
+        );
         return { ok: true, doc };
       }
 
@@ -321,14 +464,34 @@ export function openStore(options = {}) {
         return versionConflict(active.version);
       }
 
-      if (active.title === title && active.body === body) {
+      const activeScopes = parseScopes(active.scopes);
+      const nextKind = requestedKind === undefined ? active.kind : requestedKind;
+      const nextScopes = requestedScopes === undefined ? activeScopes : requestedScopes;
+
+      if (
+        active.title === title &&
+        active.body === body &&
+        active.kind === nextKind &&
+        sameScopes(activeScopes, nextScopes)
+      ) {
         return { ok: true, doc: toDoc(active) };
       }
 
       const now = nextTimestamp(active.updated_at);
       const nextVersion = active.version + 1;
       stmtSupersede.run(project, key);
-      stmtInsert.run(project, key, nextVersion, active.id, title, body, source, now);
+      stmtInsert.run(
+        project,
+        key,
+        nextVersion,
+        active.id,
+        title,
+        body,
+        source,
+        nextKind,
+        JSON.stringify(nextScopes),
+        now,
+      );
       return {
         ok: true,
         doc: {
@@ -337,6 +500,8 @@ export function openStore(options = {}) {
           title,
           body,
           source,
+          kind: nextKind,
+          scopes: nextScopes,
           version: nextVersion,
           status: 'active',
           updated_at: now,
@@ -379,8 +544,14 @@ export function openStore(options = {}) {
     if (closed || !isPlainObject(args)) {
       return invalidInput();
     }
-    const { query, offset, limit } = args;
+    const { query, offset, limit, kind, scope } = args;
     if (query !== undefined && (typeof query !== 'string' || hasForbiddenText(query))) {
+      return invalidInput();
+    }
+    if (kind !== undefined && !isValidKind(kind)) {
+      return invalidInput();
+    }
+    if (scope !== undefined && !isValidName(scope)) {
       return invalidInput();
     }
     let actualOffset = 0;
@@ -398,14 +569,24 @@ export function openStore(options = {}) {
       actualLimit = limit;
     }
 
-    const hasQuery = typeof query === 'string' && query.length > 0;
+    const queryText = typeof query === 'string' ? query : '';
+    const kindParam = kind === undefined ? null : kind;
+    const scopeParam = scope === undefined ? null : scope;
+    const filterParams = [
+      project,
+      kindParam,
+      kindParam,
+      scopeParam,
+      scopeParam,
+      queryText,
+      queryText,
+      queryText,
+      queryText,
+    ];
+
     return inReadTransaction(() => {
-      const totalRow = hasQuery
-        ? stmtCountQuery.get(project, query, query, query)
-        : stmtCountAll.get(project);
-      const rows = hasQuery
-        ? stmtListQuery.all(project, query, query, query, actualLimit, actualOffset)
-        : stmtListAll.all(project, actualLimit, actualOffset);
+      const totalRow = stmtCountFiltered.get(...filterParams);
+      const rows = stmtListFiltered.all(...filterParams, actualLimit, actualOffset);
       return {
         ok: true,
         total: Number(totalRow.total),
@@ -447,6 +628,13 @@ export function openStore(options = {}) {
     });
   }
 
+  function snapshot() {
+    if (closed) {
+      throw new Error('Store is closed');
+    }
+    return inReadTransaction(() => stmtSnapshot.all(project).map((row) => toDoc(row)));
+  }
+
   function close() {
     if (closed) {
       return;
@@ -460,6 +648,7 @@ export function openStore(options = {}) {
     doc_read,
     doc_list,
     doc_archive,
+    snapshot,
     close,
   };
 }

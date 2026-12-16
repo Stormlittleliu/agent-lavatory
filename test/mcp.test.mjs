@@ -9,18 +9,20 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-const ENV_SERVER_BIN = process.env.PROJECT_DOCS_TEST_BIN?.trim();
+const ENV_SERVER_BIN = (process.env.LAVATORY_TEST_BIN || process.env.PROJECT_DOCS_TEST_BIN)?.trim();
 const SERVER_PATH = ENV_SERVER_BIN
   ? (isAbsolute(ENV_SERVER_BIN) ? ENV_SERVER_BIN : resolve(ENV_SERVER_BIN))
   : fileURLToPath(new URL('../server.mjs', import.meta.url));
 
-const TOOL_NAMES = ['doc_archive', 'doc_list', 'doc_read', 'doc_save'];
-const DOC_FIELDS = ['id', 'key', 'title', 'body', 'source', 'version', 'status', 'updated_at'];
+const TOOL_NAMES = ['doc_archive', 'doc_list', 'doc_patch', 'doc_read', 'doc_save'];
+const DOC_FIELDS = ['id', 'key', 'title', 'body', 'source', 'kind', 'scopes', 'version', 'status', 'updated_at'];
 const LIST_ITEM_FIELDS = DOC_FIELDS.filter((field) => field !== 'body');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_TIMESTAMP_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const VALID_STATUSES = new Set(['active', 'superseded', 'archived']);
+const VALID_KINDS = new Set(['note', 'decision', 'contract', 'plan', 'handoff', 'investigation', 'report']);
+const IDENTIFIER_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 
 function preview(value) {
   let text;
@@ -47,6 +49,14 @@ function assertDocShape(doc, expected = {}, label = 'doc') {
   assert.ok(doc.body.length > 0, `${label}: body must not be empty`);
   assert.equal(typeof doc.source, 'string', `${label}: source must be a string`);
   assert.ok(doc.source.length > 0, `${label}: source must not be empty`);
+  assert.ok(VALID_KINDS.has(doc.kind), `${label}: unexpected kind ${preview(doc.kind)}`);
+  assert.ok(Array.isArray(doc.scopes), `${label}: scopes must be an array`);
+  assert.ok(doc.scopes.length <= 12, `${label}: scopes must contain at most 12 tags`);
+  assert.equal(new Set(doc.scopes).size, doc.scopes.length, `${label}: scopes must be unique`);
+  for (const scope of doc.scopes) {
+    assert.equal(typeof scope, 'string', `${label}: each scope must be a string`);
+    assert.match(scope, IDENTIFIER_RE, `${label}: scope ${preview(scope)} must match the key pattern`);
+  }
   assert.ok(Number.isInteger(doc.version) && doc.version >= 1, `${label}: version must be a positive integer`);
   assert.ok(VALID_STATUSES.has(doc.status), `${label}: unexpected status ${preview(doc.status)}`);
   assert.equal(typeof doc.updated_at, 'string', `${label}: updated_at must be a string`);
@@ -182,7 +192,7 @@ function itemKeys(listPayload) {
 }
 
 async function createWorkspace(t) {
-  const root = await mkdtemp(join(tmpdir(), 'project-docs-mcp-test-'));
+  const root = await mkdtemp(join(tmpdir(), 'mcp-agent-lavatory-test-'));
   const cwd = join(root, 'project');
   const dataDir = join(root, 'data');
   await mkdir(cwd, { recursive: true });
@@ -207,7 +217,7 @@ async function createWorkspace(t) {
 
     if (!existsSync(SERVER_PATH)) {
       throw new Error(
-        `MCP server entrypoint not found: ${SERVER_PATH}. Set PROJECT_DOCS_TEST_BIN to an installed absolute server.mjs path.`
+        `MCP server entrypoint not found: ${SERVER_PATH}. Set LAVATORY_TEST_BIN (or legacy PROJECT_DOCS_TEST_BIN) to an installed absolute server.mjs path.`
       );
     }
 
@@ -217,8 +227,8 @@ async function createWorkspace(t) {
       args: [SERVER_PATH],
       cwd: sessionCwd,
       env: {
-        PROJECT_DOCS_PROJECT: project,
-        PROJECT_DOCS_HOME: sessionDataDir,
+        LAVATORY_PROJECT: project,
+        LAVATORY_HOME: sessionDataDir,
       },
       stderr: 'pipe',
     });
@@ -229,8 +239,8 @@ async function createWorkspace(t) {
     });
 
     const client = new Client({
-      name: 'project-docs-mcp-blackbox-tests',
-      version: '0.1.0',
+      name: 'mcp-agent-lavatory-blackbox-tests',
+      version: '0.2.0',
     });
 
     try {
@@ -291,7 +301,7 @@ function assertToolInputSchema(tool, requiredProperties, optionalProperties = []
   }
 }
 
-test('discovers the four document tools and their input fields', async (t) => {
+test('discovers the five document tools and their input fields', async (t) => {
   const ws = await createWorkspace(t);
   const { client } = await ws.open();
 
@@ -306,14 +316,21 @@ test('discovers the four document tools and their input fields', async (t) => {
   assert.deepEqual(
     tools.map((tool) => tool.name).sort(),
     TOOL_NAMES,
-    'server must expose exactly doc_save, doc_read, doc_list, and doc_archive'
+    'server must expose exactly doc_save, doc_read, doc_list, doc_archive, and doc_patch'
   );
 
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
-  assertToolInputSchema(byName.get('doc_save'), ['key', 'title', 'body', 'source', 'expected_version']);
-  assertToolInputSchema(byName.get('doc_read'), ['key'], ['version']);
-  assertToolInputSchema(byName.get('doc_list'), [], ['query', 'offset', 'limit']);
-  assertToolInputSchema(byName.get('doc_archive'), ['key', 'expected_version']);
+  assertToolInputSchema(byName.get('doc_save'), ['key', 'title', 'body', 'source', 'expected_version'], [
+    'kind',
+    'scopes',
+    'project',
+  ]);
+  assertToolInputSchema(byName.get('doc_read'), ['key'], ['version', 'project']);
+  assertToolInputSchema(byName.get('doc_list'), [], ['query', 'offset', 'limit', 'kind', 'scope', 'project']);
+  assertToolInputSchema(byName.get('doc_archive'), ['key', 'expected_version'], ['project']);
+  assertToolInputSchema(byName.get('doc_patch'), ['key', 'expected_version', 'source', 'old_text', 'new_text'], [
+    'project',
+  ]);
 });
 
 test('returns structured pure JSON and preserves Chinese content across save/read/list', async (t) => {

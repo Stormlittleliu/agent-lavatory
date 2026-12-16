@@ -1,0 +1,265 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { openStore } from './store.mjs';
+import { resolveProject } from './project.mjs';
+
+const PAGE_SIZE = 100;
+const NL = '\n';
+
+function formatError(err) {
+  if (err instanceof Error) {
+    return err.message || err.name || 'Error';
+  }
+  if (err && typeof err === 'object') {
+    if (typeof err.code === 'string' && err.code.length > 0) {
+      return typeof err.message === 'string' && err.message.length > 0
+        ? `${err.code}: ${err.message}`
+        : err.code;
+    }
+    if (typeof err.message === 'string' && err.message.length > 0) {
+      return err.message;
+    }
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return String(err);
+    }
+  }
+  return String(err);
+}
+
+function isWithin(parent, child) {
+  const p = process.platform === 'win32' ? parent.toLowerCase() : parent;
+  const c = process.platform === 'win32' ? child.toLowerCase() : child;
+  const rel = path.relative(p, c);
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+}
+
+function pathExistsLstat(target) {
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+function prepareExportDir(input) {
+  if (typeof input !== 'string' || input.length === 0) {
+    throw { ok: false, code: 'EXPORT_DIR_REQUIRED' };
+  }
+  if (!path.isAbsolute(input)) {
+    throw { ok: false, code: 'EXPORT_DIR_NOT_ABSOLUTE' };
+  }
+
+  const lexicalCwd = path.resolve(process.cwd());
+  const lexicalTarget = path.resolve(input);
+  if (isWithin(lexicalCwd, lexicalTarget)) {
+    throw { ok: false, code: 'EXPORT_DIR_INSIDE_CWD' };
+  }
+  if (pathExistsLstat(lexicalTarget)) {
+    throw { ok: false, code: 'EXPORT_DIR_EXISTS' };
+  }
+
+  const parent = path.dirname(lexicalTarget);
+  const base = path.basename(lexicalTarget);
+  if (!base || base === '.' || base === '..') {
+    throw { ok: false, code: 'EXPORT_DIR_INVALID' };
+  }
+
+  let realParent;
+  try {
+    realParent = fs.realpathSync(parent);
+  } catch {
+    throw { ok: false, code: 'EXPORT_PARENT_NOT_FOUND' };
+  }
+  let realCwd;
+  try {
+    realCwd = fs.realpathSync(lexicalCwd);
+  } catch {
+    realCwd = lexicalCwd;
+  }
+
+  const realTarget = path.resolve(realParent, base);
+  if (isWithin(realCwd, realTarget)) {
+    throw { ok: false, code: 'EXPORT_DIR_INSIDE_CWD' };
+  }
+  if (pathExistsLstat(realTarget)) {
+    throw { ok: false, code: 'EXPORT_DIR_EXISTS' };
+  }
+
+  let stat;
+  try {
+    stat = fs.statSync(realParent);
+  } catch {
+    throw { ok: false, code: 'EXPORT_PARENT_NOT_FOUND' };
+  }
+  if (!stat.isDirectory()) {
+    throw { ok: false, code: 'EXPORT_PARENT_NOT_DIRECTORY' };
+  }
+  return realTarget;
+}
+
+function stripBody(item) {
+  const copy = {};
+  for (const key of Object.keys(item)) {
+    if (key !== 'body') {
+      copy[key] = item[key];
+    }
+  }
+  return copy;
+}
+
+function listAll(store) {
+  const all = [];
+  let offset = 0;
+  for (;;) {
+    const res = store.doc_list({ limit: PAGE_SIZE, offset });
+    if (!res || res.ok !== true || !Array.isArray(res.items)) {
+      throw res && res.ok === false ? res : { ok: false, code: 'INVALID_LIST_RESPONSE' };
+    }
+    all.push(...res.items);
+    offset += res.items.length;
+    if (res.items.length === 0 || offset >= res.total) {
+      break;
+    }
+  }
+  return all;
+}
+
+function writeStdout(buf) {
+  return new Promise((resolve, reject) => {
+    if (!buf || buf.length === 0) {
+      resolve();
+      return;
+    }
+    try {
+      process.stdout.write(buf, (error) => {
+        if (error) {
+          reject(error);
+        } else {
+          resolve();
+        }
+      });
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function cmdExport(store, project, targetDir) {
+  const docs = store.snapshot();
+  if (!Array.isArray(docs)) {
+    throw { ok: false, code: 'INVALID_SNAPSHOT_RESPONSE' };
+  }
+  const activeDocs = docs.filter((doc) => doc && typeof doc === 'object' && doc.status === 'active');
+
+  try {
+    fs.mkdirSync(targetDir);
+  } catch (error) {
+    if (error && error.code === 'EEXIST') {
+      throw { ok: false, code: 'EXPORT_DIR_EXISTS' };
+    }
+    throw error;
+  }
+
+  try {
+    const items = [];
+    for (const doc of activeDocs) {
+      if (typeof doc.body !== 'string') {
+        throw { ok: false, code: 'INVALID_DOCUMENT' };
+      }
+      const buf = Buffer.from(doc.body, 'utf8');
+      const fileName = 'doc-' + crypto.randomUUID() + '.md';
+      fs.writeFileSync(path.join(targetDir, fileName), buf);
+      const digest = crypto.createHash('sha256').update(buf).digest('hex');
+      const meta = {};
+      for (const key of Object.keys(doc)) {
+        if (key !== 'body') {
+          meta[key] = doc[key];
+        }
+      }
+      items.push(Object.assign({}, meta, { file: fileName, sha256: digest }));
+    }
+    const manifest = { project, items };
+    fs.writeFileSync(
+      path.join(targetDir, 'manifest.json'),
+      JSON.stringify(manifest, null, 2) + NL,
+      'utf8',
+    );
+  } catch (error) {
+    try {
+      fs.rmSync(targetDir, { recursive: true, force: true });
+    } catch {
+    }
+    throw error;
+  }
+}
+
+async function run() {
+  const argv = process.argv.slice(2);
+  const cmd = argv[0];
+  const key = argv[1];
+  let exitCode = 0;
+  let store = null;
+
+  try {
+    if (cmd !== 'list' && cmd !== 'read' && cmd !== 'export') {
+      throw { ok: false, code: 'USAGE', message: 'Usage: lavatory <list|read <key>|export <absolute-new-dir>>' };
+    }
+    if (cmd === 'list' && argv.length !== 1) {
+      throw { ok: false, code: 'USAGE', message: 'Usage: lavatory list' };
+    }
+    if (cmd === 'read' && (argv.length !== 2 || !key)) {
+      throw { ok: false, code: 'USAGE', message: 'Usage: lavatory read <key>' };
+    }
+    if (cmd === 'export' && (argv.length !== 2 || !key)) {
+      throw { ok: false, code: 'USAGE', message: 'Usage: lavatory export <absolute-new-dir>' };
+    }
+
+    const targetDir = cmd === 'export' ? prepareExportDir(key) : null;
+    const project = resolveProject({ cwd: process.cwd(), env: process.env });
+    store = openStore({ project });
+
+    if (cmd === 'list') {
+      const items = listAll(store).map(stripBody);
+      await writeStdout(Buffer.from(JSON.stringify(items, null, 2) + NL, 'utf8'));
+    } else if (cmd === 'read') {
+      const res = store.doc_read({ key });
+      if (!res || res.ok !== true) {
+        throw res || { ok: false, code: 'NOT_FOUND' };
+      }
+      const body = res.doc && res.doc.body;
+      if (typeof body !== 'string') {
+        throw { ok: false, code: 'INVALID_DOCUMENT' };
+      }
+      await writeStdout(Buffer.from(body, 'utf8'));
+    } else {
+      cmdExport(store, project, targetDir);
+    }
+  } catch (error) {
+    process.stderr.write(formatError(error) + NL);
+    exitCode = 1;
+  } finally {
+    if (store) {
+      try {
+        store.close();
+      } catch (error) {
+        process.stderr.write(formatError(error) + NL);
+        exitCode = 1;
+      }
+    }
+  }
+
+  return exitCode;
+}
+
+const code = await run();
+if (code !== 0) {
+  process.exitCode = code;
+}

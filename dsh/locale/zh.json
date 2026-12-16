@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "mcp-agent-lavatory",
+    "description": "用于本地 mcp-agent-lavatory 服务的单项目 DSH profile bundle。请在包根目录运行 `node build-dsh.mjs <绝对存在的项目目录> <绝对全新输出目录>` 生成；源码模板中的 `dsh/cordis.patch.yml` 故意为空数组 `[]`，不可直接安装。生成的 bundle 通过 `launcher.mjs` 以 stdio 连接，command 固定为 `process.execPath`，args 为 launcher 绝对路径，cwd 为目标项目目录，并通过 `resolveProject({ cwd, env: {} })` 固定 `LAVATORY_PROJECT`；不写死数据目录，serverName 带明确的项目后缀，避免误判为跨项目自动切换。生成目录只应安装到该目标项目专用的 DSH profile；旧绑定需手动移除或停用，生成器不会修改已安装配置。写入、局部编辑或归档前先用 doc_list、doc_read 确认当前版本；正式交付文档仍保留在仓库内。启用时五个文档工具（doc_list、doc_read、doc_save、doc_patch、doc_archive）、共享 MCP 资源工具及服务端使用说明会进入模型请求，停用后移除；服务运行期间不访问网络。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}
