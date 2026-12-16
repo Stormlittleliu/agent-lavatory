@@ -59,6 +59,22 @@ node build-dsh.mjs '<绝对且存在的项目目录>' '<绝对且全新的外置
 
 生成目录内是可直接安装到该项目专用 DSH profile 的 bundle；它固定使用生成时的 Node 可执行文件、当前包的 `launcher.mjs`、目标项目 `cwd` 与 `LAVATORY_PROJECT`，不写死共享数据目录。不要把源 `dsh/` 目录直接安装到 profile。
 
+### 自动残差主干（R1）
+
+R1 自动持久化由独立于 `docs.sqlite` 的 `residue.sqlite` 提供，位置在当前数据目录（`LAVATORY_HOME`、兼容的 `PROJECT_DOCS_HOME`，或默认/回退目录）。它只做机械捕获：按项目隔离、以 `(host, session_id, seq)` 只追加保存事件信封、确定性遮蔽已知密钥模式、对超大 payload 截断并保留原大小/摘要，未知事件类型照常保留。它不调用模型、不联网、不摘要、不打重要性分、不做语义去重或合并，也不会改写 `docs.sqlite`。事件信封契约在 `residue-schema.mjs`，存储与只读查询在 `residue.mjs`。
+
+查询/导出使用确定性 CLI：
+
+```bash
+lavatory-residue list [--project <id>] [--host <codex|dsh>]
+lavatory-residue read <host> <session_id> [--from-seq N] [--limit N] [--project <id>]
+lavatory-residue export <host> <session_id> <绝对且尚不存在的外置文件> [--project <id>]
+```
+
+- **Codex**：`codex-residue-hook.mjs` 是用户级 command hook 的静默入口，读取 hook 的 stdin JSON；高频事件使用异步 hook，`Stop`/`SubagentStop` 输出中性 `{}`，失败隔离且不改变宿主任务。`codex-hooks.example.json` 给出覆盖会话、用户输入、工具调用/结果、回合、压缩、子代理的示例配置；安装时把其中 `<NODE_EXE>` 与 `<REPO_ROOT>` 换成绝对路径，并保留现有 `notify` 不动。Codex 对新 hooks 需要用户在 hooks 审查界面信任，未信任前不会生效。
+- **DSH**：`dsh-residue-observer/` 是一个只订阅 `session/event` 的旁路 observer 插件（不挂 `pre-step`/`turn-stopping` 等决策链，不改变会话）。v1 以仓库目录 link 方式安装到专用 profile，具体见 `dsh-residue-observer/README.md`；它不会由 `build-dsh.mjs` 自动安装。
+- 这两条自动捕获接线都是显式可选安装；不安装时原有手动 `project_docs` 工具行为不变。
+
 ### MCP 宿主配置：使用便携启动器（推荐）
 
 在宿主配置中使用 `launcher.mjs`，由宿主的工作目录决定项目。`command` 必须是 Node 24 的绝对路径；`args[0]` 请替换为本仓库实际 `launcher.mjs` 的绝对路径。宿主需以项目根（或项目内任意子目录）作为启动 MCP 服务的 cwd。`LAVATORY_PROJECT` 可省略，需要显式覆盖时再设置；`LAVATORY_HOME` 可选。
@@ -344,6 +360,6 @@ Linux 示例：
 - **不能强制拦截宿主**：工具是否被调用取决于宿主和模型；无法阻止绕过 MCP、直接改文件或忽略指令，也不提供强制审批、审计或合规保证。
 - **无语义裁决**：检索只是字面子串匹配；无模型做语义搜索、去重、内容真假判断或冲突裁决，版本检查仅用于乐观并发控制。
 - **文本字符限制**：`title`、`body`、`source` 与 `query` 中出现 NUL 或未配对的 UTF-16 代理项时会被拒绝并返回 `INVALID_INPUT`，以避免底层 SQLite 绑定截断或非法编码。
-- **不自动读取会话**：不会自动扫描聊天、IDE、任务记录或仓库内容；`source` 只是调用方传入的标记，需自行保证真实。
+- **默认不自动读取会话**：文档 MCP 工具与 CLI 不会自行扫描聊天、IDE、任务记录或仓库内容；`source` 只是调用方传入的标记。可选的 R1 Codex hooks / DSH observer 仅在显式安装后把机械事件写入独立的 `residue.sqlite`，不生成文档结论。
 - **不替代正式交付文档**：仅用于项目伴生记录；正式需求、设计、验收、发布和归档文档仍应走正式流程与指定系统。
 - **未发布**：未发布到 npm 或其他包仓库，不提供已发布版本或升级承诺；请从本仓库本地 `npm ci` 使用。

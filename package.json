@@ -7,7 +7,8 @@
   },
   "bin": {
     "mcp-agent-lavatory": "launcher.mjs",
-    "lavatory": "cli.mjs"
+    "lavatory": "cli.mjs",
+    "lavatory-residue": "residue-cli.mjs"
   },
   "files": [
     "server.mjs",
@@ -18,6 +19,12 @@
     "cli.mjs",
     "build-dsh.mjs",
     "dsh",
+    "residue-schema.mjs",
+    "residue.mjs",
+    "residue-cli.mjs",
+    "codex-residue-hook.mjs",
+    "codex-hooks.example.json",
+    "dsh-residue-observer",
     "README.md"
   ],
   "scripts": {
