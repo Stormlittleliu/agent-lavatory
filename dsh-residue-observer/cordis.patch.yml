@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-residue-observer
+      name: '@local/dsh-residue-observer'

@@ -1,0 +1,263 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openResidueStore } from './residue.mjs';
+
+const USAGE =
+  'Usage: lavatory-residue <list [--project <id>] [--host <codex|dsh>] | ' +
+  'read <host> <session_id> [--from-seq <n>] [--limit <n>] [--project <id>] | ' +
+  'export <host> <session_id> <absolute-new-file> [--project <id>]>';
+
+function usageError(message = USAGE) {
+  return { code: 'USAGE', message };
+}
+
+function formatError(error) {
+  if (error instanceof Error) return error.message || error.name || 'Error';
+  if (error && typeof error === 'object') {
+    if (typeof error.code === 'string' && error.code.length > 0) {
+      return typeof error.message === 'string' && error.message.length > 0
+        ? `${error.code}: ${error.message}`
+        : error.code;
+    }
+    if (typeof error.message === 'string' && error.message.length > 0) return error.message;
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return String(error);
+    }
+  }
+  return String(error);
+}
+
+function parseOptions(args, allowed) {
+  const options = {};
+  const positionals = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg.startsWith('--')) {
+      const key = allowed[arg];
+      if (!key) throw usageError(`Unknown option: ${arg}\n${USAGE}`);
+      if (Object.hasOwn(options, key)) throw usageError(`Duplicate option: ${arg}\n${USAGE}`);
+      if (i + 1 >= args.length || args[i + 1].startsWith('--')) {
+        throw usageError(`Missing value for ${arg}\n${USAGE}`);
+      }
+      options[key] = args[(i += 1)];
+    } else {
+      positionals.push(arg);
+    }
+  }
+  return { options, positionals };
+}
+
+function parseCommand(argv) {
+  const [command, ...rest] = argv;
+  if (command === 'list') {
+    const { options, positionals } = parseOptions(rest, {
+      '--project': 'project',
+      '--host': 'host',
+    });
+    if (positionals.length !== 0) throw usageError();
+    return { command, options };
+  }
+  if (command === 'read') {
+    const { options, positionals } = parseOptions(rest, {
+      '--project': 'project',
+      '--from-seq': 'fromSeq',
+      '--limit': 'limit',
+    });
+    if (positionals.length !== 2 || !positionals[0] || !positionals[1]) throw usageError();
+    return {
+      command,
+      host: positionals[0],
+      sessionId: positionals[1],
+      options,
+    };
+  }
+  if (command === 'export') {
+    const { options, positionals } = parseOptions(rest, { '--project': 'project' });
+    if (positionals.length !== 3 || positionals.some((value) => value.length === 0)) {
+      throw usageError();
+    }
+    return {
+      command,
+      host: positionals[0],
+      sessionId: positionals[1],
+      file: positionals[2],
+      options,
+    };
+  }
+  throw usageError();
+}
+
+function parseCount(value, name, { min }) {
+  if (!/^(0|[1-9]\d*)$/.test(value)) {
+    throw new TypeError(`${name} must be a non-negative integer`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < min) {
+    throw new TypeError(`${name} must be an integer >= ${min}`);
+  }
+  return parsed;
+}
+
+function isWithin(parent, child) {
+  const relative = path.relative(parent, child);
+  return (
+    relative === '' ||
+    (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))
+  );
+}
+
+function pathExists(filePath) {
+  try {
+    fs.lstatSync(filePath);
+    return true;
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return false;
+    throw error;
+  }
+}
+
+function prepareExportFile(input, cwd) {
+  if (typeof input !== 'string' || input.length === 0) {
+    throw { code: 'EXPORT_FILE_REQUIRED', message: 'export file is required' };
+  }
+  if (!path.isAbsolute(input)) {
+    throw { code: 'EXPORT_FILE_NOT_ABSOLUTE', message: 'export file must be an absolute path' };
+  }
+  const lexicalCwd = path.resolve(cwd);
+  const lexicalTarget = path.resolve(input);
+  if (isWithin(lexicalCwd, lexicalTarget)) {
+    throw { code: 'EXPORT_FILE_INSIDE_CWD', message: 'export file must be outside the current cwd' };
+  }
+  if (pathExists(lexicalTarget)) {
+    throw { code: 'EXPORT_FILE_EXISTS', message: 'export file already exists' };
+  }
+  const parent = path.dirname(lexicalTarget);
+  const base = path.basename(lexicalTarget);
+  if (!base || base === '.' || base === '..') {
+    throw { code: 'EXPORT_FILE_INVALID', message: 'export file name is invalid' };
+  }
+  let realParent;
+  try {
+    realParent = fs.realpathSync(parent);
+  } catch {
+    throw { code: 'EXPORT_PARENT_NOT_FOUND', message: 'export parent directory does not exist' };
+  }
+  let stat;
+  try {
+    stat = fs.statSync(realParent);
+  } catch {
+    throw { code: 'EXPORT_PARENT_NOT_FOUND', message: 'export parent directory does not exist' };
+  }
+  if (!stat.isDirectory()) {
+    throw { code: 'EXPORT_PARENT_NOT_DIRECTORY', message: 'export parent is not a directory' };
+  }
+  let realCwd;
+  try {
+    realCwd = fs.realpathSync(lexicalCwd);
+  } catch {
+    realCwd = lexicalCwd;
+  }
+  const realTarget = path.resolve(realParent, base);
+  if (isWithin(realCwd, realTarget)) {
+    throw { code: 'EXPORT_FILE_INSIDE_CWD', message: 'export file must be outside the current cwd' };
+  }
+  if (pathExists(realTarget)) {
+    throw { code: 'EXPORT_FILE_EXISTS', message: 'export file already exists' };
+  }
+  return { target: realTarget, parent: realParent, base };
+}
+
+function writeNewFileAtomically({ target, parent }, content) {
+  const temp = path.join(
+    parent,
+    `.lavatory-residue-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`,
+  );
+  try {
+    fs.writeFileSync(temp, content, { encoding: 'utf8', flag: 'wx' });
+    fs.renameSync(temp, target);
+  } catch (error) {
+    try {
+      fs.unlinkSync(temp);
+    } catch {
+    }
+    if (error && error.code === 'EEXIST') {
+      throw { code: 'EXPORT_FILE_EXISTS', message: 'export file already exists' };
+    }
+    throw error;
+  }
+}
+
+function writeJson(stream, value) {
+  stream.write(JSON.stringify(value, null, 2) + '\n');
+}
+
+export function run(
+  argv = process.argv.slice(2),
+  { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {},
+) {
+  let exitCode = 0;
+  let store = null;
+  try {
+    const parsed = parseCommand(argv);
+    let exportPlan = null;
+    if (parsed.command === 'export') {
+      exportPlan = prepareExportFile(parsed.file, cwd);
+    } else if (parsed.command === 'read') {
+      if (parsed.options.fromSeq !== undefined) {
+        parsed.options.fromSeq = parseCount(parsed.options.fromSeq, 'fromSeq', { min: 0 });
+      }
+      if (parsed.options.limit !== undefined) {
+        parsed.options.limit = parseCount(parsed.options.limit, 'limit', { min: 1 });
+      }
+    }
+    store = openResidueStore();
+    if (parsed.command === 'list') {
+      const filters = {};
+      if (parsed.options.project !== undefined) filters.project = parsed.options.project;
+      if (parsed.options.host !== undefined) filters.host = parsed.options.host;
+      writeJson(stdout, store.listSessions(filters));
+    } else if (parsed.command === 'read') {
+      const options = {
+        host: parsed.host,
+        session_id: parsed.sessionId,
+      };
+      if (parsed.options.fromSeq !== undefined) options.fromSeq = parsed.options.fromSeq;
+      if (parsed.options.limit !== undefined) options.limit = parsed.options.limit;
+      if (parsed.options.project !== undefined) options.project = parsed.options.project;
+      writeJson(stdout, store.readSession(options));
+    } else {
+      const options = {
+        host: parsed.host,
+        session_id: parsed.sessionId,
+      };
+      if (parsed.options.project !== undefined) options.project = parsed.options.project;
+      const jsonl = store.exportSession(options);
+      writeNewFileAtomically(exportPlan, jsonl);
+    }
+  } catch (error) {
+    stderr.write(formatError(error) + '\n');
+    exitCode = 1;
+  } finally {
+    if (store) {
+      try {
+        store.close();
+      } catch (error) {
+        stderr.write(formatError(error) + '\n');
+        exitCode = 1;
+      }
+    }
+  }
+  return exitCode;
+}
+
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+) {
+  const code = run();
+  if (code !== 0) process.exitCode = code;
+}

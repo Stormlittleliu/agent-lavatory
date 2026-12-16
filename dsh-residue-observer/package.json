@@ -1,0 +1,32 @@
+{
+  "name": "@local/dsh-residue-observer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Read-only DSH session/event observer that appends deterministic residue checkpoints to Lavatory.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "lavatory",
+    "residue"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}
