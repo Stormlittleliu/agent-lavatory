@@ -2,24 +2,46 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { openResidueStore } from '../residue.mjs';
 import { preferredEnvValue, resolveDefaultDataDir, resolveProject } from '../project.mjs';
+import { captureAllowed, publicPayload } from '../history-public.mjs';
 
 export const name = 'dsh-residue-observer';
 export const inject = [];
 
 const ERROR_LOG_FILE = 'residue-capture-errors.jsonl';
+const HOST = 'dsh';
+const ERROR_CODE = 'capture_failed';
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeEnv(value) {
+  return value !== null && typeof value === 'object' ? value : {};
 }
 
 function optionalString(value) {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
-function safeProjectForCwd(cwd) {
-  if (typeof cwd !== 'string' || cwd.length === 0) return null;
+function safeResolveProject(cwd, env) {
   try {
-    return resolveProject({ cwd, env: {} });
+    const safeEnv = normalizeEnv(env);
+    const cwdValue = optionalString(cwd);
+    const explicitProject = optionalString(
+      preferredEnvValue(
+        safeEnv,
+        'LAVATORY_PROJECT',
+        'PROJECT_DOCS_PROJECT',
+      ),
+    );
+    if (cwdValue === null && explicitProject === null) {
+      return null;
+    }
+    const project = resolveProject({
+      cwd: explicitProject === null ? (cwdValue ?? undefined) : undefined,
+      env: safeEnv,
+    });
+    return project === undefined || project === null || project === '' ? null : project;
   } catch {
     return null;
   }
@@ -28,8 +50,10 @@ function safeProjectForCwd(cwd) {
 /**
  * Mechanical DSH (session, event) -> residue envelope mapping.
  * No summarization, importance score, classification or content-based dedupe.
+ * Payload is kept raw for legacy mapper compatibility; the observer sanitizes it
+ * with publicPayload only after capture is explicitly allowed.
  */
-export function mapDshEventToResidueEvent(session, event) {
+export function mapDshEventToResidueEvent(session, event, env = {}) {
   if (!session || typeof session !== 'object') {
     throw new TypeError('session must be an object');
   }
@@ -45,17 +69,18 @@ export function mapDshEventToResidueEvent(session, event) {
   const data = event.data;
   const seq = Number.isInteger(event.seq) && event.seq >= 0 ? event.seq : undefined;
   const parentSessionId =
+    optionalString(header.parentSession) ??
     optionalString(header.parentSessionId) ??
     optionalString(header.parent_session_id) ??
     optionalString(session.parentSessionId);
   const agentId = optionalString(header.agentId) ?? optionalString(session.agentId);
   const agentPath = optionalString(header.agentPath) ?? optionalString(session.agentPath);
   const envelope = {
-    host: 'dsh',
-    project: safeProjectForCwd(cwd),
+    host: HOST,
+    project: safeResolveProject(cwd, env),
     session_id: sessionId,
     event_type: eventType,
-    payload: data === undefined ? {} : data,
+    payload: data ?? {},
   };
   if (seq !== undefined) envelope.seq = seq;
   if (cwd !== null) envelope.cwd = cwd;
@@ -73,13 +98,14 @@ export function mapDshEventToResidueEvent(session, event) {
 }
 
 function resolveObserverDataDir(explicitDataDir, env = process.env) {
+  const safeEnv = normalizeEnv(env);
   if (explicitDataDir !== undefined) {
     if (typeof explicitDataDir !== 'string' || !path.isAbsolute(explicitDataDir)) {
       throw new Error('dataDir must be an absolute path');
     }
     return path.normalize(explicitDataDir);
   }
-  const home = preferredEnvValue(env, 'LAVATORY_HOME', 'PROJECT_DOCS_HOME');
+  const home = preferredEnvValue(safeEnv, 'LAVATORY_HOME', 'PROJECT_DOCS_HOME');
   if (home !== undefined) {
     if (!path.isAbsolute(home)) throw new Error('LAVATORY_HOME must be an absolute path');
     return path.normalize(home);
@@ -89,7 +115,7 @@ function resolveObserverDataDir(explicitDataDir, env = process.env) {
 
 /**
  * Create an isolated observer. A supplied store is borrowed and not closed by close();
- * otherwise the observer lazily opens the residue store on its first valid event.
+ * otherwise the observer lazily opens the residue store on its first allowed event.
  *
  * @param {{ store?: { appendEvents: Function, close?: Function }, dataDir?: string, env?: NodeJS.ProcessEnv, onError?: (error: unknown) => void }} [options]
  */
@@ -100,33 +126,28 @@ export function createDshResidueObserver(options = {}) {
   const ownsStore = options.store === undefined;
   let closed = false;
 
-  function logError(error, eventType) {
+  function logError(error) {
     try {
       const dir = resolveObserverDataDir(options.dataDir, env);
       mkdirSync(dir, { recursive: true });
       const entry = {
         at: Date.now(),
         source: 'dsh-residue-observer',
-        event_type: typeof eventType === 'string' ? eventType.slice(0, 200) : null,
-        error_type: error instanceof Error ? error.name : typeof error,
-        message: String(error instanceof Error ? error.message : error).slice(0, 500),
+        error_code: ERROR_CODE,
       };
-      appendFileSync(path.join(dir, ERROR_LOG_FILE), `${JSON.stringify(entry)}\n`, 'utf8');
+      appendFileSync(path.join(dir, ERROR_LOG_FILE), JSON.stringify(entry) + String.fromCharCode(10), 'utf8');
     } catch {
-      // Capture errors must never affect the DSH session.
     }
     try {
       options.onError?.(error);
     } catch {
-      // Diagnostic callbacks are also isolated.
     }
   }
 
   function getStore() {
     if (store === null) {
-      const storeOptions =
-        options.dataDir === undefined ? {} : { dataDir: options.dataDir };
-      store = openResidueStore(storeOptions);
+      const dataDir = resolveObserverDataDir(options.dataDir, env);
+      store = openResidueStore({ dataDir });
     }
     return store;
   }
@@ -134,10 +155,17 @@ export function createDshResidueObserver(options = {}) {
   function handleSessionEvent(session, event) {
     if (closed) return null;
     try {
-      const envelope = mapDshEventToResidueEvent(session, event);
+      const envelope = mapDshEventToResidueEvent(session, event, env);
+      if (envelope.project === null || envelope.project === undefined || envelope.project === '') {
+        return null;
+      }
+      if (!captureAllowed(envelope.project, env)) {
+        return null;
+      }
+      envelope.payload = publicPayload('dsh', envelope.event_type, envelope.payload);
       return getStore().appendEvents([envelope]);
     } catch (error) {
-      logError(error, event && typeof event === 'object' ? event.type : undefined);
+      logError(error);
       return null;
     }
   }

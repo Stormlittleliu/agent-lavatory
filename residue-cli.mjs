@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openResidueStore } from './residue.mjs';
+import { RESIDUE_HOSTS } from './residue-schema.mjs';
 
 const USAGE =
-  'Usage: lavatory-residue <list [--project <id>] [--host <codex|dsh>] | ' +
+  `Usage: lavatory-residue <list [--project <id>] [--host <${RESIDUE_HOSTS.join('|')}>] | ` +
   'read <host> <session_id> [--from-seq <n>] [--limit <n>] [--project <id>] | ' +
   'export <host> <session_id> <absolute-new-file> [--project <id>]>';
 

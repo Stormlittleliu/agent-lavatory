@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   normalizeResidueEvent,
   prepareResiduePayload,
+  RESIDUE_HOSTS,
   RESIDUE_SCHEMA_VERSION,
 } from '../residue-schema.mjs';
 
@@ -72,4 +73,26 @@ test('rejects invalid envelope fields and non-JSON payloads', () => {
   assert.throws(() => normalizeResidueEvent({ ...valid, payload: circular }), /JSON/);
   const nul = { ...valid, payload: { bad: 'a\u0000b' } };
   assert.doesNotThrow(() => normalizeResidueEvent(nul));
+});
+
+test('accepts antigravity host in RESIDUE_HOSTS and normalizeResidueEvent while rejecting unknown hosts', () => {
+  assert.equal(RESIDUE_HOSTS.includes('antigravity'), true);
+  const event = normalizeResidueEvent(
+    {
+      host: 'antigravity',
+      project: 'demo-project',
+      session_id: 'ag-sess-1',
+      event_type: 'PreInvocation',
+      payload: { invocationNum: 0, initialNumSteps: 1, lastUserInput: 'hello' },
+    },
+    { now: 1797420000000 },
+  );
+  assert.equal(event.host, 'antigravity');
+  assert.equal(event.session_id, 'ag-sess-1');
+  assert.equal(event.event_type, 'PreInvocation');
+  assert.deepEqual(event.payload, { invocationNum: 0, initialNumSteps: 1, lastUserInput: 'hello' });
+  assert.throws(
+    () => normalizeResidueEvent({ host: 'evil', session_id: 's', event_type: 'Stop' }),
+    /host/,
+  );
 });

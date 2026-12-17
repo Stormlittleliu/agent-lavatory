@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openResidueStore } from './residue.mjs';
+import { captureAllowed, publicPayload } from './history-public.mjs';
 import {
   preferredEnvValue,
   resolveDefaultDataDir,
@@ -11,17 +12,48 @@ import {
 
 const NEUTRAL_JSON_EVENTS = new Set(['Stop', 'SubagentStop']);
 const ERROR_LOG_NAME = 'capture-errors.jsonl';
+const SAFE_ERROR_CODE = /^E[A-Z0-9_]{1,63}$/;
+const SAFE_ERROR_NAMES = new Set([
+  'Error',
+  'TypeError',
+  'RangeError',
+  'SyntaxError',
+  'URIError',
+  'EvalError',
+  'AggregateError',
+  'AbortError',
+]);
+const SAFE_EVENT_TYPE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const SAFE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function normalizeErrorCode(value) {
+  if (typeof value !== 'string') return 'CAPTURE_FAILED';
+  if (SAFE_ERROR_CODE.test(value) || SAFE_ERROR_NAMES.has(value)) return value;
+  return 'CAPTURE_FAILED';
+}
+
 function errorCode(error) {
   if (error && typeof error === 'object') {
-    if (typeof error.code === 'string' && error.code.length > 0) return error.code;
-    if (typeof error.name === 'string' && error.name.length > 0) return error.name;
+    const code = normalizeErrorCode(error.code);
+    if (code !== 'CAPTURE_FAILED') return code;
+    const name = normalizeErrorCode(error.name);
+    if (name !== 'CAPTURE_FAILED') return name;
   }
   return 'CAPTURE_FAILED';
+}
+
+function safeTimestamp(value) {
+  return typeof value === 'string' && SAFE_TIMESTAMP.test(value)
+    ? value
+    : new Date().toISOString();
+}
+
+function safeEventType(value) {
+  return typeof value === 'string' && SAFE_EVENT_TYPE.test(value) ? value : null;
 }
 
 function resolveCaptureErrorLogPath(env = process.env) {
@@ -35,13 +67,20 @@ function resolveCaptureErrorLogPath(env = process.env) {
 
 /**
  * Append a minimal capture-side error record. Never include payload text, prompts,
- * tool arguments, or secret values in this log.
+ * tool arguments, custom fields, or secret values in this log.
  */
 export function appendCaptureError(entry, env = process.env) {
   try {
+    const source = isPlainObject(entry) ? entry : {};
+    const record = {
+      captured_at: safeTimestamp(source.captured_at),
+      host: 'codex',
+      event_type: safeEventType(source.event_type),
+      error_code: normalizeErrorCode(source.error_code),
+    };
     const file = resolveCaptureErrorLogPath(env);
     mkdirSync(path.dirname(file), { recursive: true });
-    appendFileSync(file, `${JSON.stringify(entry)}\n`, 'utf8');
+    appendFileSync(file, `${JSON.stringify(record)}\n`, 'utf8');
   } catch {
     // Capture diagnostics must never affect the host task.
   }
@@ -136,8 +175,15 @@ export function runCodexHook({
       eventType = input.hook_event_name;
     }
     const envelope = mapCodexHookToResidueEvent(input, { env, now });
+    if (!captureAllowed(envelope.project, env)) {
+      return { ok: false, stdout: neutralJsonFor(eventType) };
+    }
+    const safeEnvelope = {
+      ...envelope,
+      payload: publicPayload(envelope.host, envelope.event_type, envelope.payload),
+    };
     store = storeFactory();
-    const appended = store.appendEvents([envelope], { now });
+    const appended = store.appendEvents([safeEnvelope], { now });
     return {
       ok: true,
       stdout: neutralJsonFor(eventType),

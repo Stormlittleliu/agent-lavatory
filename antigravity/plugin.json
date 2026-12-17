@@ -1,0 +1,12 @@
+{
+  "name": "mcp-agent-lavatory",
+  "displayName": "MCP Agent Lavatory",
+  "version": "0.4.0",
+  "description": "Project companion document store and read-only session residue history for Coding Agents.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "List the current project's lavatory documents and summarize any active handoffs or open decisions.",
+    "Save a concise plan or decision record in lavatory after checking existing documents for conflicts.",
+    "Search recent session history for evidence about a past change and cite the exact lavatory:// references."
+  ]
+}
