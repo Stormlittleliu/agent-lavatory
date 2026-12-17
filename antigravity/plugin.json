@@ -1,7 +1,7 @@
 {
   "name": "mcp-agent-lavatory",
   "displayName": "MCP Agent Lavatory",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Project companion document store and read-only session residue history for Coding Agents.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

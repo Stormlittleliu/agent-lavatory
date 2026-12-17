@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PROJECT_ENV_NAME = 'LAVATORY_PROJECT';
 const LEGACY_PROJECT_ENV_NAME = 'PROJECT_DOCS_PROJECT';
@@ -108,4 +109,31 @@ export function resolveProject({ cwd = process.cwd(), env = process.env } = {}) 
       .digest('hex')
       .slice(0, NAMESPACE_HEX_LENGTH)
   );
+}
+
+/**
+ * Resolve a logical project namespace from an MCP workspace root `file://` URI.
+ *
+ * Accepts a string `file://` URI (case-insensitive `file:` scheme), verifies
+ * that the target path exists and is a directory, and delegates to
+ * `resolveProject({ cwd: dir, env })`. Returns `null` on malformed URIs,
+ * unsupported schemes, missing paths, or non-directory targets without throwing.
+ *
+ * @param {string} uri
+ * @param {{ env?: NodeJS.ProcessEnv }} [options]
+ * @returns {string | null}
+ */
+export function resolveProjectFromRootUri(uri, { env = {} } = {}) {
+  if (typeof uri !== 'string' || !/^file:\/\//i.test(uri)) {
+    return null;
+  }
+  try {
+    const dir = fileURLToPath(new URL(uri));
+    if (!statSync(dir).isDirectory()) {
+      return null;
+    }
+    return resolveProject({ cwd: dir, env });
+  } catch {
+    return null;
+  }
 }

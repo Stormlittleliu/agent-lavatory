@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { openStore } from './store.mjs';
 import { resolveProject } from './project.mjs';
+import { runInitCommand } from './init-cli.mjs';
 
 const PAGE_SIZE = 100;
 const NL = '\n';
@@ -209,8 +210,16 @@ async function run() {
   let store = null;
 
   try {
+    if (cmd === 'init') {
+      return await runInitCommand(argv.slice(1));
+    }
     if (cmd !== 'list' && cmd !== 'read' && cmd !== 'export') {
-      throw { ok: false, code: 'USAGE', message: 'Usage: lavatory <list|read <key>|export <absolute-new-dir>>' };
+      throw {
+        ok: false,
+        code: 'USAGE',
+        message:
+          'Usage: lavatory <list|read <key>|export <absolute-new-dir>> | lavatory init <generic|antigravity|dsh|codex> [options]',
+      };
     }
     if (cmd === 'list' && argv.length !== 1) {
       throw { ok: false, code: 'USAGE', message: 'Usage: lavatory list' };

@@ -1,6 +1,27 @@
 {
   "name": "mcp-agent-lavatory",
-  "version": "0.4.0",
+  "version": "0.5.0",
+  "description": "Local project companion document MCP server with optional deterministic session residue capture and read-only history evidence for Coding Agents.",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "coding-agent",
+    "antigravity",
+    "codex",
+    "dsh",
+    "sqlite",
+    "handoff",
+    "project-memory"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Stormlittleliu/mcp-agent-lavatory.git"
+  },
+  "homepage": "https://github.com/Stormlittleliu/mcp-agent-lavatory#readme",
+  "bugs": {
+    "url": "https://github.com/Stormlittleliu/mcp-agent-lavatory/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -18,6 +39,8 @@
     "store.mjs",
     "patch.mjs",
     "cli.mjs",
+    "init-cli.mjs",
+    "prompts-mcp.mjs",
     "build-dsh.mjs",
     "dsh",
     "residue-schema.mjs",
