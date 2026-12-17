@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openResidueStore } from './residue.mjs';
 import { RESIDUE_HOSTS } from './residue-schema.mjs';
+import { resolveLocalProject } from './local-project.mjs';
 
 const USAGE =
   `Usage: lavatory-residue <list [--project <id>] [--host <${RESIDUE_HOSTS.join('|')}>] | ` +
@@ -111,6 +112,18 @@ function isWithin(parent, child) {
   );
 }
 
+function isInsideLavatory(local, target) {
+  if (!local) return false;
+  const stateDir = path.join(local.root, '.lavatory');
+  if (isWithin(stateDir, target)) return true;
+  try {
+    const realStateDir = fs.realpathSync(stateDir);
+    return isWithin(realStateDir, target);
+  } catch {
+    return false;
+  }
+}
+
 function pathExists(filePath) {
   try {
     fs.lstatSync(filePath);
@@ -121,7 +134,7 @@ function pathExists(filePath) {
   }
 }
 
-function prepareExportFile(input, cwd) {
+function prepareExportFile(input, cwd, local) {
   if (typeof input !== 'string' || input.length === 0) {
     throw { code: 'EXPORT_FILE_REQUIRED', message: 'export file is required' };
   }
@@ -130,6 +143,9 @@ function prepareExportFile(input, cwd) {
   }
   const lexicalCwd = path.resolve(cwd);
   const lexicalTarget = path.resolve(input);
+  if (isInsideLavatory(local, lexicalTarget)) {
+    throw { code: 'EXPORT_FILE_INSIDE_LAVATORY', message: 'export file must be outside the .lavatory directory' };
+  }
   if (isWithin(lexicalCwd, lexicalTarget)) {
     throw { code: 'EXPORT_FILE_INSIDE_CWD', message: 'export file must be outside the current cwd' };
   }
@@ -163,6 +179,9 @@ function prepareExportFile(input, cwd) {
     realCwd = lexicalCwd;
   }
   const realTarget = path.resolve(realParent, base);
+  if (isInsideLavatory(local, realTarget)) {
+    throw { code: 'EXPORT_FILE_INSIDE_LAVATORY', message: 'export file must be outside the .lavatory directory' };
+  }
   if (isWithin(realCwd, realTarget)) {
     throw { code: 'EXPORT_FILE_INSIDE_CWD', message: 'export file must be outside the current cwd' };
   }
@@ -204,9 +223,16 @@ export function run(
   let store = null;
   try {
     const parsed = parseCommand(argv);
+    const local = resolveLocalProject({ cwd, env: process.env });
+    if (local) {
+      if (parsed.options.project !== undefined && parsed.options.project !== local.project) {
+        throw { code: 'PROJECT_MISMATCH', message: '--project must match the local project' };
+      }
+      parsed.options.project = local.project;
+    }
     let exportPlan = null;
     if (parsed.command === 'export') {
-      exportPlan = prepareExportFile(parsed.file, cwd);
+      exportPlan = prepareExportFile(parsed.file, cwd, local);
     } else if (parsed.command === 'read') {
       if (parsed.options.fromSeq !== undefined) {
         parsed.options.fromSeq = parseCount(parsed.options.fromSeq, 'fromSeq', { min: 0 });
@@ -215,7 +241,7 @@ export function run(
         parsed.options.limit = parseCount(parsed.options.limit, 'limit', { min: 1 });
       }
     }
-    store = openResidueStore();
+    store = local ? openResidueStore({ dataDir: local.dataDir }) : openResidueStore();
     if (parsed.command === 'list') {
       const filters = {};
       if (parsed.options.project !== undefined) filters.project = parsed.options.project;

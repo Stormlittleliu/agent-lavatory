@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openResidueStore } from './residue.mjs';
 import { captureAllowed, publicPayload } from './history-public.mjs';
+import { captureLocal } from './local-capture.mjs';
 import {
   preferredEnvValue,
   resolveDefaultDataDir,
@@ -175,13 +176,24 @@ export function runCodexHook({
       eventType = input.hook_event_name;
     }
     const envelope = mapCodexHookToResidueEvent(input, { env, now });
-    if (!captureAllowed(envelope.project, env)) {
-      return { ok: false, stdout: neutralJsonFor(eventType) };
-    }
     const safeEnvelope = {
       ...envelope,
       payload: publicPayload(envelope.host, envelope.event_type, envelope.payload),
     };
+    const localResult = captureLocal(safeEnvelope, env, now);
+    if (localResult !== null) {
+      if (localResult.ok) {
+        return {
+          ok: true,
+          stdout: neutralJsonFor(eventType),
+          appended: localResult,
+        };
+      }
+      return { ok: false, stdout: neutralJsonFor(eventType) };
+    }
+    if (!captureAllowed(envelope.project, env)) {
+      return { ok: false, stdout: neutralJsonFor(eventType) };
+    }
     store = storeFactory();
     const appended = store.appendEvents([safeEnvelope], { now });
     return {

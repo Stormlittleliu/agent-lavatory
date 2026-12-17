@@ -4,6 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { resolveProject, preferredEnvValue, resolveDefaultDataDir } from './project.mjs';
+import { resolveLocalProject } from './local-project.mjs';
 import { queryHistory } from './history-query.mjs';
 import { RESIDUE_HOSTS } from './residue-schema.mjs';
 
@@ -96,10 +97,18 @@ function main(argv = process.argv.slice(2)) {
   let context;
   try {
     request = parseCli(argv);
-    const project = resolveProject();
+    const local = resolveLocalProject();
+    let project;
+    let dataDir;
+    if (local) {
+      project = local.project;
+      dataDir = local.dataDir;
+    } else {
+      project = resolveProject();
+      dataDir = preferredEnvValue(process.env, 'LAVATORY_HOME', 'PROJECT_DOCS_HOME') ?? resolveDefaultDataDir();
+    }
     if (typeof project !== 'string' || project.trim().length === 0) throw new CliError('project_unavailable');
     if (!PROJECT_RE.test(project)) throw new CliError('invalid_project');
-    const dataDir = preferredEnvValue(process.env, 'LAVATORY_HOME', 'PROJECT_DOCS_HOME') ?? resolveDefaultDataDir();
     if (typeof dataDir !== 'string' || dataDir.trim().length === 0) throw new CliError('data_dir_unavailable');
     if (!path.isAbsolute(dataDir)) throw new CliError('data_dir_not_absolute');
     context = { project, dataDir };

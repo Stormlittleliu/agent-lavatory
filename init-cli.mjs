@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const DEFAULT_PACKAGE_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 
-const INIT_USAGE = 'Usage: lavatory init <generic|antigravity|dsh|codex> [options]';
+const INIT_USAGE = 'Usage: lavatory init [project|generic|antigravity|dsh|codex] [options]';
 const GENERIC_USAGE =
   'Usage: lavatory init generic [--enable-history] [--project <id>] [--allow-projects <id1,id2>] [--data-dir <abs-dir>] [--npx]';
 const CODEX_USAGE = 'Usage: lavatory init codex [--node <path>] [--repo <path>]';

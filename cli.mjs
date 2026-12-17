@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { openStore } from './store.mjs';
 import { resolveProject } from './project.mjs';
 import { runInitCommand } from './init-cli.mjs';
+import { initLocalProject, resolveLocalProject } from './local-project.mjs';
 
 const PAGE_SIZE = 100;
 const NL = '\n';
@@ -38,6 +39,22 @@ function isWithin(parent, child) {
   return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
 }
 
+function isInsideLavatory(local, target) {
+  if (!local) {
+    return false;
+  }
+  const stateDir = path.join(local.root, '.lavatory');
+  if (isWithin(stateDir, target)) {
+    return true;
+  }
+  try {
+    const realStateDir = fs.realpathSync(stateDir);
+    return isWithin(realStateDir, target);
+  } catch {
+    return false;
+  }
+}
+
 function pathExistsLstat(target) {
   try {
     fs.lstatSync(target);
@@ -50,7 +67,7 @@ function pathExistsLstat(target) {
   }
 }
 
-function prepareExportDir(input) {
+function prepareExportDir(input, local) {
   if (typeof input !== 'string' || input.length === 0) {
     throw { ok: false, code: 'EXPORT_DIR_REQUIRED' };
   }
@@ -60,6 +77,9 @@ function prepareExportDir(input) {
 
   const lexicalCwd = path.resolve(process.cwd());
   const lexicalTarget = path.resolve(input);
+  if (isInsideLavatory(local, lexicalTarget)) {
+    throw { ok: false, code: 'EXPORT_DIR_INSIDE_LAVATORY' };
+  }
   if (isWithin(lexicalCwd, lexicalTarget)) {
     throw { ok: false, code: 'EXPORT_DIR_INSIDE_CWD' };
   }
@@ -87,6 +107,9 @@ function prepareExportDir(input) {
   }
 
   const realTarget = path.resolve(realParent, base);
+  if (isInsideLavatory(local, realTarget)) {
+    throw { ok: false, code: 'EXPORT_DIR_INSIDE_LAVATORY' };
+  }
   if (isWithin(realCwd, realTarget)) {
     throw { ok: false, code: 'EXPORT_DIR_INSIDE_CWD' };
   }
@@ -153,6 +176,10 @@ function writeStdout(buf) {
   });
 }
 
+async function writeJson(value) {
+  await writeStdout(Buffer.from(JSON.stringify(value, null, 2) + NL, 'utf8'));
+}
+
 function cmdExport(store, project, targetDir) {
   const docs = store.snapshot();
   if (!Array.isArray(docs)) {
@@ -211,14 +238,59 @@ async function run() {
 
   try {
     if (cmd === 'init') {
+      if (argv.length === 1 || argv[1] === 'project') {
+        if (argv.length !== 1 && argv.length !== 2) {
+          throw {
+            ok: false,
+            code: 'USAGE',
+            message: 'Usage: lavatory init [project]',
+          };
+        }
+        const result = initLocalProject(process.cwd());
+        await writeJson(result);
+        return 0;
+      }
       return await runInitCommand(argv.slice(1));
+    }
+    if (cmd === 'status') {
+      if (argv.length !== 1) {
+        throw { ok: false, code: 'USAGE', message: 'Usage: lavatory status' };
+      }
+      const local = resolveLocalProject();
+      await writeJson(local ?? { initialized: false });
+      return 0;
+    }
+    if (cmd === 'import-legacy') {
+      if (
+        argv.length < 2 ||
+        argv.length > 3 ||
+        typeof key !== 'string' ||
+        key.length === 0 ||
+        key.startsWith('-') ||
+        (argv.length === 3 && argv[2] !== '--apply')
+      ) {
+        throw {
+          ok: false,
+          code: 'USAGE',
+          message: 'Usage: lavatory import-legacy <project> [--apply]',
+        };
+      }
+      const { importLegacy } = await import('./local-import.mjs');
+      const result = importLegacy({
+        local: resolveLocalProject(),
+        sourceProject: key,
+        apply: argv[2] === '--apply',
+        env: process.env,
+      });
+      await writeJson(result);
+      return result && typeof result === 'object' && result.ok === false ? 1 : 0;
     }
     if (cmd !== 'list' && cmd !== 'read' && cmd !== 'export') {
       throw {
         ok: false,
         code: 'USAGE',
         message:
-          'Usage: lavatory <list|read <key>|export <absolute-new-dir>> | lavatory init <generic|antigravity|dsh|codex> [options]',
+          'Usage: lavatory <list|read <key>|export <absolute-new-dir>|status|import-legacy <project> [--apply]> | lavatory init [project|generic|antigravity|dsh|codex] [options]',
       };
     }
     if (cmd === 'list' && argv.length !== 1) {
@@ -231,9 +303,16 @@ async function run() {
       throw { ok: false, code: 'USAGE', message: 'Usage: lavatory export <absolute-new-dir>' };
     }
 
-    const targetDir = cmd === 'export' ? prepareExportDir(key) : null;
-    const project = resolveProject({ cwd: process.cwd(), env: process.env });
-    store = openStore({ project });
+    const local = resolveLocalProject();
+    const targetDir = cmd === 'export' ? prepareExportDir(key, local) : null;
+    let project;
+    if (local) {
+      project = local.project;
+      store = openStore({ project: local.project, dataDir: local.dataDir });
+    } else {
+      project = resolveProject({ cwd: process.cwd(), env: process.env });
+      store = openStore({ project });
+    }
 
     if (cmd === 'list') {
       const items = listAll(store).map(stripBody);

@@ -12,6 +12,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolveLocalProject } from './local-project.mjs';
 import { resolveProject } from './project.mjs';
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -236,7 +237,7 @@ function buildPluginManifest(templatePlugin, pluginName) {
   return manifest;
 }
 
-function buildCaptureWrapper({ hookScriptUrl, dataDir, captureProjectsCsv }) {
+function buildCaptureWrapper({ hookScriptUrl, dataDir, captureProjectsCsv, localRoot = null }) {
   const lines = [
     `import { main } from ${JSON.stringify(hookScriptUrl)};`,
     '',
@@ -245,6 +246,11 @@ function buildCaptureWrapper({ hookScriptUrl, dataDir, captureProjectsCsv }) {
   if (dataDir !== null) {
     lines.push(
       `if (!env.LAVATORY_HOME && !env.PROJECT_DOCS_HOME) env.LAVATORY_HOME = ${JSON.stringify(dataDir)};`,
+    );
+  }
+  if (localRoot !== null) {
+    lines.push(
+      `if (!env.LAVATORY_ROOT) env.LAVATORY_ROOT = ${JSON.stringify(localRoot)};`,
     );
   }
   if (captureProjectsCsv !== null) {
@@ -309,7 +315,8 @@ async function main() {
     throw new Error('Output directory must be outside the source package directory');
   }
 
-  const resolvedProject = resolveProject({ cwd: projectDir, env: {} });
+  const local = resolveLocalProject({ cwd: projectDir, env: {} });
+  const resolvedProject = local !== null ? local.project : resolveProject({ cwd: projectDir, env: {} });
   if (typeof resolvedProject !== 'string' || !PROJECT_ID_RE.test(resolvedProject)) {
     throw new Error(`resolveProject did not return a valid project identifier for ${projectDir}`);
   }
@@ -318,9 +325,11 @@ async function main() {
   const templatePlugin = JSON.parse(templatePluginRaw);
   const pluginManifest = buildPluginManifest(templatePlugin, pluginName);
 
-  const mcpEnv = {
-    LAVATORY_PROJECT: resolvedProject,
-  };
+  const mcpEnv = {};
+  if (local !== null) {
+    mcpEnv.LAVATORY_ROOT = local.root;
+  }
+  mcpEnv.LAVATORY_PROJECT = resolvedProject;
   if (enableHistory) {
     mcpEnv.LAVATORY_HISTORY = '1';
   }
@@ -348,6 +357,7 @@ async function main() {
     hookScriptUrl: pathToFileURL(hookScriptPath).href,
     dataDir,
     captureProjectsCsv,
+    localRoot: enableCapture && local !== null ? local.root : null,
   });
   const hooksConfig = buildHooksConfig(pluginName, process.execPath);
 
@@ -386,6 +396,10 @@ async function main() {
   );
 
   console.log(`Generated Antigravity plugin at ${outDir}`);
+  if (local !== null) {
+    console.log('mode: local');
+    console.log(`root: ${local.root}`);
+  }
   console.log(`project: ${resolvedProject}`);
   console.log(`plugin: ${pluginName}`);
   console.log(`history: ${enableHistory ? 'enabled' : 'disabled'}`);

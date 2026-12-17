@@ -169,6 +169,27 @@ test('lavatory init codex renders valid JSON with placeholders fully replaced an
   assert.equal(startHook.commandWindows, `& "${customNode}" "${customRepo}/codex-residue-hook.mjs"`);
 });
 
+test('lavatory init without target initializes the current directory as a local project', async (t) => {
+  const root = await makeTempRoot(t);
+  const projectDir = path.join(root, 'project');
+  const dataDir = path.join(root, 'unused-data');
+  await mkdir(projectDir, { recursive: true });
+
+  const env = controlledEnv({ LAVATORY_HOME: dataDir });
+  const res = runCli(['init'], { cwd: projectDir, env });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stderr, '');
+
+  const parsed = JSON.parse(res.stdout);
+  assert.match(parsed.project, /^lav-[0-9a-f]{32}$/);
+  assert.equal(parsed.dataDir, path.join(parsed.root, '.lavatory', 'local'));
+  const marker = JSON.parse(
+    await readFile(path.join(projectDir, '.lavatory', 'project.json'), 'utf8'),
+  );
+  assert.deepEqual(marker, { version: 1, id: parsed.project });
+  assert.equal(existsSync(dataDir), false);
+});
+
 test('lavatory init antigravity generates a complete valid plugin bundle', async (t) => {
   const root = await makeTempRoot(t);
   const tempProj = path.join(root, 'sample-proj');
@@ -229,7 +250,7 @@ test('lavatory init usage and validation errors exit non-zero and name lavatory 
   const env = controlledEnv({ LAVATORY_HOME: path.join(root, 'data') });
 
   const cases = [
-    { name: 'missing target', args: ['init'] },
+    { name: 'extra positional in init project', args: ['init', 'project', 'extra'] },
     { name: 'unknown target', args: ['init', 'unknown-host'] },
     { name: 'invalid --project', args: ['init', 'generic', '--project', 'BAD_PROJECT!'] },
     { name: 'invalid --allow-projects', args: ['init', 'generic', '--allow-projects', 'ok,BAD!'] },
@@ -253,7 +274,29 @@ test('lavatory init usage and validation errors exit non-zero and name lavatory 
   const topUsage = runCli([], { cwd: root, env });
   assert.notEqual(topUsage.status, 0);
   assert.match(topUsage.stderr, /Usage: lavatory/);
-  assert.match(topUsage.stderr, /lavatory init <generic\|antigravity\|dsh\|codex>/);
+  assert.match(topUsage.stderr, /lavatory init \[project\|generic\|antigravity\|dsh\|codex\]/);
+
+  const unknownTarget = runCli(['init', 'unknown-host'], { cwd: root, env });
+  assert.notEqual(unknownTarget.status, 0);
+  assert.match(
+    unknownTarget.stderr,
+    /Usage: lavatory init \[project\|generic\|antigravity\|dsh\|codex\] \[options\]/,
+  );
+
+  const emptyStdout = createMemoryStream();
+  const emptyStderr = createMemoryStream();
+  const emptyCode = runInitCommand([], {
+    execPath: process.execPath,
+    packageRoot: REPO_ROOT,
+    stdout: emptyStdout,
+    stderr: emptyStderr,
+  });
+  assert.equal(emptyCode, 1);
+  assert.equal(emptyStdout.toString(), '');
+  assert.equal(
+    emptyStderr.toString(),
+    'Usage: lavatory init [project|generic|antigravity|dsh|codex] [options]\n',
+  );
 });
 
 test('runInitCommand forwards custom streams for direct API calls', async (t) => {

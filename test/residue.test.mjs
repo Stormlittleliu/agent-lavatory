@@ -82,6 +82,48 @@ test('replays are duplicates, conflicting seq keeps the original row', (t) => {
   assert.equal(again.duplicates, 2);
 });
 
+test('cross-project and cross-event-type same seq with identical empty payload are conflicts', (t) => {
+  const { store } = openTempStore(t);
+  const key = { host: 'codex', session_id: 'session-collision', seq: 1 };
+
+  const first = store.appendEvents([
+    base({ ...key, project: 'project-alpha', event_type: 'turn/start', payload: {} }),
+  ]);
+  assert.equal(first.inserted, 1);
+  assert.equal(first.duplicates, 0);
+  assert.equal(first.conflicts, 0);
+
+  const exactDup = store.appendEvents([
+    base({ ...key, project: 'project-alpha', event_type: 'turn/start', payload: {} }),
+  ]);
+  assert.equal(exactDup.inserted, 0);
+  assert.equal(exactDup.duplicates, 1);
+  assert.equal(exactDup.conflicts, 0);
+  assert.equal(exactDup.results[0].status, 'duplicate');
+
+  const crossProject = store.appendEvents([
+    base({ ...key, project: 'project-beta', event_type: 'turn/start', payload: {} }),
+  ]);
+  assert.equal(crossProject.inserted, 0);
+  assert.equal(crossProject.duplicates, 0);
+  assert.equal(crossProject.conflicts, 1);
+  assert.equal(crossProject.results[0].status, 'conflict');
+
+  const crossEventType = store.appendEvents([
+    base({ ...key, project: 'project-alpha', event_type: 'turn/end', payload: {} }),
+  ]);
+  assert.equal(crossEventType.inserted, 0);
+  assert.equal(crossEventType.duplicates, 0);
+  assert.equal(crossEventType.conflicts, 1);
+  assert.equal(crossEventType.results[0].status, 'conflict');
+
+  const rows = store.readSession({ host: key.host, session_id: key.session_id });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].project, 'project-alpha');
+  assert.equal(rows[0].event_type, 'turn/start');
+  assert.deepEqual(rows[0].payload, {});
+});
+
 test('invalid event rejects the whole batch without writing', (t) => {
   const { store } = openTempStore(t);
   assert.throws(

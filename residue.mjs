@@ -151,7 +151,7 @@ export function openResidueStore(options = {}) {
 
   const stmtInsert = db.prepare(INSERT_SQL);
   const stmtExisting = db.prepare(
-    'SELECT payload_sha256 FROM residue_events WHERE host = ? AND session_id = ? AND seq = ?',
+    'SELECT project, event_type, payload_sha256 FROM residue_events WHERE host = ? AND session_id = ? AND seq = ?',
   );
   const stmtNextSeq = db.prepare(
     'SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM residue_events WHERE host = ? AND session_id = ?',
@@ -168,11 +168,18 @@ export function openResidueStore(options = {}) {
    * monotonic number inside the write transaction.
    *
    * @param {Record<string, any> | Record<string, any>[]} events
-   * @param {{ now?: number, maxPayloadBytes?: number }} [appendOptions]
+   * @param {{ now?: number, maxPayloadBytes?: number, seqFloor?: number }} [appendOptions]
    */
   function appendEvents(events, appendOptions = {}) {
     assertOpen();
     if (!isPlainObject(appendOptions)) throw new TypeError('append options must be an object');
+    if (
+      appendOptions.seqFloor !== undefined &&
+      (!Number.isSafeInteger(appendOptions.seqFloor) || appendOptions.seqFloor < 0)
+    ) {
+      throw new TypeError('seqFloor must be a non-negative safe integer');
+    }
+    const seqFloor = appendOptions.seqFloor === undefined ? 0 : appendOptions.seqFloor;
     const list = Array.isArray(events) ? events : [events];
     const now = Number.isFinite(appendOptions.now) ? Math.trunc(appendOptions.now) : Date.now();
     const normalized = list.map((event, index) => {
@@ -202,12 +209,19 @@ export function openResidueStore(options = {}) {
         const event = normalized[index];
         let seq = event.seq;
         if (seq === null) {
-          seq = Number(stmtNextSeq.get(event.host, event.session_id).next_seq);
+          seq = Math.max(
+            Number(stmtNextSeq.get(event.host, event.session_id).next_seq),
+            seqFloor,
+          );
         }
         const existing = stmtExisting.get(event.host, event.session_id, seq);
         let status;
         if (existing !== undefined) {
-          status = existing.payload_sha256 === event.payload_sha256 ? 'duplicate' : 'conflict';
+          status = (
+            existing.project === event.project &&
+            existing.event_type === event.event_type &&
+            existing.payload_sha256 === event.payload_sha256
+          ) ? 'duplicate' : 'conflict';
         } else {
           stmtInsert.run(
             event.schema_version,

@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { initLocalProject } from '../local-project.mjs';
 import { resolveProject } from '../project.mjs';
 import { openResidueStore } from '../residue.mjs';
 
@@ -51,6 +52,7 @@ function cleanHookEnv(extra = {}) {
   const env = { ...process.env };
   delete env.LAVATORY_HOME;
   delete env.PROJECT_DOCS_HOME;
+  delete env.LAVATORY_ROOT;
   delete env.LAVATORY_PROJECT;
   delete env.PROJECT_DOCS_PROJECT;
   delete env.LAVATORY_CAPTURE_PROJECTS;
@@ -567,4 +569,172 @@ test('rejects an outside-looking output that reaches the source package or templ
   assert.match(result.stderr, /antigravity template directory or inside it/);
   assert.equal(existsSync(outViaTemplateLink), false);
   assert.equal(existsSync(actualInsideTemplate), false);
+});
+
+test('local .lavatory project emits LAVATORY_ROOT and dual-writes residue while denying unrelated workspaces', async (t) => {
+  const root = await makeTempRoot(t);
+  const projectDir = await makeProject(root, 'Local Repo');
+  const otherGitDir = await makeProject(root, 'Other Git Repo');
+  const otherLocalDir = await makeProject(root, 'Other Local Repo');
+  const local = initLocalProject(projectDir);
+  const otherLocal = initLocalProject(otherLocalDir);
+  const outDir = path.join(root, 'local plugin out');
+  const archiveDir = path.join(root, 'archive data');
+
+  const result = await runBuild([
+    projectDir,
+    outDir,
+    '--enable-history',
+    '--enable-capture',
+    '--data-dir',
+    archiveDir,
+  ]);
+  assert.equal(result.code, 0, result.stderr);
+
+  assert.match(local.project, /^lav-[0-9a-f]{32}$/);
+  assert.match(result.stdout, /mode: local/);
+  assert.match(result.stdout, new RegExp(`root: ${local.root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.match(result.stdout, new RegExp(`project: ${local.project}`));
+  assert.match(result.stdout, /plugin: mcp-agent-lavatory/);
+  assert.match(result.stdout, /history: enabled/);
+  assert.match(result.stdout, /capture: enabled/);
+
+  const mcpConfig = JSON.parse(await readFile(path.join(outDir, 'mcp_config.json'), 'utf8'));
+  assert.deepEqual(mcpConfig, {
+    mcpServers: {
+      'mcp-agent-lavatory': {
+        command: process.execPath,
+        args: [LAUNCHER_PATH],
+        env: {
+          LAVATORY_ROOT: local.root,
+          LAVATORY_PROJECT: local.project,
+          LAVATORY_HISTORY: '1',
+          LAVATORY_HOME: path.resolve(archiveDir),
+        },
+      },
+    },
+  });
+
+  const hooksJson = JSON.parse(await readFile(path.join(outDir, 'hooks.json'), 'utf8'));
+  const hookCommand = assertHooksSchema(hooksJson, 'mcp-agent-lavatory');
+
+  const captureWrapper = await readFile(path.join(outDir, 'hooks', 'capture.mjs'), 'utf8');
+  assert.equal(captureWrapper.includes('\r\n'), false);
+  assert.equal(captureWrapper.endsWith('\n'), true);
+  assert.equal(captureWrapper.includes('LAVATORY_PROJECT'), false);
+  assert.equal(
+    captureWrapper.includes(`if (!env.LAVATORY_ROOT) env.LAVATORY_ROOT = ${JSON.stringify(local.root)};`),
+    true,
+  );
+  assert.equal(
+    captureWrapper.includes(
+      `if (!env.LAVATORY_CAPTURE_PROJECTS) env.LAVATORY_CAPTURE_PROJECTS = ${JSON.stringify(local.project)};`,
+    ),
+    true,
+  );
+
+  const childEnv = cleanHookEnv();
+  const sessionId = 'conv-local-dual-write';
+
+  const preInvRun = await runShellHookCommand(hookCommand, {
+    cwd: outDir,
+    env: childEnv,
+    stdinText: JSON.stringify({
+      hookEventName: 'PreInvocation',
+      conversationId: sessionId,
+      invocationNum: 0,
+      initialNumSteps: 0,
+      lastUserInput: 'inspect local project',
+      cwd: projectDir,
+    }),
+  });
+  assert.equal(preInvRun.code, 0, preInvRun.stderr);
+  assert.equal(preInvRun.stdout, '{}\n');
+
+  const preToolRun = await runShellHookCommand(hookCommand, {
+    cwd: outDir,
+    env: childEnv,
+    stdinText: JSON.stringify({
+      hookEventName: 'PreToolUse',
+      conversationId: sessionId,
+      stepIdx: 1,
+      toolCall: { id: 'call-local-1', name: 'doc_list', args: {} },
+      cwd: projectDir,
+    }),
+  });
+  assert.equal(preToolRun.code, 0, preToolRun.stderr);
+  assert.equal(preToolRun.stdout, '{"decision":"allow"}\n');
+
+  const unrelatedGitRun = await runShellHookCommand(hookCommand, {
+    cwd: outDir,
+    env: childEnv,
+    stdinText: JSON.stringify({
+      hookEventName: 'PreToolUse',
+      conversationId: 'conv-unrelated-git',
+      stepIdx: 0,
+      toolCall: { id: 'call-git', name: 'read_file', args: { path: 'README.md' } },
+      cwd: otherGitDir,
+    }),
+  });
+  assert.equal(unrelatedGitRun.code, 0, unrelatedGitRun.stderr);
+  assert.equal(unrelatedGitRun.stdout, '{"decision":"allow"}\n');
+
+  const unrelatedLocalRun = await runShellHookCommand(hookCommand, {
+    cwd: outDir,
+    env: childEnv,
+    stdinText: JSON.stringify({
+      hookEventName: 'PreToolUse',
+      conversationId: 'conv-unrelated-local',
+      stepIdx: 0,
+      toolCall: { id: 'call-other-local', name: 'read_file', args: { path: 'README.md' } },
+      cwd: otherLocalDir,
+    }),
+  });
+  assert.equal(unrelatedLocalRun.code, 0, unrelatedLocalRun.stderr);
+  assert.equal(unrelatedLocalRun.stdout, '{"decision":"allow"}\n');
+
+  const archiveDb = path.join(archiveDir, 'residue.sqlite');
+  const localDb = path.join(projectDir, '.lavatory', 'local', 'residue.sqlite');
+  const otherLocalDb = path.join(otherLocal.dataDir, 'residue.sqlite');
+  assert.equal(existsSync(archiveDb), true, 'archive residue.sqlite must exist');
+  assert.equal(existsSync(localDb), true, 'project local residue.sqlite must exist');
+  assert.equal(existsSync(otherLocalDb), false, 'unrelated local residue.sqlite must not be created');
+  assert.equal(existsSync(path.join(archiveDir, 'capture-errors.jsonl')), false);
+
+  for (const dataDir of [archiveDir, path.join(projectDir, '.lavatory', 'local')]) {
+    const store = openResidueStore({ dataDir });
+    try {
+      const sessions = store.listSessions({ host: 'antigravity' });
+      assert.equal(sessions.length, 1);
+      assert.equal(sessions[0].project, local.project);
+      assert.equal(sessions[0].session_id, sessionId);
+      assert.equal(sessions[0].event_count, 2);
+
+      const events = store.readSession({
+        host: 'antigravity',
+        session_id: sessionId,
+        project: local.project,
+      });
+      assert.equal(events.length, 2);
+      assert.equal(events[0].event_type, 'PreInvocation');
+      assert.equal(events[0].payload.lastUserInput, 'inspect local project');
+      assert.equal(events[1].event_type, 'PreToolUse');
+      assert.equal(events[1].payload.toolCall.name, 'doc_list');
+    } finally {
+      store.close();
+    }
+  }
+
+  // Without --enable-capture, local project still keeps capture closed by default
+  const defaultOutDir = path.join(root, 'local plugin default');
+  const defaultRes = await runBuild([projectDir, defaultOutDir]);
+  assert.equal(defaultRes.code, 0, defaultRes.stderr);
+  const defaultWrapper = await readFile(path.join(defaultOutDir, 'hooks', 'capture.mjs'), 'utf8');
+  assert.equal(defaultWrapper.includes('LAVATORY_CAPTURE_PROJECTS'), false);
+  assert.equal(defaultWrapper.includes('LAVATORY_ROOT'), false);
+  const defaultMcp = JSON.parse(await readFile(path.join(defaultOutDir, 'mcp_config.json'), 'utf8'));
+  assert.deepEqual(defaultMcp.mcpServers['mcp-agent-lavatory'].env, {
+    LAVATORY_ROOT: local.root,
+    LAVATORY_PROJECT: local.project,
+  });
 });

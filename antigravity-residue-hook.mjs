@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openResidueStore } from './residue.mjs';
 import { captureAllowed, publicPayload } from './history-public.mjs';
+import { captureLocal } from './local-capture.mjs';
 import {
   preferredEnvValue,
   resolveDefaultDataDir,
@@ -118,7 +119,7 @@ function resolveEventProject(input, env) {
   if (explicit !== undefined) {
     return explicit;
   }
-  if (typeof input.cwd === 'string' && input.cwd.length > 0) {
+  if (hasNonEmptyCwd(input)) {
     try {
       return resolveProject({ cwd: input.cwd, env: {} });
     } catch {
@@ -127,6 +128,7 @@ function resolveEventProject(input, env) {
   }
   if (
     Array.isArray(input.workspacePaths) &&
+    input.workspacePaths.length === 1 &&
     typeof input.workspacePaths[0] === 'string' &&
     input.workspacePaths[0].length > 0
   ) {
@@ -137,6 +139,18 @@ function resolveEventProject(input, env) {
     }
   }
   return null;
+}
+
+function hasNonEmptyCwd(input) {
+  return typeof input.cwd === 'string' && input.cwd.length > 0;
+}
+
+function hasAmbiguousWorkspacePaths(input) {
+  return (
+    !hasNonEmptyCwd(input) &&
+    Array.isArray(input.workspacePaths) &&
+    input.workspacePaths.length > 1
+  );
 }
 
 /**
@@ -162,14 +176,14 @@ export function mapAntigravityHookToResidueEvent(
   ) {
     throw new TypeError('conversationId must be a non-empty string');
   }
-  const cwd =
-    typeof input.cwd === 'string' && input.cwd.length > 0
-      ? input.cwd
-      : Array.isArray(input.workspacePaths) &&
-          typeof input.workspacePaths[0] === 'string' &&
-          input.workspacePaths[0].length > 0
-        ? input.workspacePaths[0]
-        : null;
+  const cwd = hasNonEmptyCwd(input)
+    ? input.cwd
+    : !hasAmbiguousWorkspacePaths(input) &&
+        Array.isArray(input.workspacePaths) &&
+        typeof input.workspacePaths[0] === 'string' &&
+        input.workspacePaths[0].length > 0
+      ? input.workspacePaths[0]
+      : null;
   return {
     host: 'antigravity',
     project:
@@ -239,7 +253,7 @@ export function runAntigravityHook({
       eventType = input.hookEventName;
     }
     const envelope = mapAntigravityHookToResidueEvent(input, { env, now });
-    if (!captureAllowed(envelope.project, env)) {
+    if (hasAmbiguousWorkspacePaths(input)) {
       return {
         ok: false,
         stdout: neutralJsonFor(eventType),
@@ -250,6 +264,28 @@ export function runAntigravityHook({
       ...envelope,
       payload: publicPayload('antigravity', envelope.event_type, envelope.payload),
     };
+    const localResult = captureLocal(safeEnvelope, env, now);
+    if (localResult !== null) {
+      if (localResult.ok) {
+        return {
+          ok: true,
+          stdout: neutralJsonFor(eventType),
+          appended: localResult,
+        };
+      }
+      return {
+        ok: false,
+        stdout: neutralJsonFor(eventType),
+        reason: 'capture_disabled',
+      };
+    }
+    if (!captureAllowed(envelope.project, env)) {
+      return {
+        ok: false,
+        stdout: neutralJsonFor(eventType),
+        reason: 'capture_disabled',
+      };
+    }
     store = openStore();
     const appended = store.appendEvents([safeEnvelope], { now });
     return {

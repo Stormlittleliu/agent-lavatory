@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveLocalProject } from './local-project.mjs';
 import { resolveProject } from './project.mjs';
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -135,10 +136,20 @@ async function main() {
     throw new Error('Output directory must be outside the source package directory');
   }
 
-  const projectId = resolveProject({ cwd: projectDir, env: {} });
+  const local = resolveLocalProject({ cwd: projectDir, env: {} });
+  const projectId = local !== null ? local.project : resolveProject({ cwd: projectDir, env: {} });
   if (typeof projectId !== 'string' || projectId.trim() === '') {
     throw new Error(`resolveProject did not return a project identifier for ${projectDir}`);
   }
+  const env =
+    local !== null
+      ? {
+          LAVATORY_ROOT: local.root,
+          LAVATORY_PROJECT: local.project,
+        }
+      : {
+          LAVATORY_PROJECT: projectId,
+        };
   const suffix = projectSuffix(projectDir);
   const patch = [
     {
@@ -152,9 +163,7 @@ async function main() {
             command: process.execPath,
             args: [launcherPath],
             cwd: projectDir,
-            env: {
-              LAVATORY_PROJECT: projectId
-            },
+            env,
             failOnStartupError: true,
             toolCallTimeoutMs: 60000
           }

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { openResidueStore } from '../residue.mjs';
 import { preferredEnvValue, resolveDefaultDataDir, resolveProject } from '../project.mjs';
 import { captureAllowed, publicPayload } from '../history-public.mjs';
+import { captureLocal } from '../local-capture.mjs';
 
 export const name = 'dsh-residue-observer';
 export const inject = [];
@@ -51,7 +52,7 @@ function safeResolveProject(cwd, env) {
  * Mechanical DSH (session, event) -> residue envelope mapping.
  * No summarization, importance score, classification or content-based dedupe.
  * Payload is kept raw for legacy mapper compatibility; the observer sanitizes it
- * with publicPayload only after capture is explicitly allowed.
+ * with publicPayload before capture is evaluated.
  */
 export function mapDshEventToResidueEvent(session, event, env = {}) {
   if (!session || typeof session !== 'object') {
@@ -122,6 +123,10 @@ function resolveObserverDataDir(explicitDataDir, env = process.env) {
 export function createDshResidueObserver(options = {}) {
   if (!isPlainObject(options)) throw new TypeError('observer options must be an object');
   const env = options.env ?? process.env;
+  const localEnv =
+    options.dataDir !== undefined
+      ? { ...env, LAVATORY_HOME: options.dataDir }
+      : env;
   let store = options.store ?? null;
   const ownsStore = options.store === undefined;
   let closed = false;
@@ -156,14 +161,21 @@ export function createDshResidueObserver(options = {}) {
     if (closed) return null;
     try {
       const envelope = mapDshEventToResidueEvent(session, event, env);
+      const safeEnvelope = {
+        ...envelope,
+        payload: publicPayload('dsh', envelope.event_type, envelope.payload),
+      };
+      const localResult = captureLocal(safeEnvelope, localEnv);
+      if (localResult !== null) {
+        return localResult.ok ? localResult : null;
+      }
       if (envelope.project === null || envelope.project === undefined || envelope.project === '') {
         return null;
       }
       if (!captureAllowed(envelope.project, env)) {
         return null;
       }
-      envelope.payload = publicPayload('dsh', envelope.event_type, envelope.payload);
-      return getStore().appendEvents([envelope]);
+      return getStore().appendEvents([safeEnvelope]);
     } catch (error) {
       logError(error);
       return null;

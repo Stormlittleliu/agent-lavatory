@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initLocalProject } from '../local-project.mjs';
 import { resolveProject } from '../project.mjs';
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -188,4 +189,30 @@ test('rejects an outside-looking output that reaches the source package through 
   assert.match(result.stderr, /outside the source package directory/);
   assert.equal(existsSync(outViaLink), false);
   assert.equal(existsSync(actualInsideSource), false);
+});
+
+test('generates a local-project DSH bundle with LAVATORY_ROOT and lav-* project ID', async (t) => {
+  const root = await makeTempRoot(t);
+  const projectDir = await makeProject(root, 'Local DSH Project');
+  const local = initLocalProject(projectDir);
+  const outDir = path.join(root, 'generated local dsh bundle');
+
+  const result = await runBuild([projectDir, outDir]);
+  assert.equal(result.code, 0, result.stderr);
+
+  const patch = JSON.parse(await readFile(path.join(outDir, 'cordis.patch.yml'), 'utf8'));
+  assert.ok(Array.isArray(patch));
+  assert.equal(patch.length, 1);
+  assert.equal(patch[0].insert.length, 1);
+
+  const row = patch[0].insert[0];
+  assert.equal(row.id, 'mcp-agent-lavatory');
+  assert.equal(row.config.serverName, 'lavatory_local_dsh_project');
+  assert.equal(row.config.cwd, path.resolve(projectDir));
+  assert.match(local.project, /^lav-[0-9a-f]{32}$/);
+  assert.deepEqual(row.config.env, {
+    LAVATORY_ROOT: local.root,
+    LAVATORY_PROJECT: local.project,
+  });
+  assert.equal(Object.hasOwn(row.config.env, 'LAVATORY_HOME'), false);
 });
