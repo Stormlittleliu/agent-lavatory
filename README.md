@@ -4,7 +4,7 @@
 
 > 定位：记录项目过程中的任务或会话文档，不替代正式交付文档与现行决策。
 
-当前版本为 **0.6.0**（支持通过 npm `npx -y mcp-agent-lavatory` / `npm install -g mcp-agent-lavatory` 或 GitHub 源码本地安装使用）：在完整保留 `0.5.0` 纯 MCP 能力（默认 5 个文档工具 `doc_save`、`doc_read`、`doc_list`、`doc_patch`、`doc_archive`、MCP `roots/list` 自动工作区识别、3 个内置 MCP 工作流 Prompts）、可选 R1 自动残差捕获、可选 R2 只读历史工具与 `lavatory://` 活证据校验，以及 Antigravity / Codex / DSH 原生宿主适配的基础上，**新增严格 Opt-in 的项目本地记忆架构（`.lavatory/`）**——提供无 Git / 无语言 / 无宿主假设的项目级自治存储、稳定身份 `lav-<32位十六进制>`、`LAVATORY_ROOT` 显式绑定、`lavatory init` / `status` / `import-legacy` CLI、R1 项目记忆副本双写与 MCP 切根 fail-closed 隔离；未初始化 `.lavatory/` 的现有项目 100% 保留 `0.5.0` 原有行为，`docs.sqlite` 与 `residue.sqlite` 表结构与 `0.4.x` / `0.5.0` 保持不变。
+当前版本为 **0.7.0**（支持通过 npm `npx -y mcp-agent-lavatory` / `npm install -g mcp-agent-lavatory` 或 GitHub 源码本地安装使用）：在完整保留 `0.5.0` 纯 MCP 能力（默认 5 个文档工具 `doc_save`、`doc_read`、`doc_list`、`doc_patch`、`doc_archive`、MCP `roots/list` 自动工作区识别、4 个内置 MCP 工作流 Prompts）、可选 R1 自动残差捕获、可选 R2 只读历史工具与 `lavatory://` 活证据校验，以及 `0.6.0` 严格 Opt-in 的项目本地记忆架构（`.lavatory/`）的基础上，**全面扩展并统一 Antigravity、Codex、Claude Code 与 DSH 四大宿主适配器**——新增 Claude Code 原生插件生成器与生命周期 Hook 捕获（`build-claude.mjs`、`claude-residue-hook.mjs`、`lavatory init claude`）、Codex 独立项目 bundle 生成器（`build-codex.mjs`、`lavatory init codex <dir> <out>` 并保留纯 hooks JSON 输出向后兼容），以及 DSH 生成器的 `--enable-history` / `--enable-capture` 支持；现有项目与 `docs.sqlite` / `residue.sqlite` 表结构继续保持向后兼容。
 
 ## 设计原则：分段启用、非侵入与优雅降级
 
@@ -13,11 +13,11 @@
 | 阶段 | 启用方式 | 能力范围 | 侵入性与降级表现 |
 | :--- | :--- | :--- | :--- |
 | **基础层（默认开启 / 纯 MCP 降级）** | 仅配置纯 MCP 服务（`npx -y mcp-agent-lavatory`、`launcher.mjs` 或 `server.mjs`） | 5 个文档工具（`doc_save`、`doc_read`、`doc_list`、`doc_patch`、`doc_archive`）+ 锚点新鲜度校验 + MCP `roots/list` 自动工作区识别 + 4 个内置 MCP 工作流 Prompts + 本地 `docs.sqlite` | **零侵入**。无需 Hook、无需观测插件、无需任何模型 Key，在任意支持 Stdio MCP 的宿主中均可独立完整运行 |
-| **R1 自动残差捕获（推荐开启，显式可选）** | 显式安装宿主适配器并设置 `LAVATORY_CAPTURE_PROJECTS` | 将白名单项目的会话事件机械、脱敏、只追加写入独立 `residue.sqlite` | **支持宿主推荐开启、默认关闭**。在 Antigravity / Codex / DSH 上推荐启用，以便跨会话认知工作被机械留存；不接受自动捕获时无需开启，不影响基础层，Agent 自然退回在当前会话中手动记录过程、决策与交接 |
+| **R1 自动残差捕获（推荐开启，显式可选）** | 显式安装宿主适配器并设置 `LAVATORY_CAPTURE_PROJECTS` | 将白名单项目的会话事件机械、脱敏、只追加写入独立 `residue.sqlite` | **支持宿主推荐开启、默认关闭**。在 Antigravity / Claude Code / Codex / DSH 上推荐启用，以便跨会话认知工作被机械留存；不接受自动捕获时无需开启，不影响基础层，Agent 自然退回在当前会话中手动记录过程、决策与交接 |
 | **R2 只读历史与证据校验（推荐搭配 R1，显式可选）** | 设置 `LAVATORY_HISTORY=1` | 4 个只读 `history_*` 工具、`lavatory-history` CLI 与 `doc_read` 的 `lavatory://` 活证据校验 | **显式可选、默认关闭**。搭配 R1 使用可按 `lavatory://` 链接追溯并校验历史证据；未开启时不暴露历史工具，不读写 `residue.sqlite` |
 | **R3 语义维护与上下文编排（宿主会话 / Subagent 驱动）** | 由宿主 Agent 安排主会话或 Subagent（可调用内置 `lavatory_r3_curate` Prompt） | 基于文档与残差做跨会话整编、冲突/过期识别与按任务编排上下文 | **由宿主会话模型驱动**。不内置独立外部模型进程，也不要求额外 API Key；由宿主 Agent 在当前会话或派出的 Subagent 中按需完成 |
 
-- **推荐完整模式（支持宿主优先）**：在 Antigravity、Codex、DSH 等支持生命周期 Hook / 观测器的宿主中，**推荐显式开启 R1 自动残差捕获（`LAVATORY_CAPTURE_PROJECTS`）+ R2 只读历史与证据校验（`LAVATORY_HISTORY=1`）**，让跨会话的探索、试错与执行轨迹被机械保留，并通过 `lavatory://` 链接在文档中形成可验证证据。
+- **推荐完整模式（支持宿主优先）**：在 Antigravity、Claude Code、Codex、DSH 等支持生命周期 Hook / 观测器的宿主中，**推荐显式开启 R1 自动残差捕获（`LAVATORY_CAPTURE_PROJECTS`）+ R2 只读历史与证据校验（`LAVATORY_HISTORY=1`）**，让跨会话的探索、试错与执行轨迹被机械保留，并通过 `lavatory://` 链接在文档中形成可验证证据。
 - **纯 MCP 优雅降级（面向公开发布与受限环境）**：在广泛分发或不允许安装 Hook / 旁路观测器的受限环境中，所有侵入式能力默认保持关闭，插件自然退化为**零侵入纯 MCP 服务**（5 个 `doc_*` 工具 + MCP `roots/list` 自动工作区识别 + 4 个内置 MCP 工作流 Prompts）；宿主 Agent 在当前会话或 Subagent 中手动完成交接、决策记录与 R3 整编，不依赖任何宿主专有扩展。
 - **R3 现阶段由宿主会话模型自行调度**：高层语义整理与按任务组织上下文（R3）当前由宿主 Agent 自行安排主会话或 Subagent，交由会话模型本身处理，避免引入额外的 API Key、外部模型凭证或常驻后台推理进程。
 
@@ -105,7 +105,7 @@ lavatory import-legacy <source_project> --apply
 
 ### 项目记忆副本双写（R1 增强）
 
-当目标项目已初始化 `.lavatory/`，且宿主进程同时配置了 `LAVATORY_ROOT`（指向该项目根）与 `LAVATORY_CAPTURE_PROJECTS`（包含该项目的 `lav-<32位十六进制>` ID）时，Codex hook、Antigravity hook 与 DSH observer 三个宿主适配器会启用双写模式（由 `local-capture.mjs` 统一执行）：
+当目标项目已初始化 `.lavatory/`，且宿主进程同时配置了 `LAVATORY_ROOT`（指向该项目根）与 `LAVATORY_CAPTURE_PROJECTS`（包含该项目的 `lav-<32位十六进制>` ID）时，Codex hook、Claude Code hook、Antigravity hook 与 DSH observer 四个宿主适配器会启用双写模式（由 `local-capture.mjs` 统一执行）：
 
 - **物理根一致性校验**：校验事件 `cwd` 为绝对路径且位于 `LAVATORY_ROOT` 对应真实目录内，且从事件 `cwd` 物理发现的 `.lavatory/` 与 `LAVATORY_ROOT` 指向同一目录和同一 `lav-<32位十六进制>` ID，同时要求用户归档目录（`LAVATORY_HOME` / 默认目录）与 `.lavatory/local` 分离。任一条件不满足（例如事件位于已初始化的 `.lavatory/` 目录内但未显式设置 `LAVATORY_ROOT`）均拒绝写入（fail-closed），避免静默错库。
 - **双写一致性**：先写入用户归档 `residue.sqlite` 并回读核验事件哈希与序号，再以相同 `seq` 同步写入 `<project>/.lavatory/local/residue.sqlite` 副本（冲突即报错，不覆盖）。
@@ -118,12 +118,19 @@ lavatory import-legacy <source_project> --apply
 - **已绑定本地项目时**：当进程通过 `cwd` 发现绑定到某个 `.lavatory/` 项目（未显式设置 `LAVATORY_ROOT`）且客户端支持 `roots` 能力时，服务端会在握手后及每次 `notifications/roots/list_changed` 校验 `roots/list`：仅当客户端返回**唯一且真实路径与已绑定本地根完全一致**的 root 时才放行；若客户端将 roots 切换到其他目录（即使目标目录复制了完全相同的 `project.json` ID）、返回多个/空 roots（撤销 roots）、校验超时或指向损坏 marker，服务端立即 fail-closed 拒绝工具调用，直到恢复匹配 root 或以显式 `LAVATORY_ROOT` 重启。
 - **旧模式进程遇到本地项目 root 时**：以未初始化旧模式启动的动态 `roots/list` 进程，若客户端切换到一个已初始化 `.lavatory/` 的目录或包含损坏 marker 的目录，服务端同样 fail-closed 拒绝访问，提示以 `LAVATORY_ROOT` 指向该项目根重启，防止旧模式误操作或绕过本地库。
 
-### 宿主生成器兼容
+### 宿主生成器兼容与四宿主适配器对比
 
-`build-antigravity.mjs`、`build-dsh.mjs` 以及 `lavatory init antigravity` / `lavatory init dsh` 已兼容本地 `.lavatory/` 项目：
+`build-antigravity.mjs`、`build-claude.mjs`、`build-codex.mjs`、`build-dsh.mjs` 以及 `lavatory init antigravity|claude|codex|dsh` 均已兼容本地 `.lavatory/` 项目：
 
-- 当目标项目目录已初始化 `.lavatory/` 时，生成器会自动读取其 `lav-<32位十六进制>` ID，并在生成的宿主配置（Antigravity `mcp_config.json` 与 `hooks/capture.mjs` 包装器、DSH `cordis.patch.yml`）中自动写入 `LAVATORY_ROOT` 与对应的 `LAVATORY_PROJECT`（及 `--enable-capture` 时的 `LAVATORY_CAPTURE_PROJECTS`）。
+- 当目标项目目录已初始化 `.lavatory/` 时，生成器会自动读取其 `lav-<32位十六进制>` ID，并在生成的宿主配置中自动写入 `LAVATORY_ROOT` 与对应的 `LAVATORY_PROJECT`（及启用捕获时的 `LAVATORY_CAPTURE_PROJECTS`）。
 - 当目标项目目录尚未初始化 `.lavatory/` 时，生成器保持与 `0.5.0` 完全一致的共享命名空间（`codex-<32位十六进制>`）行为。
+
+| 宿主 | 生成器 / 初始化入口 | 核心产物与选项 | R1 自动捕获机制 |
+| :--- | :--- | :--- | :--- |
+| **Antigravity** | `build-antigravity.mjs` / `lavatory init antigravity <abs-project-dir> <abs-new-out-dir> [...]` | 生成单项目插件目录（`plugin.json`、`mcp_config.json`、`rules/`、`skills/` 与可选 `hooks.json`），支持 `--enable-history`、`--enable-capture`、`--allow-projects`、`--data-dir`、`--plugin-name` | `antigravity-residue-hook.mjs`（6 个生命周期事件，protojson 协议） |
+| **Codex** | `build-codex.mjs` / `lavatory init codex <abs-project-dir> <abs-new-out-dir> [...]`；纯 hooks JSON 回退：`lavatory init codex [--node <path>] [--repo <path>]` | 传入 `<dir> <out>` 时生成单项目外置 Codex bundle（`config.mcp.toml` 与可选 `hooks.json`），支持 `--enable-history`、`--enable-capture`、`--allow-projects`、`--data-dir`、`--server-name`；不传位置参数（或仅传 `--node` / `--repo`）时直接向 stdout 输出纯 hooks JSON | `codex-residue-hook.mjs`（stdin JSON command hooks，需在 `/hooks` 中审查信任） |
+| **Claude Code** | `build-claude.mjs` / `lavatory init claude <abs-project-dir> <abs-new-out-dir> [...]` | 生成单项目 Claude Code 插件目录（`.claude-plugin/plugin.json`、`.mcp.json` 与可选 `hooks/hooks.json`），支持 `--enable-history`、`--enable-capture`、`--allow-projects`、`--data-dir`、`--plugin-name` | `claude-residue-hook.mjs`（生命周期 hook 静默入口，受 `LAVATORY_CAPTURE_PROJECTS` 门禁） |
+| **DSH** | `build-dsh.mjs` / `lavatory init dsh <abs-project-dir> <abs-new-out-dir> [--enable-history] [--enable-capture]` | 生成单项目 DSH profile bundle（`cordis.patch.yml` 等），支持 `--enable-history`、`--enable-capture`、`--allow-projects`、`--data-dir` | `dsh-residue-observer/`（只读订阅 `session/event` 的旁路 observer 插件） |
 
 ## 安装
 
@@ -150,21 +157,21 @@ npm ci
 ## 安装、升级与回滚
 
 - 建议使用仓库外绝对路径的独立 `LAVATORY_HOME`（未设置时使用默认目录），并限制数据目录访问权限；若采用 V0.6 项目本地记忆（`.lavatory/`），请确保 `.lavatory/.gitignore` 保持 `*` 且不要手动将其加入版本控制。
-- **严格 Opt-in 与 0.5.0 兼容**：`.lavatory/` 为严格按需启用。升级到 `0.6.0` 后，所有尚未初始化 `.lavatory/` 的现有项目 100% 保留 `0.5.0` 共享命名空间与 `LAVATORY_HOME` 行为，无需任何改动即可无缝继续使用。
+- **严格 Opt-in 与 0.5.0 兼容**：`.lavatory/` 为严格按需启用。升级到 `0.7.0` 后，所有尚未初始化 `.lavatory/` 的现有项目 100% 保留 `0.5.0` 共享命名空间与 `LAVATORY_HOME` 行为，无需任何改动即可无缝继续使用。
 - **存量项目无损迁移到 `.lavatory/`**：如需将已有项目迁入 `.lavatory/`，先在项目根目录执行 `lavatory init`，再运行只读预检 `lavatory import-legacy <source_project>` 确认记录数，最后执行 `lavatory import-legacy <source_project> --apply` 完成事务性幂等导入；原用户归档数据库全程只读、保持完整不动。
 - 升级前先停止宿主中连接本服务的进程及全部 CLI，完整备份数据目录（用户归档目录及已初始化项目的 `.lavatory/local/` 内的 `docs.sqlite`、`residue.sqlite` 与存在的 `-wal`/`-shm` 等附属文件）与配置。
-- `0.6.0` 保持与 `0.4.x` / `0.5.0` 相同的表结构；后续引入锚点元数据（`docs` 新增 `anchors`、`polarity`、`recheck` 列）与保留策略（`residue` 新增 `residue_seq_highwater` 与 `retention_log` 表）时会在打开库时自动执行向后兼容的幂等迁移。需要回滚到旧版本时，停止进程，恢复旧版本代码或指定版本包并完整还原备份目录后再启动；不要在进程运行时直接覆盖数据库文件。
+- `0.7.0` 保持与 `0.4.x` / `0.5.0` / `0.6.0` 兼容的数据库格式；`docs` 的 `anchors`/`polarity`/`recheck` 列与 `residue` 的 `residue_seq_highwater`/`retention_log` 表均在打开库时自动执行向后兼容的幂等迁移。需要回滚到旧版本时，停止进程，恢复旧版本代码或指定版本包并完整还原备份目录后再启动；不要在进程运行时直接覆盖数据库文件。
 
 ## 配置
 
 ### 环境变量
 
 - `LAVATORY_ROOT`（可选，V0.6 新增）：已初始化 `.lavatory/` 项目的绝对根目录路径。显式绑定该本地项目（支持从任意工作目录访问），优先于 `cwd` 向上自动发现；非绝对路径、目录不存在或 `.lavatory/` 布局/marker 非法时直接拒绝，绝不静默回退。与不匹配的 `LAVATORY_PROJECT`（或兼容别名 `PROJECT_DOCS_PROJECT`）同时设置时返回冲突错误（`LAVATORY_PROJECT_CONFLICT`）。
-- `LAVATORY_PROJECT`：稳定的项目名，匹配 `^[a-z0-9][a-z0-9._-]{0,79}$`。在未绑定 `.lavatory/` 本地项目时：使用 `server.mjs` 直接启动必填；使用 `launcher.mjs` 时可选，未设置或为空时由启动器按共享命名空间规则生成（且支持在未显式指定时通过 MCP `roots/list` 自动识别工作区）。在非本地项目模式下，已设置且非空时原样使用，并**始终优先于 MCP `roots/list` 与自动 `cwd` 解析**（启动器、服务端、Codex hook、DSH observer 与 Antigravity hook 均如此）；若同时命中 `.lavatory/` 本地项目，其值必须与 `.lavatory/project.json` 的 `id` 一致，否则报冲突。显式配置只能用于单项目进程或专用 profile，不能作为多项目全局环境变量设置；改名等同于切换到另一个逻辑项目。
+- `LAVATORY_PROJECT`：稳定的项目名，匹配 `^[a-z0-9][a-z0-9._-]{0,79}$`。在未绑定 `.lavatory/` 本地项目时：使用 `server.mjs` 直接启动必填；使用 `launcher.mjs` 时可选，未设置或为空时由启动器按共享命名空间规则生成（且支持在未显式指定时通过 MCP `roots/list` 自动识别工作区）。在非本地项目模式下，已设置且非空时原样使用，并**始终优先于 MCP `roots/list` 与自动 `cwd` 解析**（启动器、服务端、Codex hook、Claude Code hook、DSH observer 与 Antigravity hook 均如此）；若同时命中 `.lavatory/` 本地项目，其值必须与 `.lavatory/project.json` 的 `id` 一致，否则报冲突。显式配置只能用于单项目进程或专用 profile，不能作为多项目全局环境变量设置；改名等同于切换到另一个逻辑项目。
 - `LAVATORY_HOME`（可选）：绝对路径的外置数据目录（用户归档与未初始化项目的默认库）；未设置时默认使用 `os.homedir()/.mcp-agent-lavatory`。为兼容已有数据，如果新目录下没有 `docs.sqlite` 而旧目录 `os.homedir()/.project-docs-mcp/docs.sqlite` 存在，则沿用旧目录。在已绑定 `.lavatory/` 本地项目时，MCP 文档/历史读写使用 `<project>/.lavatory/local/`，而 `LAVATORY_HOME` 仍用于 R1 双写的用户归档目标与 `lavatory import-legacy` 的源目录。启动器不设置也不修改该变量。
 - `LAVATORY_ALLOW_PROJECTS`（可选）：逗号分隔的额外允许项目 ID 列表，均须匹配 `^[a-z0-9][a-z0-9._-]{0,79}$`（仅在未绑定本地 `.lavatory/` 项目的旧模式下生效；绑定本地项目时进程严格锁定在当前单个本地项目）。启动项目始终在允许列表首位；每个工具可用可选 `project` 参数显式选择允许列表内的项目，超出列表返回 `PROJECT_DENIED`。不存在全局项目切换。history 工具复用同一选择白名单。
 - `LAVATORY_HISTORY`（可选）：设为 `1` 时在 MCP 服务中启用只读 `history_list`、`history_timeline`、`history_action`、`history_search` 及 `doc_read` 的 `lavatory://` 引用校验；默认关闭。
-- `LAVATORY_CAPTURE_PROJECTS`（可选，捕获开关）：仅在宿主进程中生效，逗号分隔的合法项目 ID 列表（任一项非法则整体拒绝捕获）；各捕获适配器（Codex hook、DSH observer、Antigravity hook）都按逻辑项目 ID 门禁，只有列表内项目会被自动捕获，默认关闭（未设置或为空不捕获）。对已初始化 `.lavatory/` 的项目，还需同时配置 `LAVATORY_ROOT` 且白名单包含其 `lav-<32位十六进制>` ID，才会触发用户归档 + `.lavatory/local/residue.sqlite` 双写。
+- `LAVATORY_CAPTURE_PROJECTS`（可选，捕获开关）：仅在宿主进程中生效，逗号分隔的合法项目 ID 列表（任一项非法则整体拒绝捕获）；各捕获适配器（Codex hook、Claude Code hook、DSH observer、Antigravity hook）都按逻辑项目 ID 门禁，只有列表内项目会被自动捕获，默认关闭（未设置或为空不捕获）。对已初始化 `.lavatory/` 的项目，还需同时配置 `LAVATORY_ROOT` 且白名单包含其 `lav-<32位十六进制>` ID，才会触发用户归档 + `.lavatory/local/residue.sqlite` 双写。
 - `LAVATORY_TRACE`（可选诊断，非稳定对外契约）：绝对 `.jsonl` 路径，且必须位于当前工作目录之外；非法值会被忽略并在 stderr 警告。启用后为每次 MCP 工具调用（同时覆盖 `doc_*` 与 `history_*`）追加最小调用记录，写入失败不影响 MCP 输出。
 
 旧的 `PROJECT_DOCS_PROJECT`、`PROJECT_DOCS_HOME`、`PROJECT_DOCS_ALLOW_PROJECTS`、`PROJECT_DOCS_TRACE` 仍作为兼容别名接受，新的 `LAVATORY_*` 变量优先。测试还支持 `LAVATORY_TEST_ROOT`/`LAVATORY_TEST_BIN`（旧的 `PROJECT_DOCS_TEST_*` 同样兼容）。
@@ -188,11 +195,11 @@ npm ci
 - **本地项目切根隔离（fail-closed）**：若客户端 root 指向已初始化 `.lavatory/` 的目录或损坏 marker，或已绑定本地项目的进程收到不匹配/撤销/多根的 `roots/list`，服务端均 fail-closed 拒绝访问，详见上文“MCP 切根隔离”；
 - **无缝回退**：对于未绑定本地项目、未声明 `roots` 能力、未返回合法 `file://` 根目录或请求失败的客户端，服务端自动回退到启动器基于 `cwd` 计算出的命名空间，不中断启动。
 
-该命名空间规则与 Codex 侧启动器一致，即“共享命名空间”：Codex、DSH、Antigravity 以及支持 `roots/list` 或以项目根为 cwd 启动服务的通用 MCP 宿主，在使用默认数据目录时，会读写同一逻辑项目下的现有文档。对于未初始化 `.lavatory/` 的旧模式项目，目录移动或重命名会产生不同的命名空间；需要随目录稳定迁移身份与数据时，推荐执行 `lavatory init` 启用 `.lavatory/`（或显式设置 `LAVATORY_PROJECT`）。`codex-` 前缀是为兼容 Codex 共享命名空间而保留的协议标识，不属于旧产品命名。启动器不向 stdout/stderr 输出额外内容。
+该命名空间规则与 Codex 侧启动器一致，即“共享命名空间”：Codex、Claude Code、DSH、Antigravity 以及支持 `roots/list` 或以项目根为 cwd 启动服务的通用 MCP 宿主，在使用默认数据目录时，会读写同一逻辑项目下的现有文档。对于未初始化 `.lavatory/` 的旧模式项目，目录移动或重命名会产生不同的命名空间；需要随目录稳定迁移身份与数据时，推荐执行 `lavatory init` 启用 `.lavatory/`（或显式设置 `LAVATORY_PROJECT`）。`codex-` 前缀是为兼容 Codex 共享命名空间而保留的协议标识，不属于旧产品命名。启动器不向 stdout/stderr 输出额外内容。
 
 ### 统一分发初始化命令（`lavatory init`）
 
-`lavatory` CLI 提供统一的项目与宿主初始化入口 `lavatory init`，同时覆盖项目本地 `.lavatory/` 初始化、纯 MCP 通用配置与三大原生宿主适配器（全局安装后直接执行 `lavatory init ...`，仓库本地可用 `node cli.mjs init ...`）：
+`lavatory` CLI 提供统一的项目与宿主初始化入口 `lavatory init`，同时覆盖项目本地 `.lavatory/` 初始化、纯 MCP 通用配置与四大原生宿主适配器（全局安装后直接执行 `lavatory init ...`，仓库本地可用 `node cli.mjs init ...`）：
 
 ```bash
 # 0. 初始化当前目录为本地项目（创建 .lavatory/，无需 Git，幂等）
@@ -205,17 +212,21 @@ lavatory init generic [--npx] [--enable-history] [--project <id>] [--allow-proje
 # 2. Antigravity：生成单项目外置插件目录（封装 build-antigravity.mjs）
 lavatory init antigravity <abs-project-dir> <abs-new-out-dir> [--enable-history] [--enable-capture] [--allow-projects <id1,id2>] [--data-dir <abs-dir>] [--plugin-name <name>]
 
-# 3. DSH：生成单项目外置 profile bundle（封装 build-dsh.mjs）
-lavatory init dsh <abs-project-dir> <abs-new-out-dir>
+# 3. Claude Code：生成单项目外置插件目录（封装 build-claude.mjs）
+lavatory init claude <abs-project-dir> <abs-new-out-dir> [--enable-history] [--enable-capture] [--allow-projects <id1,id2>] [--data-dir <abs-dir>] [--plugin-name <name>]
 
-# 4. Codex：生成已填充本机路径的 hooks 参考配置
+# 4. Codex：生成单项目外置 bundle（封装 build-codex.mjs）或输出纯 hooks JSON 回退
+lavatory init codex <abs-project-dir> <abs-new-out-dir> [--enable-history] [--enable-capture] [--allow-projects <id1,id2>] [--data-dir <abs-dir>] [--server-name <name>]
 lavatory init codex [--node <path>] [--repo <path>]
+
+# 5. DSH：生成单项目外置 profile bundle（封装 build-dsh.mjs）
+lavatory init dsh <abs-project-dir> <abs-new-out-dir> [--enable-history] [--enable-capture] [--allow-projects <id1,id2>] [--data-dir <abs-dir>]
 ```
 
 - `init` / `init project`：在当前目录原子初始化 `.lavatory/`，输出 `{ root, project, dataDir }`；重复执行幂等返回原 ID。
 - `generic`：默认输出使用当前 Node 24 与本地 `launcher.mjs` 绝对路径的配置；传入 `--npx` 时输出基于 `npx -y mcp-agent-lavatory` 的零安装通用片段，适合直接粘贴到各类纯 MCP 宿主配置文件中。
-- `antigravity` / `dsh`：分别对应下文的 `build-antigravity.mjs` 与 `build-dsh.mjs` 单项目生成器，产物均输出到仓库外的全新目录；若目标项目已初始化 `.lavatory/`，会自动写入 `LAVATORY_ROOT` 与 `lav-<32位十六进制>` ID。
-- `codex`：按传入或探测到的 `--node` 与 `--repo` 路径渲染 Codex hooks 配置，安装时仍需保留现有 `notify` 并在 `/hooks` 审查界面重新信任。
+- `antigravity` / `claude` / `dsh`：分别对应 `build-antigravity.mjs`、`build-claude.mjs` 与 `build-dsh.mjs` 单项目生成器，产物均输出到仓库外的全新目录；若目标项目已初始化 `.lavatory/`，会自动写入 `LAVATORY_ROOT` 与 `lav-<32位十六进制>` ID。
+- `codex`：传入位置参数 `<abs-project-dir> <abs-new-out-dir>` 时路由到 `build-codex.mjs` 生成单项目外置 bundle；不传位置参数（或仅传 `--node` / `--repo`）时保持原有行为，向 stdout 输出已填充本机路径的纯 hooks JSON（安装时仍需保留现有 `notify` 并在 `/hooks` 审查界面重新信任）。
 
 ### CLI、DSH bundle 与历史 CLI
 
@@ -236,27 +247,27 @@ node cli.mjs export <绝对且尚不存在的外置目录>
 另提供只读 `lavatory-history`（基于当前项目，项目解析与数据目录同 `cli.mjs`——已初始化本地项目读取 `.lavatory/local/residue.sqlite`，否则读取用户归档 `residue.sqlite`；禁止传入 `--project`）：
 
 ```bash
-lavatory-history list [--host codex|dsh|antigravity] [--offset <N>] [--limit <N>]
+lavatory-history list [--host codex|dsh|antigravity|claude] [--offset <N>] [--limit <N>]
 lavatory-history timeline <host> <session_id> [--offset <N>] [--limit <N>]
 lavatory-history action <host> <session_id> <seq> [--offset <N>] [--limit <N>]
 lavatory-history search <host> <session_id> <query> [--offset <N>] [--limit <N>]
 ```
 
-它只读取 `residue.sqlite`，不写任何数据库；`--host` 与 `<host>` 支持 `codex`、`dsh`、`antigravity`，所有子命令均支持 `--offset <N>`（默认 0）与 `--limit <N>`（1..100，默认 20）。其中 `lavatory-history search <host> <session_id> <query>` 是**单会话**检索，返回 `{ ok, project, items, next_offset, health, truncated }`，每条命中项附带 `match: { text, ref }`（不同于 MCP `history_search` 的跨会话检索）。与底层查询契约一致，响应中 `truncated: true` 表示触发了 32 KiB 响应体积上限裁剪；常规分页仍有下一页时仅返回非空 `next_offset` 且 `truncated: false`。
+它只读取 `residue.sqlite`，不写任何数据库；`--host` 与 `<host>` 支持 `codex`、`dsh`、`antigravity`、`claude`，所有子命令均支持 `--offset <N>`（默认 0）与 `--limit <N>`（1..100，默认 20）。其中 `lavatory-history search <host> <session_id> <query>` 是**单会话**检索，返回 `{ ok, project, items, next_offset, health, truncated }`，每条命中项附带 `match: { text, ref }`（不同于 MCP `history_search` 的跨会话检索）。与底层查询契约一致，响应中 `truncated: true` 表示触发了 32 KiB 响应体积上限裁剪；常规分页仍有下一页时仅返回非空 `next_offset` 且 `truncated: false`。
 
 DSH 集成使用显式单项目生成器：`dsh/` 是模板，其中 `cordis.patch.yml` 故意为不可直接安装的 `[]`。在包根目录执行：
 
 ```bash
-node build-dsh.mjs '<绝对且存在的项目目录>' '<绝对且全新的外置输出目录>'
+node build-dsh.mjs '<绝对且存在的项目目录>' '<绝对且全新的外置输出目录>' [--enable-history] [--enable-capture]
 ```
 
-生成目录内是可直接安装到该项目专用 DSH profile 的 bundle；它固定使用生成时的 Node 可执行文件、当前包的 `launcher.mjs`、目标项目 `cwd` 与 `LAVATORY_PROJECT`（若目标目录已初始化 `.lavatory/`，同时自动写入 `LAVATORY_ROOT` 与 `lav-<32位十六进制>` ID），不写死共享数据目录。不要把源 `dsh/` 目录直接安装到 profile。
+生成目录内是可直接安装到该项目专用 DSH profile 的 bundle；它固定使用生成时的 Node 可执行文件、当前包的 `launcher.mjs`、目标项目 `cwd` 与 `LAVATORY_PROJECT`（若目标目录已初始化 `.lavatory/`，同时自动写入 `LAVATORY_ROOT` 与 `lav-<32位十六进制>` ID），可选 `--enable-history`（开启 `LAVATORY_HISTORY=1`）与 `--enable-capture`（写入 `LAVATORY_CAPTURE_PROJECTS` 门禁），不写死共享数据目录。不要把源 `dsh/` 目录直接安装到 profile。
 
 ### 自动残差捕获（R1）
 
 R1 自动持久化由独立于 `docs.sqlite` 的 `residue.sqlite` 提供，默认写入用户归档目录（`LAVATORY_HOME`、兼容的 `PROJECT_DOCS_HOME`，或默认/回退目录）；当目标项目已初始化 `.lavatory/` 且宿主同时配置 `LAVATORY_ROOT` 与含 `lav-<32位十六进制>` ID 的 `LAVATORY_CAPTURE_PROJECTS` 时，还会经由 `local-capture.mjs` 校验物理根一致性并同步双写到 `<project>/.lavatory/local/residue.sqlite` 副本（详见上文“项目记忆副本双写”）。
 
-- **默认关闭且按逻辑 ID 门禁**：宿主进程还必须设置 `LAVATORY_CAPTURE_PROJECTS`（合法项目 ID 的逗号分隔列表，任一项非法则整体拒绝捕获）；仅列表内项目被捕获。Codex hook、DSH observer 与 Antigravity hook 三个适配器都会先解析项目身份：若命中已初始化的 `.lavatory/` 项目，仅在显式配置了匹配的 `LAVATORY_ROOT` 且其 `lav-<32位十六进制>` ID 在白名单内时触发双写（否则拒绝捕获）；未初始化项目沿用原有规则，非空 `LAVATORY_PROJECT`（兼容 `PROJECT_DOCS_PROJECT`）优先于自动 `cwd`（否则由宿主 hook/会话提供的 `cwd` 按共享命名空间规则解析），再以该逻辑 ID 对白名单做门禁；未解析出项目、ID 不在列表或列表非法时不写入且不打开数据库。
+- **默认关闭且按逻辑 ID 门禁**：宿主进程还必须设置 `LAVATORY_CAPTURE_PROJECTS`（合法项目 ID 的逗号分隔列表，任一项非法则整体拒绝捕获）；仅列表内项目被捕获。Codex hook、Claude Code hook、DSH observer 与 Antigravity hook 四个适配器都会先解析项目身份：若命中已初始化的 `.lavatory/` 项目，仅在显式配置了匹配的 `LAVATORY_ROOT` 且其 `lav-<32位十六进制>` ID 在白名单内时触发双写（否则拒绝捕获）；未初始化项目沿用原有规则，非空 `LAVATORY_PROJECT`（兼容 `PROJECT_DOCS_PROJECT`）优先于自动 `cwd`（否则由宿主 hook/会话提供的 `cwd` 按共享命名空间规则解析），再以该逻辑 ID 对白名单做门禁；未解析出项目、ID 不在列表或列表非法时不写入且不打开数据库。
 - **显式配置仅限单项目**：显式非空 `LAVATORY_PROJECT` 或 `LAVATORY_ROOT` 必须限定在单项目进程或专用 profile，不能在多项目全局设置。在多项目共享环境中，未初始化项目应保持 `LAVATORY_PROJECT` 未设置，由各事件/会话的 `cwd` 解析逻辑 ID，并用 `LAVATORY_CAPTURE_PROJECTS` 列出允许的逻辑 ID。
 - **机械记录与 `publicPayload` 净化**：按项目隔离、以 `(host, session_id, seq)` 只追加。所有事件在写入与投影读取时均经 `publicPayload` 公开字段白名单净化，仅记录 user/assistant 公开文本、工具调用/结果与白名单生命周期元数据；排除注入内容、系统/开发者角色与私有推理字段，对敏感键名与密钥模式做深度脱敏，未知事件类型的 payload 不保留。正则脱敏**不保证覆盖业务隐私**；超大 payload 截断并保留原大小/摘要。
 - **边界**：不调用模型、不联网、不摘要、不打重要性分、不做语义去重或合并，也不改写 `docs.sqlite`。事件信封契约在 `residue-schema.mjs`，公开字段净化在 `history-public.mjs`，存储与只读查询在 `residue.mjs`，本地副本双写在 `local-capture.mjs`。
@@ -264,10 +275,10 @@ R1 自动持久化由独立于 `docs.sqlite` 的 `residue.sqlite` 提供，默�
 旧的原始本地管理命令仍然保留，仅面向受控运维/迁移使用，不属于 MCP/history 只读安全契约：
 
 ```bash
-lavatory-residue list [--project <id>] [--host <codex|dsh|antigravity>]
+lavatory-residue list [--project <id>] [--host <codex|dsh|antigravity|claude>]
 lavatory-residue read <host> <session_id> [--from-seq N] [--limit N] [--project <id>]
 lavatory-residue export <host> <session_id> <绝对且尚不存在的外置文件> [--project <id>]
-lavatory-residue purge [--session <id>] [--before <time>] [--host <codex|dsh|antigravity>] [--apply]
+lavatory-residue purge [--session <id>] [--before <time>] [--host <codex|dsh|antigravity|claude>] [--apply]
 ```
 
 **保留与清理策略（`lavatory-residue purge`）**：仅支持按**指定会话（`--session`）**、**指定时间之前（`--before`）**与**指定宿主（`--host`）**三种确定性条件清理历史残差，**不提供任何按语义条件删除的路径**。
@@ -277,18 +288,19 @@ lavatory-residue purge [--session <id>] [--before <time>] [--host <codex|dsh|ant
 
 **旧库原始管理 CLI 风险**：`lavatory-residue` 会直接以可写方式打开当前解析到的 `residue.sqlite`（已初始化 `.lavatory/` 项目内为 `.lavatory/local/residue.sqlite` 且强制锁定为当前本地项目 ID，不允许用 `--project` 跨项目查询，同时 `export` 禁止写入 `.lavatory/` 或当前工作目录内；未初始化项目则为当前用户归档数据目录，可能创建数据库文件并启用 WAL）。在非本地项目模式下，`list`/`read`/`export` 不受 `LAVATORY_PROJECT`、`LAVATORY_CAPTURE_PROJECTS` 或 `LAVATORY_ALLOW_PROJECTS` 的逻辑项目限制，可列出、读取或导出同一数据目录内所有项目的会话，`--project` 只是过滤条件而不是授权检查。旧库内容可能包含敏感文本，`export` 会写出原始事件 JSONL；仅在停止写入、完成备份的受控运维环境中使用，不要把该命令暴露给宿主或模型，并严格限制数据目录、导出路径与访问权限。
 
-- **Codex**：`codex-residue-hook.mjs` 是用户级 command hook 的静默入口，读取 hook 的 stdin JSON；高频事件使用异步 hook，`Stop`/`SubagentStop` 输出中性 `{}`，失败隔离且不改变宿主任务。`codex-hooks.example.json` 给出覆盖会话、用户输入、工具调用/结果、回合、压缩、子代理的示例配置；示例 `commandWindows` 使用 PowerShell `&` 调用，安装时把 `<NODE_EXE>` 与 `<REPO_ROOT>` 换成绝对路径，并保留现有 `notify` 不动。修改 hooks 配置后必须在 `/hooks` 审查界面重新信任，不能绕过；未信任前不会生效。
-- **DSH**：`dsh-residue-observer/` 是只订阅 `session/event` 的旁路 observer 插件（不挂 `pre-step`/`turn-stopping` 等决策链，不改变会话），详见 `dsh-residue-observer/README.md`；它以仓库目录 link 方式安装到专用 profile，不由 `build-dsh.mjs` 自动安装。DSH `session/event` 收不到构造期 seed 标记，早于启用/安装或缺失的事件会形成缺口，不能自动猜测或回填。
+- **Codex**：可通过 `lavatory init codex <dir> <out>`（或 `build-codex.mjs`）生成单项目外置 bundle，或使用 `lavatory init codex [--node <path>] [--repo <path>]` 输出纯 hooks JSON 回退。`codex-residue-hook.mjs` 是用户级 command hook 的静默入口，读取 hook 的 stdin JSON；高频事件使用异步 hook，`Stop`/`SubagentStop` 输出中性 `{}`，失败隔离且不改变宿主任务。`codex-hooks.example.json` 给出覆盖会话、用户输入、工具调用/结果、回合、压缩、子代理的示例配置；示例 `commandWindows` 使用 PowerShell `&` 调用，安装时把 `<NODE_EXE>` 与 `<REPO_ROOT>` 换成绝对路径，并保留现有 `notify` 不动。修改 hooks 配置后必须在 `/hooks` 审查界面重新信任，不能绕过；未信任前不会生效。
+- **Claude Code**：`claude-residue-hook.mjs` 处理 Claude Code 生命周期 hook 事件（受 `LAVATORY_CAPTURE_PROJECTS` 门禁控制，失败隔离且不阻断宿主）；可通过 `lavatory init claude`（或 `build-claude.mjs`）基于 `claude/` 模板生成带 `.claude-plugin/plugin.json` 的单项目外置插件目录。
+- **DSH**：`dsh-residue-observer/` 是只订阅 `session/event` 的旁路 observer 插件（不挂 `pre-step`/`turn-stopping` 等决策链，不改变会话），详见 `dsh-residue-observer/README.md`；它以仓库目录 link 方式安装到专用 profile，不由 `build-dsh.mjs` 自动安装（`build-dsh.mjs --enable-capture` 用于在 bundle 中配置捕获门禁变量）。DSH `session/event` 收不到构造期 seed 标记，早于启用/安装或缺失的事件会形成缺口，不能自动猜测或回填。
 - **Antigravity**：`antigravity-residue-hook.mjs` 处理 Antigravity 的 6 个生命周期事件，可通过 `build-antigravity.mjs --enable-capture` 生成 `hooks.json` 与 `hooks/capture.mjs` 包装器，详见下文“Antigravity 集成”一节。
-- 三条自动捕获接线都是显式可选安装；不安装或未设置 `LAVATORY_CAPTURE_PROJECTS` 时不会捕获，原有手动 `doc_*` 工具行为不变。
+- 四条自动捕获接线都是显式可选安装；不安装或未设置 `LAVATORY_CAPTURE_PROJECTS` 时不会捕获，原有手动 `doc_*` 工具行为不变。
 
 ### 只读历史工具（R2，需 `LAVATORY_HISTORY=1`）
 
-启用后增加四个只读工具，均复用启动项目与 `LAVATORY_ALLOW_PROJECTS` 白名单及可选 `project` 参数；不写 `docs.sqlite` 或 `residue.sqlite`。`host` 枚举支持 `codex`、`dsh`、`antigravity`。历史是保留记录，不是现行决策，缺口与 `unknown` 不得当作事实。
+启用后增加四个只读工具，均复用启动项目与 `LAVATORY_ALLOW_PROJECTS` 白名单及可选 `project` 参数；不写 `docs.sqlite` 或 `residue.sqlite`。`host` 枚举支持 `codex`、`dsh`、`antigravity`、`claude`。历史是保留记录，不是现行决策，缺口与 `unknown` 不得当作事实。
 
 通用分页与体积限制：`offset` 默认 0；`limit` 范围 1..100（默认 20）；单次返回 JSON 上限 32 KiB。
 
-- `history_list({ host?, offset?, limit?, project? })`：列出所选项目的会话摘要；`host` 可选 `codex`、`dsh` 或 `antigravity`。返回 `{ ok, project, items, next_offset, truncated }`（不含时间戳与 `health`），每项为 `{ project, host, session_id, parent_session_id, event_count, first_seq, last_seq }`。`truncated: true` 表示响应触发 32 KiB 体积上限裁剪；常规分页仅通过非空 `next_offset` 指示下一页（`truncated: false`）。
+- `history_list({ host?, offset?, limit?, project? })`：列出所选项目的会话摘要；`host` 可选 `codex`、`dsh`、`antigravity` 或 `claude`。返回 `{ ok, project, items, next_offset, truncated }`（不含时间戳与 `health`），每项为 `{ project, host, session_id, parent_session_id, event_count, first_seq, last_seq }`。`truncated: true` 表示响应触发 32 KiB 体积上限裁剪；常规分页仅通过非空 `next_offset` 指示下一页（`truncated: false`）。
 - `history_timeline({ host, session_id, offset?, limit?, project? })`：`host`、`session_id` 必填；返回 `{ ok, project, items, next_offset, health, truncated }`。`items` 为按 `seq` 升序排列的统一数组，包含两类条目：
   - 消息条目：`{ kind: 'message', turn, role, text, ref }`（`role` 为 `user` 或 `assistant`）；
   - 紧凑动作条目：`{ kind: 'action', ref, turn, name, status, call_id }`（不含完整参数与结果文本，需看详情时按 `ref.seq` 调用 `history_action`）。
@@ -302,7 +314,7 @@ lavatory-residue purge [--session <id>] [--before <time>] [--host <codex|dsh|ant
 
 **id 配对、`call_id: null` 与 `action.status: 'unknown'`**：动作与结果只按记录中显式调用 ID（如 `callId`、`tool_use_id`、`toolCall.id`）及关联字段（`turn`、`agent_id`、`agent_path`、`parent_session_id`）精确配对，不按顺序或邻近猜测。当调用或结果缺少调用 ID、或结果无法匹配到唯一调用时，对应动作的 `call_id` 记为 `null`，相关事件的 `seq` 会出现在 `health.unmatched` 中。`action.status` 取值为 `success`、`error`、`cancelled`、`unknown`；`unknown` 表示已捕获数据不足以确定最终执行状态（例如仅有调用无结果、宿主未上报终态或存在 DSH 构造期 seed 缺口），不等于空值、0、成功或失败，也不会被自动推断填补。
 
-**`doc_read` 的 `lavatory://` 引用校验**：文档正文可包含多个 Markdown 链接 `[标签](lavatory://<host>/<URL编码session_id>/<seq>)`，`<host>` 支持 `codex`、`dsh`、`antigravity`。启用 `LAVATORY_HISTORY=1` 且正文中存在至少一个 `lavatory://` 链接时，`doc_read` 在成功响应中附加 `evidence` 数组，每项为 `{ host, session_id, seq, status }`；正文不含此类链接时省略 `evidence` 字段。`status` 取值为：
+**`doc_read` 的 `lavatory://` 引用校验**：文档正文可包含多个 Markdown 链接 `[标签](lavatory://<host>/<URL编码session_id>/<seq>)`，`<host>` 支持 `codex`、`dsh`、`antigravity`、`claude`。启用 `LAVATORY_HISTORY=1` 且正文中存在至少一个 `lavatory://` 链接时，`doc_read` 在成功响应中附加 `evidence` 数组，每项为 `{ host, session_id, seq, status }`；正文不含此类链接时省略 `evidence` 字段。`status` 取值为：
 
 - `available`：在当前项目的 `residue.sqlite` 中找到对应完整事件；
 - `truncated`：找到对应事件，但其 payload 已被截断；
@@ -405,8 +417,9 @@ Linux 示例：
 宿主说明：
 
 - **通用 MCP 宿主**：优先使用上方 `npx -y mcp-agent-lavatory` 片段（或运行 `lavatory init generic --npx` 生成）；支持 `roots/list` 的宿主会自动识别工作区，其余宿主保证启动进程 `cwd` 为项目根即可。
-- **Codex**：沿用 Codex 侧现有的 `codex-launch.mjs`（或采用相同共享命名空间规则的配置），并可用 `lavatory init codex` 生成 hooks 配置。它与 `launcher.mjs` 使用相同的命名空间算法和默认数据目录，指向同一项目根时会看到同一份文档。
-- **DSH（DeepSeek Harness）**：可通过 `lavatory init dsh`（或 `build-dsh.mjs`）生成专用 profile bundle；若手动配置 `launcher.mjs` 且宿主不能保证进程 `cwd` 为项目根，请显式设置 `LAVATORY_PROJECT`。
+- **Codex**：可通过 `lavatory init codex <abs-project-dir> <abs-new-out-dir>`（封装 `build-codex.mjs`）生成单项目外置 bundle，或通过 `lavatory init codex [--node ...] [--repo ...]` 输出纯 hooks JSON 回退；它与 `launcher.mjs` 使用相同的命名空间算法和默认数据目录，指向同一项目根时会看到同一份文档。
+- **Claude Code**：可通过 `lavatory init claude <abs-project-dir> <abs-new-out-dir>`（封装 `build-claude.mjs`）生成带 `.claude-plugin/plugin.json` 的单项目外置插件目录，集成 MCP 配置与 `claude-residue-hook.mjs` 生命周期捕获。
+- **DSH（DeepSeek Harness）**：可通过 `lavatory init dsh <abs-project-dir> <abs-new-out-dir> [--enable-history] [--enable-capture]`（或 `build-dsh.mjs`）生成专用 profile bundle；若手动配置 `launcher.mjs` 且宿主不能保证进程 `cwd` 为项目根，请显式设置 `LAVATORY_PROJECT`。
 - **Antigravity**：推荐使用 `lavatory init antigravity`（或 `build-antigravity.mjs`）生成单项目插件包，统一输出 `mcp_config.json`、规则、技能与可选 `hooks.json`。
 
 ### MCP 宿主配置：按项目显式配置（server.mjs 直接入口）
@@ -504,7 +517,7 @@ Linux 示例：
 
 ### doc_read 与锚点新鲜度（`freshness`）
 
-`doc_read({ key, version?, project? })`：默认读取当前生效版本；`version` 为正整数时读取指定历史版本（包含归档前版本）。成功返回 `{ "ok": true, "project": ..., "doc": ..., "freshness": { "status": ..., "checks": [...] } }`。启用 `LAVATORY_HISTORY=1` 且正文包含 Markdown 链接 `[标签](lavatory://<host>/<URL编码session_id>/<seq>)`（`<host>` 支持 `codex`、`dsh`、`antigravity`）时，响应还会附加 `evidence` 数组，每项为 `{ host, session_id, seq, status }`（`status` 为 `available`、`truncated`、`missing`、`invalid` 或 `unavailable`），只按当前文档所属项目校验；正文不含此类链接时省略 `evidence`。
+`doc_read({ key, version?, project? })`：默认读取当前生效版本；`version` 为正整数时读取指定历史版本（包含归档前版本）。成功返回 `{ "ok": true, "project": ..., "doc": ..., "freshness": { "status": ..., "checks": [...] } }`。启用 `LAVATORY_HISTORY=1` 且正文包含 Markdown 链接 `[标签](lavatory://<host>/<URL编码session_id>/<seq>)`（`<host>` 支持 `codex`、`dsh`、`antigravity`、`claude`）时，响应还会附加 `evidence` 数组，每项为 `{ host, session_id, seq, status }`（`status` 为 `available`、`truncated`、`missing`、`invalid` 或 `unavailable`），只按当前文档所属项目校验；正文不含此类链接时省略 `evidence`。
 
 `freshness` 由 `freshness.mjs` 的 `evaluateFreshness(doc.anchors, { root })` 纯函数计算（不抛异常）：
 
@@ -686,7 +699,7 @@ Linux 示例：
 - **不能强制拦截宿主**：工具是否被调用取决于宿主和模型；无法阻止绕过 MCP、直接改文件或忽略指令，也不提供强制审批、审计或合规保证。
 - **无语义裁决**：检索只是字面子串匹配；无模型做语义搜索、去重、内容真假判断或冲突裁决，版本检查仅用于乐观并发控制。
 - **文本字符限制**：`title`、`body`、`source` 与 `query` 中出现 NUL 或未配对的 UTF-16 代理项时会被拒绝并返回 `INVALID_INPUT`，以避免底层 SQLite 绑定截断或非法编码。
-- **默认不自动读取会话**：文档 MCP 工具与 CLI 不会自行扫描聊天、IDE、任务记录或仓库内容；`source` 只是调用方传入的标记。可选的 R1 Codex hooks / DSH observer / Antigravity hooks 仅在显式安装且宿主设置 `LAVATORY_CAPTURE_PROJECTS` 后，把白名单内的机械事件写入独立的 `residue.sqlite`，不生成文档结论。
+- **默认不自动读取会话**：文档 MCP 工具与 CLI 不会自行扫描聊天、IDE、任务记录或仓库内容；`source` 只是调用方传入的标记。可选的 R1 Codex hooks / Claude Code hooks / DSH observer / Antigravity hooks 仅在显式安装且宿主设置 `LAVATORY_CAPTURE_PROJECTS` 后，把白名单内的机械事件写入独立的 `residue.sqlite`，不生成文档结论。
 - **捕获内容可能敏感**：公开文本与工具输入/结果仍可能含业务隐私；正则脱敏不保证覆盖业务隐私，`lavatory-residue export` 与历史工具输出请谨慎处理和保管。
 - **不替代正式交付文档**：仅用于项目伴生记录；正式需求、设计、验收、发布和归档文档仍应走正式流程与指定系统。历史视图仅供追溯，不可当作现行决策。
 - **运行环境与兼容说明**：需要 Node.js `>= 24`（依赖内置 `node:sqlite`）；`.lavatory/` 严格 opt-in，`docs.sqlite` 新增的 `anchors`/`polarity`/`recheck` 列与 `residue.sqlite` 新增的 `residue_seq_highwater`/`retention_log` 表均支持对既有数据库自动无损迁移，升级或回滚前仍应停止全部连接进程并完整备份数据目录。

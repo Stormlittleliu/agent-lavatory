@@ -372,3 +372,121 @@ test('Antigravity hooks whitelist all 6 events, deduplicate PreInvocation, strip
     assert.deepEqual(publicPayload('antigravity', unknown, { invocationNum: 0, lastUserInput: 'x', prompt: 'x', toolCall: { id: '1' } }), {});
   }
 });
+test('Claude hooks whitelist all 11 events, strip private fields/secrets/meta, and remain idempotent', () => {
+  const start = run('Claude', 'SessionStart', {
+    source: `startup token=start-secret ${SECRET}`,
+    model: 'claude-sonnet-4-6',
+    transcript_path: 'C:/ignored/transcript.jsonl',
+    permission_mode: 'default',
+    extra: 'drop',
+  });
+  assert.deepEqual(Object.keys(start).sort(), ['model', 'source']);
+  assert.equal(start.model, 'claude-sonnet-4-6');
+  assert.equal(start.source.includes('start-secret') || start.source.includes(SECRET), false);
+  assert.equal(start.source.includes(TYPED), true);
+  assert.deepEqual(publicPayload('claude', 'SessionStart', { source: '', model: 123 }), {});
+
+  const prompt = run('claude', 'UserPromptSubmit', {
+    prompt: `hi token=prompt-secret ${SECRET}`,
+    agent_id: 'agent-1',
+    transcript_path: 'C:/ignored.jsonl',
+    permission_mode: 'default',
+    extra: 'drop',
+  });
+  assert.deepEqual(Object.keys(prompt).sort(), ['agent_id', 'prompt']);
+  assert.equal(prompt.prompt.includes('prompt-secret') || prompt.prompt.includes(SECRET), false);
+  assert.equal(prompt.prompt.includes(TYPED), true);
+
+  const pre = run('claude', 'PreToolUse', {
+    tool_use_id: 'tool-1',
+    tool_name: 'Bash',
+    tool_input: {
+      command: 'ls',
+      api_key: 'key-secret',
+      nested: { reasoning: 'hidden-r', thinking: 'hidden-t', replayState: { sig: 'hidden-sig' }, ok: true },
+      blocks: [{ type: 'text', text: 'visible' }, { type: 'thinking', text: 'block-t' }, { role: 'system', content: 'block-s' }],
+    },
+    agent_id: 'agent-2',
+    agent_type: 'Explore',
+    transcript_path: 'C:/ignored.jsonl',
+    agent_transcript_path: 'C:/ignored-agent.jsonl',
+    permission_mode: 'acceptEdits',
+    extra: 'drop',
+  });
+  assert.deepEqual(Object.keys(pre).sort(), ['agent_id', 'agent_type', 'tool_input', 'tool_name', 'tool_use_id']);
+  assert.equal(pre.tool_input.api_key, '[REDACTED]');
+  assert.equal(pre.tool_input.nested.ok, true);
+  assert.equal(pre.tool_input.blocks.length, 1);
+  for (const leak of ['key-secret', 'hidden-r', 'hidden-t', 'hidden-sig', 'block-t', 'block-s', 'transcript_path', 'agent_transcript_path', 'permission_mode']) {
+    assert.equal(JSON.stringify(pre).includes(leak), false, leak);
+  }
+
+  const post = run('claude', 'PostToolUse', {
+    tool_use_id: 'tool-1',
+    tool_name: 'Bash',
+    tool_input: JSON.stringify({ token: 'input-secret', keep: 1 }),
+    tool_response: JSON.stringify({ password: 'response-secret', reasoning: 'resp-r', output: 'ok' }),
+    is_interrupt: false,
+    agent_id: 'agent-2',
+    agent_type: 'Explore',
+    transcript_path: 'C:/ignored.jsonl',
+  });
+  assert.equal(post.is_interrupt, false);
+  assert.equal(JSON.stringify(post).includes('input-secret') || JSON.stringify(post).includes('response-secret') || JSON.stringify(post).includes('resp-r'), false);
+  assert.equal(post.tool_response.includes('ok'), true);
+
+  const failure = run('claude', 'PostToolUseFailure', {
+    tool_use_id: 'tool-2',
+    tool_name: 'Bash',
+    tool_input: { command: 'sleep 99' },
+    error: `interrupted ${SECRET}`,
+    is_interrupt: true,
+    agent_id: 'agent-3',
+    agent_type: 'general-purpose',
+    agent_transcript_path: 'C:/ignored-agent.jsonl',
+    permission_mode: 'default',
+  });
+  assert.equal(failure.is_interrupt, true);
+  assert.equal(failure.agent_id, 'agent-3');
+  assert.equal(failure.agent_type, 'general-purpose');
+  assert.equal(failure.error.includes(SECRET), false);
+  assert.equal(failure.error.includes(TYPED), true);
+  assert.deepEqual(run('claude', 'PreToolUse', { is_interrupt: 'true', tool_use_id: 't-str' }), { tool_use_id: 't-str' });
+
+  const stop = run('claude', 'Stop', {
+    last_assistant_message: `done Bearer abcdef123456 ${SECRET}`,
+    stop_hook_active: true,
+    agent_id: 'agent-4',
+    transcript_path: 'C:/ignored.jsonl',
+    extra: 'drop',
+  });
+  assert.deepEqual(Object.keys(stop).sort(), ['agent_id', 'last_assistant_message', 'stop_hook_active']);
+  assert.equal(stop.stop_hook_active, true);
+  assert.equal(stop.last_assistant_message.includes('abcdef123456') || stop.last_assistant_message.includes(SECRET), false);
+
+  const subStart = run('claude', 'SubagentStart', { agent_id: 'agent-5', agent_type: 'Explore', prompt: 'raw', extra: 'drop' });
+  assert.deepEqual(subStart, { agent_id: 'agent-5', agent_type: 'Explore' });
+
+  const subStop = run('claude', 'SubagentStop', {
+    agent_id: 'agent-5',
+    agent_type: 'Explore',
+    last_assistant_message: `subagent done ${SECRET}`,
+    stop_hook_active: false,
+    agent_transcript_path: 'C:/ignored-agent.jsonl',
+    extra: 'drop',
+  });
+  assert.deepEqual(Object.keys(subStop).sort(), ['agent_id', 'agent_type', 'last_assistant_message', 'stop_hook_active']);
+  assert.equal(subStop.stop_hook_active, false);
+  assert.equal(subStop.last_assistant_message.includes(SECRET), false);
+
+  const preCompact = run('claude', 'PreCompact', { trigger: 'auto', custom_instructions: 'drop' });
+  const postCompact = run('claude', 'PostCompact', { trigger: 'manual', compact_summary: 'drop' });
+  const sessionEnd = run('claude', 'SessionEnd', { reason: 'prompt_input_exit', extra: 'drop' });
+  assert.deepEqual(preCompact, { trigger: 'auto' });
+  assert.deepEqual(postCompact, { trigger: 'manual' });
+  assert.deepEqual(sessionEnd, { reason: 'prompt_input_exit' });
+
+  for (const unknown of ['NoSuchClaudeEvent', 'PreInvocation', 'user/message']) {
+    assert.deepEqual(publicPayload('claude', unknown, { prompt: 'x', tool_use_id: 't1' }), {});
+  }
+});

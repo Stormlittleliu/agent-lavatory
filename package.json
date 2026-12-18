@@ -1,6 +1,6 @@
 {
   "name": "mcp-agent-lavatory",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Local project companion document MCP server with optional deterministic session residue capture and read-only history evidence for Coding Agents.",
   "license": "MIT",
   "keywords": [
@@ -64,7 +64,12 @@
     "local-capture.mjs",
     "local-import.mjs",
     "freshness.mjs",
-    "residue-retention.mjs"
+    "residue-retention.mjs",
+    "claude-residue-hook.mjs",
+    "build-claude.mjs",
+    "claude",
+    "build-codex.mjs",
+    "codex"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs"

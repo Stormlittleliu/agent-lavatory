@@ -7,6 +7,7 @@ function row(seq, event_type, payload, extra = {}, host = 'dsh') {
 }
 const codex = (seq, type, payload, extra = {}) => row(seq, type, payload, extra, 'codex');
 const ag = (seq, type, payload, extra = {}) => row(seq, type, payload, extra, 'antigravity');
+const claude = (seq, type, payload, extra = {}) => row(seq, type, payload, extra, 'claude');
 const ref = (seq, host = 'dsh') => ({ host, session_id: S, seq });
 const userPayload = (text) => ({ source: { kind: 'user' }, content: [{ type: 'text', text }] });
 test('health: gaps, duplicates, conflicts, truncation, order and turns', () => {
@@ -211,4 +212,40 @@ test('Antigravity session projection: PreInvocation 0 vs 1, tool pairing, Stop m
   assert.deepEqual(trunc.actions, []);
   assert.deepEqual(trunc.health.truncated, [1, 2]);
   assert.equal(trunc.summary.event_count, 2);
+});
+test('Claude session projection: messages, paired tools, is_interrupt cancellation, subagents, and lifecycle', () => {
+  const events = [
+    claude(1, 'SessionStart', { source: 'startup', model: 'claude-sonnet-4-6' }, { turn: 't1' }),
+    claude(2, 'UserPromptSubmit', { prompt: 'inspect repo' }, { turn: 't1' }),
+    claude(3, 'PreToolUse', { tool_use_id: 'tu-1', tool_name: 'Read', tool_input: { file_path: 'a.mjs' } }, { turn: 't1' }),
+    claude(4, 'PostToolUse', { tool_use_id: 'tu-1', tool_name: 'Read', tool_response: { content: 'ok' } }, { turn: 't1' }),
+    claude(5, 'PreToolUse', { tool_use_id: 'tu-2', tool_name: 'Bash', tool_input: { command: 'false' } }, { turn: 't1' }),
+    claude(6, 'PostToolUseFailure', { tool_use_id: 'tu-2', tool_name: 'Bash', error: 'exit 1', is_interrupt: false }, { turn: 't1' }),
+    claude(7, 'PreToolUse', { tool_use_id: 'tu-3', tool_name: 'Bash', tool_input: { command: 'sleep 99' } }, { turn: 't1' }),
+    claude(8, 'PostToolUseFailure', { tool_use_id: 'tu-3', tool_name: 'Bash', error: 'stopped', is_interrupt: true }, { turn: 't1' }),
+    claude(9, 'SubagentStart', { agent_id: 'sub-1', agent_type: 'Explore' }, { turn: 't1', agent_id: 'sub-1' }),
+    claude(10, 'SubagentStop', { agent_id: 'sub-1', agent_type: 'Explore', last_assistant_message: 'internal subagent note', stop_hook_active: false }, { turn: 't1', agent_id: 'sub-1' }),
+    claude(11, 'Stop', { last_assistant_message: 'all done', stop_hook_active: false }, { turn: 't1' }),
+    claude(12, 'PreCompact', { trigger: 'auto' }, { turn: 't1' }),
+    claude(13, 'PostCompact', { trigger: 'auto' }, { turn: 't1' }),
+    claude(14, 'SessionEnd', { reason: 'other' }, { turn: 't1' }),
+  ];
+  const r = projectSession(events);
+  assert.equal(r.summary.host, 'claude');
+  assert.equal(r.summary.event_count, 14);
+  assert.deepEqual(r.summary.subagents, [{ agent_id: 'sub-1', first_seq: 9, last_seq: 10 }]);
+  assert.deepEqual(r.messages, [
+    { turn: 't1', role: 'user', text: 'inspect repo', ref: ref(2, 'claude') },
+    { turn: 't1', role: 'assistant', text: 'all done', ref: ref(11, 'claude') },
+  ]);
+  assert.deepEqual(
+    r.actions.map((a) => [a.call_id, a.name, a.arguments, a.status, a.results.map((x) => [x.text, x.ref.seq])]),
+    [
+      ['tu-1', 'Read', '{"file_path":"a.mjs"}', 'success', [['{"content":"ok"}', 4]]],
+      ['tu-2', 'Bash', '{"command":"false"}', 'error', [['exit 1', 6]]],
+      ['tu-3', 'Bash', '{"command":"sleep 99"}', 'cancelled', [['stopped', 8]]],
+    ],
+  );
+  assert.deepEqual(r.health.unmatched, []);
+  assert.deepEqual(r.turns, [{ turn: 't1', first_seq: 1, last_seq: 14 }]);
 });

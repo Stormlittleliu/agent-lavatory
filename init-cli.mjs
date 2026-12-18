@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const DEFAULT_PACKAGE_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 
-const INIT_USAGE = 'Usage: lavatory init [project|generic|antigravity|dsh|codex] [options]';
+const INIT_USAGE = 'Usage: lavatory init [project|generic|antigravity|claude|codex|dsh] [options]';
 const GENERIC_USAGE =
   'Usage: lavatory init generic [--enable-history] [--project <id>] [--allow-projects <id1,id2>] [--data-dir <abs-dir>] [--npx]';
 const CODEX_USAGE = 'Usage: lavatory init codex [--node <path>] [--repo <path>]';
@@ -271,9 +271,14 @@ export function runInitCommand(
       return runGeneric(rest, ctx);
     case 'antigravity':
       return runSubScript('build-antigravity.mjs', rest, ctx);
+    case 'claude':
+      return runSubScript('build-claude.mjs', rest, ctx);
     case 'dsh':
       return runSubScript('build-dsh.mjs', rest, ctx);
     case 'codex':
+      if (rest.length > 0 && !rest[0].startsWith('-')) {
+        return runSubScript('build-codex.mjs', rest, ctx);
+      }
       return runCodex(rest, ctx);
     default:
       stderr.write(`lavatory init: unknown target "${target}"\n${INIT_USAGE}\n`);

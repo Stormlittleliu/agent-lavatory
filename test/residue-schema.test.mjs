@@ -97,6 +97,24 @@ test('accepts antigravity host in RESIDUE_HOSTS and normalizeResidueEvent while 
   );
 });
 
+test('accepts claude host in RESIDUE_HOSTS and normalizeResidueEvent', () => {
+  assert.equal(RESIDUE_HOSTS.includes('claude'), true);
+  const event = normalizeResidueEvent(
+    {
+      host: 'claude',
+      project: 'demo-project',
+      session_id: 'claude-sess-1',
+      event_type: 'UserPromptSubmit',
+      payload: { prompt: 'hello claude' },
+    },
+    { now: 1797420000000 },
+  );
+  assert.equal(event.host, 'claude');
+  assert.equal(event.session_id, 'claude-sess-1');
+  assert.equal(event.event_type, 'UserPromptSubmit');
+  assert.deepEqual(event.payload, { prompt: 'hello claude' });
+});
+
 test('normalizes delegation and cwd fields: empty strings become null, valid strings are preserved, invalid values throw', () => {
   const base = { host: 'codex', session_id: 'child-1', event_type: 'SessionStart' };
 

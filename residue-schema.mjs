@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 export const RESIDUE_SCHEMA_VERSION = 1;
 export const RESIDUE_DB_FILE = 'residue.sqlite';
 export const RESIDUE_MAX_PAYLOAD_BYTES = 256 * 1024;
-export const RESIDUE_HOSTS = Object.freeze(['codex', 'dsh', 'antigravity']);
+export const RESIDUE_HOSTS = Object.freeze(['codex', 'dsh', 'antigravity', 'claude']);
 
 const PROJECT_PATTERN = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 const REDACTION_RULES = [

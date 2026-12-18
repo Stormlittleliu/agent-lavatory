@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -245,6 +245,99 @@ test('lavatory init dsh generates a complete valid DSH bundle', async (t) => {
   assert.equal(existsSync(dataDir), false);
 });
 
+test('lavatory init claude generates a complete valid Claude Code plugin bundle', async (t) => {
+  const root = await makeTempRoot(t);
+  const tempProj = path.join(root, 'claude-proj');
+  const tempOut = path.join(root, 'claude-out');
+  const dataDir = path.join(root, 'unused-data');
+  await mkdir(path.join(tempProj, '.git'), { recursive: true });
+
+  const env = controlledEnv({ LAVATORY_HOME: dataDir });
+  const res = runCli(
+    ['init', 'claude', tempProj, tempOut, '--enable-history', '--enable-capture'],
+    { cwd: root, env },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /Generated Claude Code plugin/);
+  assert.equal(existsSync(tempOut), true);
+  assert.ok(readdirSync(tempOut).length > 0);
+
+  const pluginJson = JSON.parse(
+    await readFile(path.join(tempOut, '.claude-plugin', 'plugin.json'), 'utf8'),
+  );
+  assert.equal(pluginJson.name, 'mcp-agent-lavatory');
+  assert.equal(pluginJson.version, '0.7.0');
+
+  const mcpJson = JSON.parse(await readFile(path.join(tempOut, '.mcp.json'), 'utf8'));
+  const server = mcpJson.mcpServers['mcp-agent-lavatory'];
+  assert.equal(server.command, process.execPath);
+  assert.deepEqual(server.args, [LAUNCHER_PATH]);
+  assert.equal(server.env.LAVATORY_HISTORY, '1');
+  assert.equal(typeof server.env.LAVATORY_PROJECT, 'string');
+
+  const hooksJson = JSON.parse(await readFile(path.join(tempOut, 'hooks', 'hooks.json'), 'utf8'));
+  assert.ok(hooksJson.hooks && typeof hooksJson.hooks === 'object');
+  const captureMjs = await readFile(path.join(tempOut, 'hooks', 'capture.mjs'), 'utf8');
+  assert.match(captureMjs, /LAVATORY_CAPTURE_PROJECTS/);
+  assert.equal(existsSync(dataDir), false);
+
+  const invalid = runCli(['init', 'claude'], { cwd: root, env });
+  assert.notEqual(invalid.status, 0);
+  assert.ok(invalid.stderr.trim().length > 0);
+});
+
+test('lavatory init codex <project> <out> generates a Codex bundle while keeping stdout hooks fallback', async (t) => {
+  const root = await makeTempRoot(t);
+  const tempProj = path.join(root, 'codex-proj');
+  const tempOut = path.join(root, 'codex-out');
+  const directOut = path.join(root, 'codex-direct-out');
+  const dataDir = path.join(root, 'unused-data');
+  await mkdir(path.join(tempProj, '.git'), { recursive: true });
+
+  const env = controlledEnv({ LAVATORY_HOME: dataDir });
+  const res = runCli(
+    ['init', 'codex', tempProj, tempOut, '--enable-history', '--enable-capture'],
+    { cwd: root, env },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /Generated Codex bundle/);
+  assert.equal(existsSync(tempOut), true);
+  assert.ok(readdirSync(tempOut).length > 0);
+
+  const mcpToml = await readFile(path.join(tempOut, 'config.mcp.toml'), 'utf8');
+  assert.match(mcpToml, /LAVATORY_HISTORY = "1"/);
+  assert.match(mcpToml, /LAVATORY_PROJECT = /);
+
+  const hooksJson = JSON.parse(await readFile(path.join(tempOut, 'hooks.json'), 'utf8'));
+  assert.ok(hooksJson.hooks && typeof hooksJson.hooks === 'object');
+  const captureMjs = await readFile(path.join(tempOut, 'hooks', 'capture.mjs'), 'utf8');
+  assert.match(captureMjs, /LAVATORY_CAPTURE_PROJECTS/);
+  assert.equal(existsSync(dataDir), false);
+
+  const bundleStdout = createMemoryStream();
+  const bundleStderr = createMemoryStream();
+  const bundleCode = runInitCommand(['codex', tempProj, directOut], {
+    execPath: process.execPath,
+    packageRoot: REPO_ROOT,
+    stdout: bundleStdout,
+    stderr: bundleStderr,
+  });
+  assert.equal(bundleCode, 0, bundleStderr.toString());
+  assert.equal(existsSync(directOut), true);
+
+  const hooksStdout = createMemoryStream();
+  const hooksStderr = createMemoryStream();
+  const hooksCode = runInitCommand(['codex'], {
+    execPath: process.execPath,
+    packageRoot: REPO_ROOT,
+    stdout: hooksStdout,
+    stderr: hooksStderr,
+  });
+  assert.equal(hooksCode, 0, hooksStderr.toString());
+  const hooksParsed = JSON.parse(hooksStdout.toString());
+  assert.ok(hooksParsed.hooks && typeof hooksParsed.hooks === 'object');
+});
+
 test('lavatory init usage and validation errors exit non-zero and name lavatory init', async (t) => {
   const root = await makeTempRoot(t);
   const env = controlledEnv({ LAVATORY_HOME: path.join(root, 'data') });
@@ -274,13 +367,13 @@ test('lavatory init usage and validation errors exit non-zero and name lavatory 
   const topUsage = runCli([], { cwd: root, env });
   assert.notEqual(topUsage.status, 0);
   assert.match(topUsage.stderr, /Usage: lavatory/);
-  assert.match(topUsage.stderr, /lavatory init \[project\|generic\|antigravity\|dsh\|codex\]/);
+  assert.match(topUsage.stderr, /lavatory init \[project\|generic\|antigravity\|claude\|codex\|dsh\]/);
 
   const unknownTarget = runCli(['init', 'unknown-host'], { cwd: root, env });
   assert.notEqual(unknownTarget.status, 0);
   assert.match(
     unknownTarget.stderr,
-    /Usage: lavatory init \[project\|generic\|antigravity\|dsh\|codex\] \[options\]/,
+    /Usage: lavatory init \[project\|generic\|antigravity\|claude\|codex\|dsh\] \[options\]/,
   );
 
   const emptyStdout = createMemoryStream();
@@ -295,7 +388,7 @@ test('lavatory init usage and validation errors exit non-zero and name lavatory 
   assert.equal(emptyStdout.toString(), '');
   assert.equal(
     emptyStderr.toString(),
-    'Usage: lavatory init [project|generic|antigravity|dsh|codex] [options]\n',
+    'Usage: lavatory init [project|generic|antigravity|claude|codex|dsh] [options]\n',
   );
 });
 

@@ -337,7 +337,7 @@ async function run() {
         ok: false,
         code: 'USAGE',
         message:
-          'Usage: lavatory <list|read <key>|export <absolute-new-dir>|anchor <path...>|status|import-legacy <project> [--apply]> | lavatory init [project|generic|antigravity|dsh|codex] [options]',
+          'Usage: lavatory <list|read <key>|export <absolute-new-dir>|anchor <path...>|status|import-legacy <project> [--apply]> | lavatory init [project|generic|antigravity|claude|codex|dsh] [options]',
       };
     }
     if (cmd === 'list' && argv.length !== 1) {

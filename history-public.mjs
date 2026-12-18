@@ -256,11 +256,66 @@ function handleAntigravityStop(p) {
 const DSH_EVENTS = { 'user/message': handleDshUser, 'assistant/message': handleDshAssistant, 'tool/call': handleDshToolCall, 'tool/result': handleDshToolResult };
 const CODEX_EVENTS = { UserPromptSubmit: handleCodexPrompt, Stop: handleCodexStop, PreToolUse: handleCodexTool, PostToolUse: handleCodexTool, PostToolUseFailure: handleCodexTool, SubagentStart: handleCodexAgent, SubagentStop: handleCodexAgent };
 const ANTIGRAVITY_EVENTS = { SessionStart: handleAntigravitySessionStart, PreInvocation: handleAntigravityPreInvocation, PreToolUse: handleAntigravityPreToolUse, PostToolUse: handleAntigravityPostToolUse, PostInvocation: handleAntigravityPostInvocation, Stop: handleAntigravityStop };
+function addAgentType(payload, out) {
+  if (typeof payload.agent_type === 'string' && payload.agent_type.length > 0) out.agent_type = cleanText(payload.agent_type);
+  return out;
+}
+function handleClaudeSessionStart(p) {
+  const out = {};
+  if (typeof p.source === 'string' && p.source.length > 0) out.source = cleanText(p.source);
+  if (typeof p.model === 'string' && p.model.length > 0) out.model = cleanText(p.model);
+  return out;
+}
+const handleClaudePrompt = (p) => addAgentId(p, typeof p.prompt === 'string' ? { prompt: cleanText(p.prompt) } : {});
+function handleClaudeTool(p) {
+  const out = {}, id = toId(p.tool_use_id);
+  if (id !== undefined) out.tool_use_id = id;
+  if (typeof p.tool_name === 'string' && p.tool_name.length > 0) out.tool_name = cleanText(p.tool_name);
+  for (const field of ['tool_input', 'tool_response', 'error']) {
+    if (p[field] === undefined) continue;
+    const value = sanitizeToolValue(p[field]);
+    if (value !== undefined) out[field] = value;
+  }
+  if (typeof p.is_interrupt === 'boolean') out.is_interrupt = p.is_interrupt;
+  return addAgentType(p, addAgentId(p, out));
+}
+function handleClaudeStop(p) {
+  const out = {};
+  if (typeof p.last_assistant_message === 'string') out.last_assistant_message = cleanText(p.last_assistant_message);
+  if (typeof p.stop_hook_active === 'boolean') out.stop_hook_active = p.stop_hook_active;
+  return addAgentId(p, out);
+}
+const handleClaudeSubagentStart = (p) => addAgentType(p, addAgentId(p, {}));
+function handleClaudeSubagentStop(p) {
+  const out = addAgentType(p, addAgentId(p, {}));
+  if (typeof p.last_assistant_message === 'string') out.last_assistant_message = cleanText(p.last_assistant_message);
+  if (typeof p.stop_hook_active === 'boolean') out.stop_hook_active = p.stop_hook_active;
+  return out;
+}
+function handleClaudeLifecycle(p) {
+  const out = {};
+  if (typeof p.trigger === 'string' && p.trigger.length > 0) out.trigger = cleanText(p.trigger);
+  if (typeof p.reason === 'string' && p.reason.length > 0) out.reason = cleanText(p.reason);
+  return out;
+}
+const CLAUDE_EVENTS = {
+  SessionStart: handleClaudeSessionStart,
+  UserPromptSubmit: handleClaudePrompt,
+  PreToolUse: handleClaudeTool,
+  PostToolUse: handleClaudeTool,
+  PostToolUseFailure: handleClaudeTool,
+  Stop: handleClaudeStop,
+  SubagentStart: handleClaudeSubagentStart,
+  SubagentStop: handleClaudeSubagentStop,
+  PreCompact: handleClaudeLifecycle,
+  PostCompact: handleClaudeLifecycle,
+  SessionEnd: handleClaudeLifecycle,
+};
 export function publicPayload(host, event_type, payload) {
   if (!isObject(payload)) return {};
   const h = typeof host === 'string' ? host.trim().toLowerCase() : '';
   const ev = typeof event_type === 'string' ? event_type.trim() : '';
-  const table = h === 'dsh' ? DSH_EVENTS : h === 'codex' ? CODEX_EVENTS : h === 'antigravity' ? ANTIGRAVITY_EVENTS : null;
+  const table = h === 'dsh' ? DSH_EVENTS : h === 'codex' ? CODEX_EVENTS : h === 'antigravity' ? ANTIGRAVITY_EVENTS : h === 'claude' ? CLAUDE_EVENTS : null;
   return table && ev && Object.hasOwn(table, ev) ? table[ev](payload) : {};
 }
 export function captureAllowed(project, env) {

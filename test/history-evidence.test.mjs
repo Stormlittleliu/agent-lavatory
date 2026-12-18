@@ -100,3 +100,36 @@ test('resolves lavatory://antigravity/<session>/<seq> alongside dsh and codex', 
     [{ host: 'antigravity', session_id: 'ag-beta', seq: 5, status: 'available' }]
   );
 });
+
+test('resolves lavatory://claude/<session>/<seq> with encoding, truncation, and project isolation', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lavatory-evidence-claude-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dataDir = join(dir, 'data');
+  mkdirSync(dataDir, { recursive: true });
+  const rs = openResidueStore({ dataDir });
+  rs.appendEvents([
+    { host: 'claude', session_id: 'claude s', seq: 1, project: 'alpha', event_type: 'UserPromptSubmit', payload: { prompt: 'hi' } },
+    { host: 'claude', session_id: 'claude-beta', seq: 2, project: 'beta', event_type: 'Stop', payload: { last_assistant_message: 'ok' } },
+  ]);
+  rs.appendEvents(
+    [{ host: 'claude', session_id: 'claude-s', seq: 3, project: 'alpha', event_type: 'PostToolUse', payload: { tool_response: 'x'.repeat(256) } }],
+    { maxPayloadBytes: 64 }
+  );
+  rs.close();
+  const body = [
+    '[encoded](lavatory://claude/claude%20s/1)',
+    link('claude', 'claude-s', 3),
+    link('claude', 'claude-beta', 2),
+    link('claude', 'claude-s', 99),
+  ].join('\n');
+  assert.deepEqual(resolveEvidence(body, { dataDir, project: 'alpha' }), [
+    { host: 'claude', session_id: 'claude s', seq: 1, status: 'available' },
+    { host: 'claude', session_id: 'claude-s', seq: 3, status: 'truncated' },
+    { host: 'claude', session_id: 'claude-beta', seq: 2, status: 'missing' },
+    { host: 'claude', session_id: 'claude-s', seq: 99, status: 'missing' },
+  ]);
+  assert.deepEqual(
+    resolveEvidence(link('claude', 'claude-beta', 2), { dataDir, project: 'beta' }),
+    [{ host: 'claude', session_id: 'claude-beta', seq: 2, status: 'available' }]
+  );
+});

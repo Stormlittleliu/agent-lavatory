@@ -125,3 +125,27 @@ test('accepts antigravity host and enforces project isolation', () => {
     assert.deepEqual(beta.items.map((item) => item.ref.session_id), ['b1']);
   } finally { rmSync(dataDir, { recursive: true, force: true }); }
 });
+
+test('accepts claude host and searches projected user, assistant, and action events', () => {
+  const dataDir = tempDir();
+  try {
+    const store = openResidueStore({ dataDir });
+    store.appendEvents([
+      { host: 'claude', session_id: 'c1', seq: 1, project: 'alpha', event_type: 'UserPromptSubmit', payload: { prompt: 'claude-needle prompt' } },
+      { host: 'claude', session_id: 'c1', seq: 2, project: 'alpha', event_type: 'PreToolUse', payload: { tool_use_id: 'tu1', tool_name: 'Bash', tool_input: { cmd: 'echo claude-needle' } } },
+      { host: 'claude', session_id: 'c1', seq: 3, project: 'alpha', event_type: 'PostToolUse', payload: { tool_use_id: 'tu1', tool_name: 'Bash', tool_response: 'claude-needle output' } },
+      { host: 'claude', session_id: 'c1', seq: 4, project: 'alpha', event_type: 'Stop', payload: { last_assistant_message: 'claude-needle answer' } },
+      { host: 'claude', session_id: 'c2', seq: 1, project: 'beta', event_type: 'UserPromptSubmit', payload: { prompt: 'claude-needle beta' } },
+    ]);
+    store.close();
+    const res = searchHistory({ query: 'claude-needle', host: 'claude' }, { dataDir, project: 'alpha' });
+    assert.equal(res.ok, true);
+    assert.equal(res.project, 'alpha');
+    assert.equal(res.items.length, 4);
+    assert.equal(res.items.find((item) => item.ref.seq === 1).kind, 'user');
+    assert.equal(res.items.find((item) => item.ref.seq === 2).kind, 'action');
+    assert.equal(res.items.find((item) => item.ref.seq === 3).kind, 'action');
+    assert.equal(res.items.find((item) => item.ref.seq === 4).kind, 'assistant');
+    assert.ok(res.items.every((item) => item.ref.host === 'claude' && item.ref.session_id === 'c1'));
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});

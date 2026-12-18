@@ -20,9 +20,16 @@ const REQUIRED_MODULES = [
   'antigravity-residue-hook.mjs',
   'build-antigravity.mjs',
   'antigravity',
+  'claude-residue-hook.mjs',
+  'build-claude.mjs',
+  'claude',
+  'build-codex.mjs',
+  'codex',
   'local-project.mjs',
   'local-capture.mjs',
   'local-import.mjs',
+  'freshness.mjs',
+  'residue-retention.mjs',
 ];
 
 function collectPackagedFiles(entries) {
@@ -42,14 +49,22 @@ function collectPackagedFiles(entries) {
   return files;
 }
 
-test('package metadata and lockfile are synchronized for 0.6.0', () => {
-  assert.equal(pkg.version, '0.6.0');
-  assert.equal(lock.version, '0.6.0');
-  assert.equal(lock.packages?.['']?.version, '0.6.0');
+test('package metadata and lockfile are synchronized for 0.7.0', () => {
+  assert.equal(pkg.version, '0.7.0');
+  assert.equal(lock.version, '0.7.0');
+  assert.equal(lock.packages?.['']?.version, '0.7.0');
   const dshPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'dsh', 'package.json'), 'utf8'));
   const agyPlugin = JSON.parse(fs.readFileSync(path.join(ROOT, 'antigravity', 'plugin.json'), 'utf8'));
-  assert.equal(dshPkg.version, '0.6.0');
-  assert.equal(agyPlugin.version, '0.6.0');
+  const claudePlugin = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'claude', '.claude-plugin', 'plugin.json'), 'utf8'),
+  );
+  const dshObserverPkg = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'dsh-residue-observer', 'package.json'), 'utf8'),
+  );
+  assert.equal(dshPkg.version, '0.7.0');
+  assert.equal(agyPlugin.version, '0.7.0');
+  assert.equal(claudePlugin.version, '0.7.0');
+  assert.equal(dshObserverPkg.version, '0.7.0');
   assert.equal(pkg.bin?.['lavatory-history'], 'history-cli.mjs');
   assert.deepEqual(lock.packages?.['']?.bin, pkg.bin);
   assert.deepEqual(lock.packages?.['']?.dependencies, pkg.dependencies);
