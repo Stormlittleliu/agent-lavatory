@@ -1,0 +1,42 @@
+{
+  "name": "mcp-agent-lavatory",
+  "version": "0.7.0",
+  "description": "Project companion document store and read-only session residue history for Coding Agents.",
+  "author": {
+    "name": "Stormlittleliu"
+  },
+  "homepage": "https://github.com/Stormlittleliu/mcp-agent-lavatory",
+  "repository": "https://github.com/Stormlittleliu/mcp-agent-lavatory",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "project-memory",
+    "handoff",
+    "codex",
+    "claude",
+    "antigravity",
+    "dsh"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "MCP Agent Lavatory",
+    "shortDescription": "Project companion memory and read-only session history.",
+    "longDescription": "Local project companion document store (plans, decisions, contracts, handoffs, observations) and read-only session residue history for Coding Agents.",
+    "developerName": "Stormlittleliu",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/Stormlittleliu/mcp-agent-lavatory",
+    "defaultPrompt": [
+      "List active lavatory documents and summarize open decisions or handoffs.",
+      "Record a concise plan or verified observation in lavatory.",
+      "Explore past session evidence and cite lavatory:// references."
+    ],
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg",
+    "screenshots": []
+  }
+}

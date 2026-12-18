@@ -30,6 +30,19 @@ const REQUIRED_MODULES = [
   'local-import.mjs',
   'freshness.mjs',
   'residue-retention.mjs',
+  'plugin.json',
+  'mcp_config.json',
+  'hooks.json',
+  '.mcp.json',
+  '.claude-plugin',
+  '.codex-plugin',
+  '.agents',
+  'hooks',
+  'skills',
+  'rules',
+  'assets',
+  'dsh-plugin.mjs',
+  'dsh-bundle.patch.yml',
 ];
 
 function collectPackagedFiles(entries) {
@@ -61,10 +74,20 @@ test('package metadata and lockfile are synchronized for 0.7.0', () => {
   const dshObserverPkg = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'dsh-residue-observer', 'package.json'), 'utf8'),
   );
+  const rootPlugin = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugin.json'), 'utf8'));
+  const rootClaudePlugin = JSON.parse(
+    fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'),
+  );
+  const rootCodexPlugin = JSON.parse(
+    fs.readFileSync(path.join(ROOT, '.codex-plugin', 'plugin.json'), 'utf8'),
+  );
   assert.equal(dshPkg.version, '0.7.0');
   assert.equal(agyPlugin.version, '0.7.0');
   assert.equal(claudePlugin.version, '0.7.0');
   assert.equal(dshObserverPkg.version, '0.7.0');
+  assert.equal(rootPlugin.version, '0.7.0');
+  assert.equal(rootClaudePlugin.version, '0.7.0');
+  assert.equal(rootCodexPlugin.version, '0.7.0');
   assert.equal(pkg.bin?.['lavatory-history'], 'history-cli.mjs');
   assert.deepEqual(lock.packages?.['']?.bin, pkg.bin);
   assert.deepEqual(lock.packages?.['']?.dependencies, pkg.dependencies);
@@ -99,6 +122,22 @@ test('packaged file list is closed over local imports and bin targets', () => {
     [...packaged].some((file) => ['test/', 'node_modules/', '.git/', '.env'].some((prefix) => file.startsWith(prefix))),
     false,
     'packaged files must not include tests, dependencies, git data, or env files',
+  );
+  for (const expected of [
+    'plugin.json',
+    'mcp_config.json',
+    'hooks.json',
+    '.mcp.json',
+    '.claude-plugin/plugin.json',
+    '.codex-plugin/plugin.json',
+    'dsh-plugin.mjs',
+    'dsh-bundle.patch.yml',
+  ]) {
+    assert.ok(packaged.has(expected), `${expected} must be collected in packaged files`);
+  }
+  assert.ok(
+    [...packaged].some((file) => file.startsWith('.agents/')),
+    '.agents dotdir must be collected in packaged files',
   );
   assert.equal(
     [...packaged].some((file) => /\.sqlite|\.tgz$|\.jsonl$/.test(file)),

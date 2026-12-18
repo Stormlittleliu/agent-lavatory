@@ -66,7 +66,7 @@ try {
       : 'unable to resolve local project.'
   );
 }
-const localBinding = localProject
+let localBinding = localProject
   ? {
       root: localProject.root,
       project: localProject.project,
@@ -75,7 +75,7 @@ const localBinding = localProject
         typeof process.env.LAVATORY_ROOT === 'string' && process.env.LAVATORY_ROOT.trim() !== '',
     }
   : null;
-const allowDynamicRoots = localBinding === null && process.env.LAVATORY_PROJECT_SOURCE === 'cwd';
+let allowDynamicRoots = localBinding === null && process.env.LAVATORY_PROJECT_SOURCE === 'cwd';
 
 let project;
 if (localBinding) {
@@ -100,7 +100,7 @@ if (configuredDataDir === undefined) {
 } else {
   archiveDataDir = configuredDataDir;
 }
-const dataDir = localBinding ? localBinding.dataDir : archiveDataDir;
+let dataDir = localBinding ? localBinding.dataDir : archiveDataDir;
 
 let baseAllowedProjects;
 if (localBinding) {
@@ -128,6 +128,7 @@ Object.freeze(baseAllowedProjects);
 let defaultProject = localBinding ? localBinding.project : project;
 let currentAllowedProjects = [...baseAllowedProjects];
 const dynamicProjectRoots = new Map();
+let initialRootsSynced = false;
 let oldModeLocalRootDenied = false;
 let oldModeLocalDeniedMessage = null;
 let localRootAccessDenied = false;
@@ -214,22 +215,38 @@ function pathFromFileRootUri(uri) {
   }
 }
 
-function rootTargetsLocalOrCorruptProject(uri) {
-  const targetPath = pathFromFileRootUri(uri);
-  if (targetPath === null || !existsSync(targetPath)) {
-    return false;
+function inspectLocalRootCandidates(rawRoots) {
+  if (!Array.isArray(rawRoots) || rawRoots.length === 0) {
+    return { kind: 'none' };
   }
   const detectEnv = { ...process.env };
   delete detectEnv.LAVATORY_ROOT;
   delete detectEnv.LAVATORY_PROJECT;
   delete detectEnv.PROJECT_DOCS_PROJECT;
   delete detectEnv.LAVATORY_PROJECT_SOURCE;
-  try {
-    const resolved = resolveLocalProject({ cwd: targetPath, env: detectEnv });
-    return resolved !== null;
-  } catch {
-    return true;
+
+  let singleLocal = null;
+  for (const root of rawRoots) {
+    if (!root || typeof root.uri !== 'string') continue;
+    const targetPath = pathFromFileRootUri(root.uri);
+    if (targetPath === null || !existsSync(targetPath)) continue;
+    let resolved;
+    try {
+      resolved = resolveLocalProject({ cwd: targetPath, env: detectEnv });
+    } catch {
+      return { kind: 'corrupt_or_local' };
+    }
+    if (resolved !== null) {
+      if (rawRoots.length !== 1) {
+        return { kind: 'corrupt_or_local' };
+      }
+      singleLocal = resolved;
+    }
   }
+  if (singleLocal !== null) {
+    return { kind: 'local', found: singleLocal };
+  }
+  return { kind: 'none' };
 }
 
 function configureTrace() {
@@ -276,7 +293,7 @@ function configureTrace() {
   return resolvedTrace;
 }
 
-const tracePath = configureTrace();
+let tracePath = configureTrace();
 
 function byteLengthOfJson(value) {
   try {
@@ -306,6 +323,28 @@ function recordTrace(tool, status, startedAt, inputBytes, outputBytes) {
 }
 
 const stores = new Map();
+let storesClosed = false;
+let shuttingDown = false;
+
+function closeStores() {
+  if (storesClosed) return;
+  storesClosed = true;
+  for (const store of stores.values()) {
+    try {
+      if (store && typeof store.close === 'function') {
+        store.close();
+      }
+    } catch {
+      // Cleanup errors must never affect protocol output.
+    }
+  }
+  stores.clear();
+}
+
+function shutdownStores() {
+  shuttingDown = true;
+  closeStores();
+}
 
 function getStore(projectId) {
   let existing = stores.get(projectId);
@@ -607,6 +646,9 @@ function buildPatchResult(outcome, args, selectedProject, store) {
 
 async function invoke(method, args) {
   await waitForRoots();
+  if (localBinding === null) {
+    initialRootsSynced = true;
+  }
   const startedAt = process.hrtime.bigint();
   const inputBytes = byteLengthOfJson(args);
   let result;
@@ -783,15 +825,82 @@ async function syncRoots() {
     return;
   }
   const rawRoots = Array.isArray(result?.roots) ? result.roots : [];
-  let pointsToLocalProject = false;
+  const inspection = inspectLocalRootCandidates(rawRoots);
+  if (!initialRootsSynced && localBinding === null && inspection.kind === 'local') {
+    let openedStore;
+    try {
+      openedStore = openStore({
+        project: inspection.found.project,
+        dataDir: inspection.found.dataDir,
+      });
+      if (!openedStore || typeof openedStore !== 'object') {
+        throw new Error('the document store could not be initialized.');
+      }
+    } catch {
+      initialRootsSynced = true;
+      oldModeLocalRootDenied = true;
+      oldModeLocalDeniedMessage =
+        'Client roots point to an initialized local project or a corrupt local project marker; restart with LAVATORY_ROOT set to that project root.';
+      return;
+    }
+    if (shuttingDown) {
+      try {
+        if (typeof openedStore.close === 'function') {
+          openedStore.close();
+        }
+      } catch {
+        // Ignore close failures during shutdown.
+      }
+      return;
+    }
+    closeStores();
+    storesClosed = false;
+    localBinding = {
+      root: inspection.found.root,
+      project: inspection.found.project,
+      dataDir: inspection.found.dataDir,
+      explicitRoot: false,
+    };
+    allowDynamicRoots = false;
+    dataDir = inspection.found.dataDir;
+    defaultProject = inspection.found.project;
+    currentAllowedProjects = [inspection.found.project];
+    oldModeLocalRootDenied = false;
+    oldModeLocalDeniedMessage = null;
+    localRootAccessDenied = false;
+    localRootsDenialMessage = null;
+    initialRootsSynced = true;
+    if (tracePath !== null) {
+      let insideLocalRoot = true;
+      try {
+        insideLocalRoot = isInside(realpathAllowMissing(inspection.found.root), tracePath);
+      } catch {
+        insideLocalRoot = true;
+      }
+      if (insideLocalRoot) {
+        console.error(
+          'mcp-agent-lavatory: LAVATORY_TRACE ignored; the trace file must be outside the project directory.'
+        );
+        tracePath = null;
+      }
+    }
+    stores.set(inspection.found.project, openedStore);
+    return;
+  }
+  if (
+    inspection.kind === 'corrupt_or_local' ||
+    (inspection.kind === 'local' && (initialRootsSynced || localBinding !== null))
+  ) {
+    initialRootsSynced = true;
+    oldModeLocalRootDenied = true;
+    oldModeLocalDeniedMessage =
+      'Client roots point to an initialized local project or a corrupt local project marker; restart with LAVATORY_ROOT set to that project root.';
+    return;
+  }
   const resolvedRootProjects = [];
   const resolvedRootPaths = new Map();
   for (const root of rawRoots) {
     if (!root || typeof root.uri !== 'string') continue;
-    if (rootTargetsLocalOrCorruptProject(root.uri)) {
-      pointsToLocalProject = true;
-      continue;
-    }
     const resolved = resolveProjectFromRootUri(root.uri);
     if (
       typeof resolved === 'string' &&
@@ -809,12 +918,6 @@ async function syncRoots() {
         }
       }
     }
-  }
-  if (pointsToLocalProject) {
-    oldModeLocalRootDenied = true;
-    oldModeLocalDeniedMessage =
-      'Client roots point to an initialized local project or a corrupt local project marker; restart with LAVATORY_ROOT set to that project root.';
-    return;
   }
   if (resolvedRootProjects.length === 0) {
     return;
@@ -837,6 +940,7 @@ async function syncRoots() {
   }
   oldModeLocalRootDenied = false;
   oldModeLocalDeniedMessage = null;
+  initialRootsSynced = true;
 }
 
 function startRootsSync() {
@@ -886,12 +990,12 @@ async function waitForRoots() {
     const deadline = Date.now() + ROOTS_WAIT_TIMEOUT_MS;
     for (;;) {
       const pending = rootsInitPromise;
-      if (!pending) return;
+      if (!pending) break;
       const remaining = deadline - Date.now();
-      if (remaining <= 0) return;
+      if (remaining <= 0) break;
       await waitForPromiseWithTimeout(pending, remaining);
       if (rootsInitPromise === pending) {
-        return;
+        break;
       }
     }
   }
@@ -1067,43 +1171,30 @@ if (historyModule) {
     registerTool(name, config, cb) {
       return server.registerTool(name, config, async (args, extra) => {
         await waitForRoots();
+        if (localBinding === null) {
+          initialRootsSynced = true;
+        }
         return cb(args, extra);
       });
     },
   };
   historyModule.registerHistoryTools({
     server: historyServer,
-    dataDir,
+    dataDir: () => dataDir,
     selectProject,
     toToolResult,
     recordTrace,
   });
 }
 
-let storesClosed = false;
-function closeStores() {
-  if (storesClosed) return;
-  storesClosed = true;
-  for (const store of stores.values()) {
-    try {
-      if (store && typeof store.close === 'function') {
-        store.close();
-      }
-    } catch {
-      // Cleanup errors must never affect protocol output.
-    }
-  }
-  stores.clear();
-}
-
 if (server.server) {
-  server.server.onclose = closeStores;
+  server.server.onclose = shutdownStores;
 }
-process.once('exit', closeStores);
+process.once('exit', shutdownStores);
 
 try {
   await server.connect(new StdioServerTransport());
 } catch {
-  closeStores();
+  shutdownStores();
   failStartup('unable to start the stdio transport.');
 }

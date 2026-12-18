@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "mcp-agent-lavatory": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-agent-lavatory"
+      ],
+      "env": {
+        "LAVATORY_HISTORY": "1"
+      }
+    }
+  }
+}

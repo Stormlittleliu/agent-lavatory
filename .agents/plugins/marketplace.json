@@ -1,0 +1,20 @@
+{
+  "name": "mcp-agent-lavatory",
+  "interface": {
+    "displayName": "MCP Agent Lavatory"
+  },
+  "plugins": [
+    {
+      "name": "mcp-agent-lavatory",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -9,6 +9,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { initLocalProject } from '../local-project.mjs';
+import { openResidueStore } from '../residue.mjs';
+import { openStore } from '../store.mjs';
 
 const launcher = fileURLToPath(new URL('../launcher.mjs', import.meta.url));
 const entry = (p) => ({ uri: pathToFileURL(p).href, name: 'test' });
@@ -19,10 +21,14 @@ const cleanEnv = (home, extra = {}) => {
   }
   return { ...env, LAVATORY_HISTORY: '1', LAVATORY_HOME: home, ...extra };
 };
-const call = async (client, name) => {
-  const r = await client.callTool({ name, arguments: {} });
+const call = async (client, name, args = {}) => {
+  const r = await client.callTool({ name, arguments: args });
   if (r.isError) throw new Error(`${name} error`);
   return JSON.parse(r.content[0].text);
+};
+const callRaw = async (client, name, args = {}) => {
+  const r = await client.callTool({ name, arguments: args });
+  return { isError: r.isError === true, payload: JSON.parse(r.content[0].text) };
 };
 const openWithHandler = async (cwd, env, handleRoots) => {
   const client = new Client(
@@ -180,6 +186,181 @@ test('listRoots error and timeout fail closed on a local-bound server', async ()
     for (const finish of pendingResolvers) finish();
     await cErr?.close();
     await cTimeout?.close();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('portable server auto-binds on unique initial local root and enforces fail-closed root transitions', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'lav-autobind-'));
+  const A = join(base, 'A'), B = join(base, 'B'), C = join(base, 'C'), D = join(base, 'D');
+  const home = join(base, 'home');
+  let c1;
+  try {
+    await mkdir(A);
+    await mkdir(B);
+    await mkdir(C);
+    await mkdir(D);
+    await mkdir(home);
+    const a = initLocalProject(A);
+    await cp(join(A, '.lavatory'), join(B, '.lavatory'), { recursive: true });
+    await cp(join(A, '.lavatory'), join(C, '.lavatory'), { recursive: true });
+    await writeFile(join(C, '.lavatory', 'project.json'), '{"version":1,');
+
+    const seedLocal = openResidueStore({ dataDir: a.dataDir });
+    try {
+      seedLocal.appendEvents([
+        {
+          host: 'codex',
+          project: a.project,
+          session_id: 'local-session',
+          seq: 1,
+          event_type: 'UserPromptSubmit',
+          payload: { prompt: 'hello local root' },
+        },
+      ]);
+    } finally {
+      seedLocal.close();
+    }
+
+    let roots = [entry(A)];
+    c1 = await open(D, cleanEnv(home), () => roots);
+
+    const saved = await call(c1, 'doc_save', {
+      key: 'auto-bound-doc',
+      title: 'Auto Bound',
+      body: 'Stored in local A',
+      source: 'test',
+      expected_version: 0,
+    });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.project, a.project);
+
+    const listed = await call(c1, 'doc_list');
+    assert.equal(listed.ok, true);
+    assert.equal(listed.project, a.project);
+    assert.deepEqual(listed.projects, [a.project]);
+    assert.equal(listed.items.some((item) => item.key === 'auto-bound-doc'), true);
+
+    const hist = await call(c1, 'history_list');
+    assert.equal(hist.ok, true);
+    assert.equal(hist.project, a.project);
+    assert.equal(hist.items.some((item) => item.session_id === 'local-session'), true);
+
+    const localStore = openStore({ project: a.project, dataDir: a.dataDir });
+    try {
+      const localRead = localStore.doc_read({ key: 'auto-bound-doc' });
+      assert.equal(localRead.ok, true);
+    } finally {
+      localStore.close();
+    }
+
+    for (const next of [[entry(B)], [], [entry(C)]]) {
+      roots = next;
+      await c1.sendRootsListChanged();
+      const docDenied = await callRaw(c1, 'doc_list');
+      assert.equal(docDenied.isError, true);
+      assert.equal(docDenied.payload.code, 'PROJECT_DENIED');
+      const histDenied = await callRaw(c1, 'history_list');
+      assert.equal(histDenied.isError, true);
+      assert.equal(histDenied.payload.code, 'PROJECT_DENIED');
+    }
+
+    roots = [entry(A)];
+    await c1.sendRootsListChanged();
+    const recoveredDocs = await call(c1, 'doc_list');
+    assert.equal(recoveredDocs.ok, true);
+    assert.equal(recoveredDocs.project, a.project);
+    const recoveredHist = await call(c1, 'history_list');
+    assert.equal(recoveredHist.ok, true);
+    assert.equal(recoveredHist.project, a.project);
+  } finally {
+    await c1?.close();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('portable server with initial corrupt local root fails closed', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'lav-autobind-corrupt-'));
+  const A = join(base, 'A'), C = join(base, 'C'), D = join(base, 'D');
+  const home = join(base, 'home');
+  let c1;
+  try {
+    await mkdir(A);
+    await mkdir(C);
+    await mkdir(D);
+    await mkdir(home);
+    initLocalProject(A);
+    await cp(join(A, '.lavatory'), join(C, '.lavatory'), { recursive: true });
+    await writeFile(join(C, '.lavatory', 'project.json'), '{"version":1,');
+
+    c1 = await open(D, cleanEnv(home), () => [entry(C)]);
+    const docDenied = await callRaw(c1, 'doc_list');
+    assert.equal(docDenied.isError, true);
+    assert.equal(docDenied.payload.code, 'PROJECT_DENIED');
+    const histDenied = await callRaw(c1, 'history_list');
+    assert.equal(histDenied.isError, true);
+    assert.equal(histDenied.payload.code, 'PROJECT_DENIED');
+  } finally {
+    await c1?.close();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('portable server with initial ambiguous multi-root containing local project fails closed', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'lav-autobind-ambig-'));
+  const A = join(base, 'A'), D = join(base, 'D');
+  const home = join(base, 'home');
+  let c1;
+  try {
+    await mkdir(A);
+    await mkdir(D);
+    await mkdir(home);
+    initLocalProject(A);
+
+    c1 = await open(D, cleanEnv(home), () => [entry(A), entry(D)]);
+    const docDenied = await callRaw(c1, 'doc_list');
+    assert.equal(docDenied.isError, true);
+    assert.equal(docDenied.payload.code, 'PROJECT_DENIED');
+    const histDenied = await callRaw(c1, 'history_list');
+    assert.equal(histDenied.isError, true);
+    assert.equal(histDenied.payload.code, 'PROJECT_DENIED');
+  } finally {
+    await c1?.close();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('portable server started in non-local root still fails closed when later switching to local root', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'lav-autobind-switch-'));
+  const A = join(base, 'A'), D = join(base, 'D');
+  const home = join(base, 'home');
+  let c1;
+  try {
+    await mkdir(A);
+    await mkdir(D);
+    await mkdir(home);
+    const a = initLocalProject(A);
+
+    let roots = [entry(D)];
+    c1 = await open(D, cleanEnv(home), () => roots);
+
+    const docs = await call(c1, 'doc_list');
+    assert.equal(docs.ok, true);
+    assert.notEqual(docs.project, a.project);
+    const hist = await call(c1, 'history_list');
+    assert.equal(hist.ok, true);
+    assert.notEqual(hist.project, a.project);
+
+    roots = [entry(A)];
+    await c1.sendRootsListChanged();
+    const docDenied = await callRaw(c1, 'doc_list');
+    assert.equal(docDenied.isError, true);
+    assert.equal(docDenied.payload.code, 'PROJECT_DENIED');
+    const histDenied = await callRaw(c1, 'history_list');
+    assert.equal(histDenied.isError, true);
+    assert.equal(histDenied.payload.code, 'PROJECT_DENIED');
+  } finally {
+    await c1?.close();
     await rm(base, { recursive: true, force: true });
   }
 });

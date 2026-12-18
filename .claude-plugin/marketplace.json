@@ -1,0 +1,17 @@
+{
+  "name": "mcp-agent-lavatory",
+  "description": "Universal project companion memory MCP server, workflow skills, and optional session residue hooks for Coding Agents.",
+  "owner": {
+    "name": "Stormlittleliu"
+  },
+  "plugins": [
+    {
+      "name": "mcp-agent-lavatory",
+      "source": "./",
+      "description": "Project companion document store and read-only session residue history for Coding Agents.",
+      "author": {
+        "name": "Stormlittleliu"
+      }
+    }
+  ]
+}

@@ -32,6 +32,18 @@
     "lavatory-residue": "residue-cli.mjs",
     "lavatory-history": "history-cli.mjs"
   },
+  "exports": {
+    ".": "./launcher.mjs",
+    "./dsh-plugin": "./dsh-plugin.mjs",
+    "./dsh-bundle.patch.yml": "./dsh-bundle.patch.yml",
+    "./package.json": "./package.json",
+    "./*": "./*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./dsh-bundle.patch.yml"
+    }
+  },
   "files": [
     "server.mjs",
     "launcher.mjs",
@@ -69,7 +81,20 @@
     "build-claude.mjs",
     "claude",
     "build-codex.mjs",
-    "codex"
+    "codex",
+    "plugin.json",
+    "mcp_config.json",
+    "hooks.json",
+    ".mcp.json",
+    ".claude-plugin",
+    ".codex-plugin",
+    ".agents",
+    "hooks",
+    "skills",
+    "rules",
+    "assets",
+    "dsh-plugin.mjs",
+    "dsh-bundle.patch.yml"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs"

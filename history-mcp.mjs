@@ -124,7 +124,9 @@ export function registerHistoryTools({ server, dataDir, selectProject, toToolRes
   if (typeof toToolResult !== 'function') {
     throw new Error('toToolResult is required');
   }
-  if (typeof dataDir !== 'string' || dataDir.length === 0) {
+  const resolveDataDir = typeof dataDir === 'function' ? dataDir : () => dataDir;
+  const initialDataDir = resolveDataDir();
+  if (typeof initialDataDir !== 'string' || initialDataDir.length === 0) {
     throw new Error('dataDir is required');
   }
 
@@ -144,6 +146,10 @@ export function registerHistoryTools({ server, dataDir, selectProject, toToolRes
         });
       } else {
         const selectedProject = selection.project;
+        const resolvedDataDir = resolveDataDir();
+        if (typeof resolvedDataDir !== 'string' || resolvedDataDir.length === 0) {
+          throw new Error('dataDir is required');
+        }
         const queryArgs = cleanQueryArgs(callArgs);
         if (
           method === 'history_search' &&
@@ -155,9 +161,9 @@ export function registerHistoryTools({ server, dataDir, selectProject, toToolRes
           let outcome;
           try {
             if (method === 'history_search') {
-              outcome = searchHistory(queryArgs, { dataDir, project: selectedProject });
+              outcome = searchHistory(queryArgs, { dataDir: resolvedDataDir, project: selectedProject });
             } else {
-              outcome = queryHistory(method, queryArgs, { dataDir, project: selectedProject });
+              outcome = queryHistory(method, queryArgs, { dataDir: resolvedDataDir, project: selectedProject });
             }
           } catch (error) {
             outcome = {

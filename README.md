@@ -21,6 +21,64 @@
 - **纯 MCP 优雅降级（面向公开发布与受限环境）**：在广泛分发或不允许安装 Hook / 旁路观测器的受限环境中，所有侵入式能力默认保持关闭，插件自然退化为**零侵入纯 MCP 服务**（5 个 `doc_*` 工具 + MCP `roots/list` 自动工作区识别 + 4 个内置 MCP 工作流 Prompts）；宿主 Agent 在当前会话或 Subagent 中手动完成交接、决策记录与 R3 整编，不依赖任何宿主专有扩展。
 - **R3 现阶段由宿主会话模型自行调度**：高层语义整理与按任务组织上下文（R3）当前由宿主 Agent 自行安排主会话或 Subagent，交由会话模型本身处理，避免引入额外的 API Key、外部模型凭证或常驻后台推理进程。
 
+## 通用 Agent 插件层与 MCP 层架构（零配置开箱即用）
+
+除既有的 `lavatory init <host>` 单项目生成器外，本仓库与 npm 包同时直接作为**零配置通用 Agent 插件**分发：同一份仓库 / 包目录即可被 **Antigravity、Claude Code、Codex 与 DSH** 四大宿主直接安装或加载，开箱启用文档记忆、工作流技能、读取规范与 MCP 服务。
+
+### 四宿主通用性矩阵
+
+| 能力面 | Antigravity | Claude Code | Codex | DSH | 通用性说明 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Skills & Rules** | `skills/lavatory-workflow/SKILL.md`、`rules/AGENTS.md` | `skills/lavatory-workflow/SKILL.md`、`rules/AGENTS.md` | `skills/lavatory-workflow/SKILL.md`、`rules/AGENTS.md` | `skills/lavatory-workflow/SKILL.md`、`rules/AGENTS.md` | **跨四宿主完全通用**，统一约束“地图 → 现行知识 → 引用回查”协议与负面判断不对称治理 |
+| **MCP 配置** | `mcp_config.json` | `.mcp.json` | `.mcp.json`（及插件清单关联） | `dsh-bundle.patch.yml` | 均以标准入口启动 `launcher.mjs`，**共享同一零配置 MCP 运行时** |
+| **Plugin Manifest** | 根目录 `plugin.json` | `.claude-plugin/plugin.json` | `.codex-plugin/plugin.json`（配合 `.agents/`） | `package.json`（`exports` + `dsh.bundle.patch` + `dsh-plugin.mjs`） | **Manifest 各自兼容且互不冲突**，可并存于同一仓库根目录 |
+| **Hooks / 旁路观测（R1）** | 根目录 `hooks.json` / `hooks/` | `hooks/hooks.json`（由插件加载） | **需用户级 `~/.codex/hooks.json`** | `dsh-residue-observer/` + `dsh-plugin.mjs`（Cordis） | **保留宿主专属且显式 Opt-in**；其中 Codex 的 `.codex-plugin/plugin.json` 不执行 `type: "command"` hooks，R1 捕获需安装到 `~/.codex/hooks.json` |
+
+### 分层职责划分
+
+1. **通用 Agent 插件层（一仓多宿主分发）**：
+   - 单一仓库与 npm 包同时暴露 `skills/`、`rules/AGENTS.md`、可移植 MCP 配置（`.mcp.json` / `mcp_config.json`）、互不冲突的四宿主清单（`plugin.json`、`.claude-plugin/plugin.json`、`.codex-plugin/plugin.json`、`.agents/`）以及 DSH Cordis bundle（`dsh-plugin.mjs`、`dsh-bundle.patch.yml`、`package.json#dsh.bundle.patch`）。
+   - 宿主安装插件后无需额外编写胶水脚本或复制模板，即可直接获得一致的 Skills、Rules 与 MCP 工具入口。
+2. **MCP 服务层（零配置自动绑定与治理）**：
+   - **初始 `roots/list` + `cwd` 零配置 `.lavatory/` 自动绑定**：通过 `launcher.mjs` 启动时，除显式 `LAVATORY_ROOT` 与 `cwd` 向上发现外，若客户端支持 `roots` 能力，服务端还会基于初始 `roots/list` 自动识别并绑定已初始化的 `.lavatory/` 本地项目，或推导共享命名空间，并实施切根 fail-closed 隔离。
+   - **9 个工具 + 4 个内置 Prompts**：默认暴露 5 个 `doc_*` 工具（`doc_save`、`doc_read`、`doc_list`、`doc_patch`、`doc_archive`）与 4 个工作流 Prompts（`lavatory_catchup`、`lavatory_handoff`、`lavatory_r3_curate`、`lavatory_explore`）；设置 `LAVATORY_HISTORY=1` 后再暴露 4 个只读 `history_*` 工具（`history_list`、`history_timeline`、`history_action`、`history_search`）及 `doc_read` 的 `lavatory://` 证据校验。
+   - **新鲜度与负面判断门禁**：内置 `freshness.mjs` 实时锚点校验（`fresh` / `stale` / `unknown` / `none`）与 `NEGATIVE_UNANCHORED` 强约束，确保未锚定的负面结论无法写入。
+3. **宿主专属 Opt-in 层（R1 自动残差捕获与 Cordis 集成）**：
+   - R1 生命周期 Hooks 与 DSH Cordis 旁路观测仍保留为宿主专属且默认关闭的 Opt-in 能力（受 `LAVATORY_CAPTURE_PROJECTS` 门禁控制）。
+   - **Codex 特别说明**：Codex 插件清单（`.codex-plugin/plugin.json`）不会执行 `type: "command"` 类型的 hooks；如需在 Codex 中开启 R1 自动残差捕获，必须将命令 hook 安装到用户级 `~/.codex/hooks.json`（可通过 `lavatory init codex` 生成或参考 `codex-hooks.example.json`）并在 `/hooks` 中审查信任。
+
+### 一键零配置安装（各宿主）
+
+前置仅需本机安装 **Node.js `>= 24`**（无需外部 API Key 或原生编译）。在仓库内按需执行 `lavatory init` 即可启用 `.lavatory/` 本地项目记忆；不初始化也可直接以共享命名空间零配置运行：
+
+- **Antigravity**：直接将本仓库目录（或解压后的 npm 包目录）安装/链接到 Antigravity 插件目录（Windows：`%USERPROFILE%\.gemini\config\plugins\mcp-agent-lavatory`；macOS/Linux：`~/.gemini/config/plugins/mcp-agent-lavatory`），根目录 `plugin.json`、`mcp_config.json`、`skills/` 与 `rules/AGENTS.md` 即开即用。
+- **Claude Code**：
+  ```bash
+  # 方式 1：作为本地目录直接加载（零配置调试/使用）
+  claude --plugin-dir /path/to/mcp-agent-lavatory
+
+  # 方式 2：直接一步从 GitHub 市场安装（Claude Code 2.1.275+）
+  /plugin install mcp-agent-lavatory --marketplace Stormlittleliu/mcp-agent-lavatory
+
+  # 方式 3：通过本地目录添加市场并安装
+  claude plugin marketplace add /path/to/mcp-agent-lavatory
+  claude plugin install mcp-agent-lavatory
+  ```
+- **Codex**：
+  ```bash
+  # 添加本地插件市场并安装插件（加载 .codex-plugin/plugin.json、.mcp.json 与 skills/）
+  codex plugin marketplace add /path/to/mcp-agent-lavatory
+  codex plugin add mcp-agent-lavatory
+  ```
+  > 注：上述命令仅加载通用插件与 MCP 层；若需在 Codex 中开启 R1 自动残差捕获，需另行将 `lavatory init codex` 输出的 command hooks 合并至 `~/.codex/hooks.json` 并在 `/hooks` 中信任。
+- **DSH（DeepSeek Harness）**：
+  ```bash
+  # 直接向目标 DSH profile 添加包（自动识别 package.json 的 dsh.bundle.patch 与 dsh-plugin.mjs）
+  dsh plugin --profile <name> add mcp-agent-lavatory
+  ```
+
+> **提示**：既有的 `lavatory init <host>`（封装 `build-antigravity.mjs`、`build-claude.mjs`、`build-codex.mjs` 与 `build-dsh.mjs`）继续完整保留。当你需要**将配置显式锁定到单个项目的绝对路径（`LAVATORY_ROOT` / `LAVATORY_PROJECT`）**、固定专用 `LAVATORY_HOME`，或**一键开启 `--enable-capture`（R1 自动捕获）/ `--enable-history`（R2 只读历史）** 时，仍推荐运行 `lavatory init <host> <abs-project-dir> <abs-new-out-dir> ...` 生成独立外置 bundle。
+
 ## 知识读取协议与负面判断治理
 
 为避免长会话上下文膨胀或过期结论误导后续开发，文档读写遵循以下读取协议与不对称治理原则：
