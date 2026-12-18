@@ -1,6 +1,6 @@
 {
   "name": "mcp-agent-lavatory",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Local project companion document MCP server with optional deterministic session residue capture and read-only history evidence for Coding Agents.",
   "license": "MIT",
   "keywords": [
@@ -96,7 +96,9 @@
     "rules",
     "assets",
     "dsh-plugin.mjs",
-    "dsh-bundle.patch.yml"
+    "dsh-bundle.patch.yml",
+    "src",
+    "docs"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs"

@@ -16,6 +16,7 @@ const EXPECTED_PROMPTS = [
   'lavatory_handoff',
   'lavatory_r3_curate',
   'lavatory_explore',
+  'lavatory_onboard',
 ];
 
 async function makeTempDir(t, prefix = 'lavatory-dist-') {
@@ -155,7 +156,7 @@ test('roots/list auto-discovers repoA from unrelated cwd and switches cleanly to
     roots: [{ uri: pathToFileURL(repoA).href, name: 'repoA' }],
   });
   try {
-    assert.equal(session.client.getServerVersion()?.version, '0.8.0');
+    assert.equal(session.client.getServerVersion()?.version, '0.8.1');
 
     const initialList = await session.client.callTool(
       { name: 'doc_list', arguments: {} },
@@ -320,7 +321,7 @@ test('client without roots capability falls back seamlessly to launcher cwd name
   }
 });
 
-test('exposes and resolves all four universal MCP prompts with and without LAVATORY_HISTORY=1', async (t) => {
+test('exposes and resolves all five universal MCP prompts with and without LAVATORY_HISTORY=1', async (t) => {
   const tempRoot = await makeTempDir(t, 'lavatory-prompts-');
   const repoCwd = join(tempRoot, 'repo');
   const dataDir = join(tempRoot, 'data');
@@ -429,6 +430,59 @@ test('exposes and resolves all four universal MCP prompts with and without LAVAT
     } else {
       assert.match(exploreText, /disabled/i);
     }
+
+    const onboardDefault = await session.client.getPrompt(
+      { name: 'lavatory_onboard' },
+      { timeout: 20_000 }
+    );
+    assert.equal(onboardDefault.messages.length, 1);
+    assert.equal(onboardDefault.messages[0].role, 'user');
+    assert.equal(onboardDefault.messages[0].content.type, 'text');
+    const onboardDefaultText = onboardDefault.messages[0].content.text;
+    assert.ok(onboardDefaultText.includes('doc_list({})'));
+    assert.ok(onboardDefaultText.includes('lavatory doctor --json'));
+    assert.ok(onboardDefaultText.includes('[unverified]'));
+    assert.ok(onboardDefaultText.includes('Suggested Cleanup List'));
+    assert.ok(onboardDefaultText.includes('NEGATIVE_UNANCHORED'));
+    assert.ok(onboardDefaultText.includes('polarity: "observation"'));
+    assert.ok(onboardDefaultText.includes('project-baseline'));
+    assert.ok(onboardDefaultText.includes('.lavatory/HANDOFF.md'));
+    assert.ok(onboardDefaultText.includes('handoff_view'));
+    assert.ok(onboardDefaultText.includes('lavatory refresh'));
+    assert.equal(onboardDefaultText.includes('Session state:'), false);
+    assert.equal(onboardDefaultText.includes('Focus:'), false);
+
+    const onboardWarm = await session.client.getPrompt(
+      {
+        name: 'lavatory_onboard',
+        arguments: { session_state: 'warm', focus: 'Auth migration' },
+      },
+      { timeout: 20_000 }
+    );
+    assert.equal(onboardWarm.messages.length, 1);
+    assert.equal(onboardWarm.messages[0].role, 'user');
+    const onboardWarmText = onboardWarm.messages[0].content.text;
+    assert.ok(onboardWarmText.includes('Session state: warm'));
+    assert.ok(onboardWarmText.includes('Focus: Auth migration'));
+    assert.ok(onboardWarmText.includes('[unverified]'));
+    assert.match(onboardWarmText, /full-repo rescan/i);
+    assert.ok(onboardWarmText.includes('doc_list({})'));
+    assert.ok(onboardWarmText.includes('Suggested Cleanup List'));
+    assert.ok(onboardWarmText.includes('NEGATIVE_UNANCHORED'));
+
+    const onboardCold = await session.client.getPrompt(
+      { name: 'lavatory_onboard', arguments: { session_state: 'cold' } },
+      { timeout: 20_000 }
+    );
+    assert.equal(onboardCold.messages.length, 1);
+    assert.equal(onboardCold.messages[0].role, 'user');
+    const onboardColdText = onboardCold.messages[0].content.text;
+    assert.ok(onboardColdText.includes('Session state: cold'));
+    assert.equal(onboardColdText.includes('Focus:'), false);
+    assert.match(onboardColdText, /piggyback on the current task/i);
+    assert.ok(onboardColdText.includes('doc_list({})'));
+    assert.ok(onboardColdText.includes('Suggested Cleanup List'));
+    assert.ok(onboardColdText.includes('NEGATIVE_UNANCHORED'));
 
     assert.equal(session.stderr(), '');
     await session.close();

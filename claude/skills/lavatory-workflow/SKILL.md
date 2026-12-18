@@ -19,8 +19,8 @@ Use MCP Agent Lavatory to manage project process records (`doc_*`) and inspect r
 1. **Project map first (`doc_list`)**: Call `doc_list` (for example with `{}`) to scan active document keys, `kind` (`plan`, `decision`, `contract`, `handoff`, `investigation`, `report`, `note`), `scopes`, `polarity`, `freshness_status`, and current versions.
 2. **Active knowledge (`doc_read`)**: Call `doc_read` on relevant `handoff`, `decision`, `plan`, or `contract` documents to inspect `body`, `anchors`, `recheck`, and `freshness` checks before making changes.
 3. **Verify live state**: Cross-check stored claims against the current repository state (code, tests, git status). If a negative judgment has `stale` or `unknown` freshness, follow its `recheck` procedure.
-4. **Trace citations only when needed**: Use `history_*` (or the `lavatory_explore` MCP prompt) to follow `lavatory://` references when provenance matters.
-5. **Subagent isolation**: Delegate broad codebase or transcript exploration to a Claude Code subagent and bring back only concise conclusions, observations, and citations to the main context.
+4. **Trace citations only when needed**: Use `history_*` (or invoke `lavatory_explore` for structured discovery) to follow `lavatory://` references when provenance matters.
+5. **Subagent isolation**: Delegate broad codebase or transcript exploration to a subagent and bring back only concise conclusions, observations, and citations to the main context.
 6. Keep formal deliverables (`README`, API docs, release notes) in the repository; keep working plans and investigation notes in lavatory.
 
 ## 2. During & End of Task: Observations, Negative Judgments, and Handoffs

@@ -239,3 +239,55 @@ test('usage errors exit non-zero and name the lavatory command', async (t) => {
   assert.notEqual(extraArg.status, 0);
   assert.match(extraArg.stderr, /Usage: lavatory list/);
 });
+
+test('doctor reports transparent local and archive binding diagnostics without mutating stores', async (t) => {
+  const root = await makeTempRoot(t);
+  const archiveHome = path.join(root, 'archive-home');
+  const archiveWork = path.join(root, 'archive-work');
+  await mkdir(path.join(archiveWork, '.git'), { recursive: true });
+
+  const archRes = runCli(['doctor', '--json'], {
+    cwd: archiveWork,
+    env: controlledEnv({ LAVATORY_HOME: archiveHome, LAVATORY_HISTORY: '1' }),
+  });
+  assert.equal(archRes.status, 0, archRes.stderr);
+  const archJson = JSON.parse(archRes.stdout);
+  assert.equal(archJson.mode, 'archive');
+  assert.equal(archJson.root, null);
+  assert.equal(archJson.project, resolveProject({ cwd: archiveWork, env: {} }));
+  assert.equal(archJson.dataDir, path.normalize(archiveHome));
+  assert.equal(archJson.docsDbExists, false);
+  assert.equal(archJson.residueDbExists, false);
+  assert.equal(archJson.captureRegistered, false);
+  assert.deepEqual(archJson.activeEnvKeys, ['LAVATORY_HISTORY', 'LAVATORY_HOME']);
+  assert.equal(existsSync(archiveHome), false);
+
+  const localWork = path.join(root, 'local-work');
+  await mkdir(localWork, { recursive: true });
+  const initRes = runCli(['init'], { cwd: localWork, env: controlledEnv({ LAVATORY_HOME: archiveHome }) });
+  assert.equal(initRes.status, 0, initRes.stderr);
+
+  const localJsonRes = runCli(['doctor', '--json'], {
+    cwd: localWork,
+    env: controlledEnv({ LAVATORY_HOME: archiveHome }),
+  });
+  assert.equal(localJsonRes.status, 0, localJsonRes.stderr);
+  const localJson = JSON.parse(localJsonRes.stdout);
+  assert.equal(localJson.mode, 'local');
+  assert.match(localJson.project, /^lav-[0-9a-f]{32}$/);
+  assert.equal(localJson.docsDbExists, false);
+  assert.equal(localJson.residueDbExists, false);
+  assert.equal(localJson.captureRegistered, false);
+
+  const localTextRes = runCli(['doctor'], {
+    cwd: localWork,
+    env: controlledEnv({ LAVATORY_HOME: archiveHome }),
+  });
+  assert.equal(localTextRes.status, 0, localTextRes.stderr);
+  assert.match(localTextRes.stdout, /^mode: local/m);
+  assert.match(localTextRes.stdout, /^activeEnvKeys: LAVATORY_HOME/m);
+
+  const badDoctor = runCli(['doctor', '--bogus'], { cwd: localWork, env: controlledEnv({}) });
+  assert.notEqual(badDoctor.status, 0);
+  assert.match(badDoctor.stderr, /Usage: lavatory doctor \[--json\]/);
+});

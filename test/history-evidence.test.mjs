@@ -133,3 +133,25 @@ test('resolves lavatory://claude/<session>/<seq> with encoding, truncation, and 
     [{ host: 'claude', session_id: 'claude-beta', seq: 2, status: 'available' }]
   );
 });
+
+test('resolveEvidence succeeds under WAL concurrent writer pressure via busy_timeout', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lavatory-evidence-busy-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dataDir = join(dir, 'data');
+  mkdirSync(dataDir, { recursive: true });
+  const rs = openResidueStore({ dataDir });
+  rs.appendEvents([
+    { host: 'codex', session_id: 'busy-s', seq: 1, project: 'alpha', event_type: 'PreToolUse', payload: { tool_use_id: '1' } },
+  ]);
+  const { DatabaseSync } = await import('node:sqlite');
+  const writer = new DatabaseSync(join(dataDir, 'residue.sqlite'));
+  writer.exec('PRAGMA journal_mode = WAL; BEGIN IMMEDIATE;');
+  try {
+    const refs = resolveEvidence(link('codex', 'busy-s', 1), { dataDir, project: 'alpha' });
+    assert.deepEqual(refs, [{ host: 'codex', session_id: 'busy-s', seq: 1, status: 'available' }]);
+  } finally {
+    try { writer.exec('ROLLBACK;'); } catch {}
+    writer.close();
+    rs.close();
+  }
+});

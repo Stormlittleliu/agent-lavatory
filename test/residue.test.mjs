@@ -217,6 +217,6 @@ test('remaining no-op cleanup and closed store guard', (t) => {
 });
 
 test('residue.mjs contains no residue mutation statements', () => {
-  const source = readFileSync(new URL('../residue.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/capture/residue.mjs', import.meta.url), 'utf8');
   assert.equal(/\bUPDATE\s+residue_events\b|\bDELETE\s+FROM\s+residue_events\b/i.test(source), false);
 });

@@ -141,12 +141,12 @@ test('host manifests across Antigravity, Claude Code, Codex, and DSH are valid a
     assert.equal(allowedAgKeys.has(key), true, `Forbidden key in Antigravity plugin.json: ${key}`);
   }
   assert.deepEqual(agPlugin, agTemplate);
-  assert.equal(agPlugin.version, '0.8.0');
+  assert.equal(agPlugin.version, '0.8.1');
   assert.equal(fs.existsSync(path.join(REPO_ROOT, agPlugin.logo)), true);
 
   const claudePlugin = readRepoJson('.claude-plugin/plugin.json');
   assert.equal(claudePlugin.name, 'mcp-agent-lavatory');
-  assert.equal(claudePlugin.version, '0.8.0');
+  assert.equal(claudePlugin.version, '0.8.1');
   assert.equal(typeof claudePlugin.description, 'string');
   assert.equal(claudePlugin.author?.name, 'Stormlittleliu');
   assert.equal(claudePlugin.license, 'MIT');
@@ -167,7 +167,7 @@ test('host manifests across Antigravity, Claude Code, Codex, and DSH are valid a
 
   const codexPlugin = readRepoJson('.codex-plugin/plugin.json');
   assert.equal(codexPlugin.name, 'mcp-agent-lavatory');
-  assert.equal(codexPlugin.version, '0.8.0');
+  assert.equal(codexPlugin.version, '0.8.1');
   assert.equal(codexPlugin.skills, './skills/');
   assert.equal(codexPlugin.mcpServers, './.mcp.json');
   assert.equal(fs.existsSync(path.join(REPO_ROOT, codexPlugin.skills)), true);
@@ -613,4 +613,17 @@ test('root Claude hooks/hooks.json validates all 11 events and executes fail-clo
   assert.equal(localEvents.length, 1);
   assert.equal(localEvents[0].project, localInfo.project);
   assert.equal(localEvents[0].session_id, 'claude-univ-local');
+});
+
+test('host asset SSOT check confirms rules, skills, logos, and manifests stay in sync across hosts', () => {
+  const syncScript = path.join(REPO_ROOT, 'scripts', 'sync-host-assets.mjs');
+  const res = spawnSync(process.execPath, [syncScript, '--check'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const parsed = JSON.parse(res.stdout);
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.drifted, []);
 });

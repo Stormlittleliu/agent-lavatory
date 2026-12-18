@@ -551,4 +551,34 @@ test('metadata inheritance, clearing, identical no-op, and doc_patch preservatio
   assert.equal(cleared.polarity, null);
   assert.equal(cleared.recheck, null);
   assert.deepEqual(cleared.anchors, []);
+
+  const plainRes = expectOk(
+    await client.callTool({
+      name: 'doc_save',
+      arguments: {
+        key: 'guide.cli',
+        title: 'CLI Guide',
+        body: '# CLI Guide\n\nPrimary usage details.\n## Commands\nRun lavatory CLI.\n### Doctor\nInspect state.',
+        source: 's-guide',
+        expected_version: 0,
+      },
+    }),
+  );
+  assert.equal(plainRes.doc.version, 1);
+
+  expectOk(
+    await client.callTool({
+      name: 'doc_archive',
+      arguments: { key: 'meta.flow', expected_version: 3 },
+    }),
+  );
+
+  const ciList = expectOk(
+    await client.callTool({ name: 'doc_list', arguments: { query: 'cli' } }),
+  );
+  assert.equal(ciList.total, 1);
+  assert.equal(ciList.archived_count, 1);
+  assert.deepEqual(ciList.archived_keys, ['meta.flow']);
+  assert.equal(ciList.items[0].summary.startsWith('Primary usage details.'), true);
+  assert.deepEqual(ciList.items[0].headings, ['Commands', 'Doctor']);
 });

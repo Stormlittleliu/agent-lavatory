@@ -249,3 +249,27 @@ test('Claude session projection: messages, paired tools, is_interrupt cancellati
   assert.deepEqual(r.health.unmatched, []);
   assert.deepEqual(r.turns, [{ turn: 't1', first_seq: 1, last_seq: 14 }]);
 });
+
+test('cancelText ignores zero-count summary lines (cancelled 0) while preserving real cancellations', () => {
+  const events = [
+    codex(1, 'PreToolUse', { tool_use_id: 'fail-run', tool_name: 'Bash', tool_input: { command: 'npm test' } }, { turn: 1 }),
+    codex(2, 'PostToolUseFailure', {
+      tool_use_id: 'fail-run',
+      error: 'Command failed (exit 1)\nℹ tests 20\nℹ pass 9\nℹ fail 11\nℹ cancelled 0\nℹ skipped 0',
+      tool_response: 'tests 20, cancelled: 0, fail 11',
+    }, { turn: 1 }),
+    codex(3, 'PreToolUse', { tool_use_id: 'real-cancel', tool_name: 'Bash', tool_input: { command: 'npm test' } }, { turn: 1 }),
+    codex(4, 'PostToolUseFailure', {
+      tool_use_id: 'real-cancel',
+      error: 'Command aborted: cancelled 1 test by user',
+    }, { turn: 1 }),
+  ];
+  const r = projectSession(events);
+  assert.deepEqual(
+    r.actions.map((a) => [a.call_id, a.status]),
+    [
+      ['fail-run', 'error'],
+      ['real-cancel', 'cancelled'],
+    ],
+  );
+});

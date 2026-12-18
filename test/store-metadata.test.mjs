@@ -168,6 +168,7 @@ test('toDoc and toListItem expose exact fields and creation defaults', (t) => {
   assert.equal(listed.ok, true);
   assert.deepEqual(Object.keys(listed.items[0]).sort(), [
     'anchors',
+    'headings',
     'id',
     'key',
     'kind',
@@ -694,4 +695,75 @@ test('local-import handles pre-0.7 source/target DBs and preserves/compares 0.7 
   });
   assert.equal(preflightPre07Target.ok, true);
   assert.equal(preflightPre07Target.addedDocs, 1);
+});
+
+test('doc_list strips leading H1 in summary, extracts headings skipping fences, searches case-insensitively, and exposes archived metadata', (t) => {
+  const dataDir = makeTempDir();
+  const store = openStore({ project: PROJECT, dataDir });
+  t.after(() => cleanupDir(dataDir, () => store.close()));
+
+  const manyHeadings = Array.from({ length: 15 }, (_, i) => `## Section ${i + 1}\ntext ${i + 1}`).join('\n');
+  const dupTitle = 'Very Long Duplicated H1 Title That Would Otherwise Consume The Summary Budget';
+  const richBody = [
+    `# ${dupTitle}`,
+    '',
+    'Actual first paragraph summary content.',
+    '',
+    '```md',
+    '## Fake Fence Heading',
+    '```',
+    '~~~',
+    '### Fake Tilde Heading',
+    '~~~',
+    '### Sub Topic ###',
+    manyHeadings,
+    'Uses CLI command.',
+  ].join('\n');
+
+  assert.equal(store.doc_save({
+    key: 'rich-doc',
+    title: dupTitle,
+    body: richBody,
+    source: 'test',
+    expected_version: 0,
+  }).ok, true);
+
+  assert.equal(store.doc_save({
+    key: 'only-h1',
+    title: 'Only H1',
+    body: '# Single Heading Line',
+    source: 'test',
+    expected_version: 0,
+  }).ok, true);
+
+  assert.equal(store.doc_save({
+    key: 'old-note',
+    title: 'Old Note',
+    body: 'Retired info',
+    source: 'test',
+    expected_version: 0,
+  }).ok, true);
+  assert.equal(store.doc_archive({ key: 'old-note', expected_version: 1 }).ok, true);
+
+  const all = store.doc_list({});
+  assert.equal(all.ok, true);
+  assert.equal(all.total, 2);
+  assert.equal(all.archived_count, 1);
+  assert.deepEqual(all.archived_keys, ['old-note']);
+
+  const richItem = all.items.find((i) => i.key === 'rich-doc');
+  assert.ok(richItem);
+  assert.equal(richItem.summary.startsWith('Actual first paragraph summary content.'), true);
+  assert.equal(richItem.headings.length, 12);
+  assert.equal(richItem.headings[0], 'Sub Topic');
+  assert.equal(richItem.headings.includes('Fake Fence Heading'), false);
+  assert.equal(richItem.headings.includes('Fake Tilde Heading'), false);
+
+  const onlyH1Item = all.items.find((i) => i.key === 'only-h1');
+  assert.equal(onlyH1Item.summary, '# Single Heading Line');
+  assert.deepEqual(onlyH1Item.headings, []);
+
+  const ci = store.doc_list({ query: 'cli' });
+  assert.equal(ci.total, 1);
+  assert.deepEqual(ci.items.map((i) => i.key), ['rich-doc']);
 });

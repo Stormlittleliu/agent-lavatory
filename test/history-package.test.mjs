@@ -63,10 +63,10 @@ function collectPackagedFiles(entries) {
   return files;
 }
 
-test('package metadata and lockfile are synchronized for 0.8.0', () => {
-  assert.equal(pkg.version, '0.8.0');
-  assert.equal(lock.version, '0.8.0');
-  assert.equal(lock.packages?.['']?.version, '0.8.0');
+test('package metadata and lockfile are synchronized for 0.8.1', () => {
+  assert.equal(pkg.version, '0.8.1');
+  assert.equal(lock.version, '0.8.1');
+  assert.equal(lock.packages?.['']?.version, '0.8.1');
   const dshPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'dsh', 'package.json'), 'utf8'));
   const agyPlugin = JSON.parse(fs.readFileSync(path.join(ROOT, 'antigravity', 'plugin.json'), 'utf8'));
   const claudePlugin = JSON.parse(
@@ -82,13 +82,13 @@ test('package metadata and lockfile are synchronized for 0.8.0', () => {
   const rootCodexPlugin = JSON.parse(
     fs.readFileSync(path.join(ROOT, '.codex-plugin', 'plugin.json'), 'utf8'),
   );
-  assert.equal(dshPkg.version, '0.8.0');
-  assert.equal(agyPlugin.version, '0.8.0');
-  assert.equal(claudePlugin.version, '0.8.0');
-  assert.equal(dshObserverPkg.version, '0.8.0');
-  assert.equal(rootPlugin.version, '0.8.0');
-  assert.equal(rootClaudePlugin.version, '0.8.0');
-  assert.equal(rootCodexPlugin.version, '0.8.0');
+  assert.equal(dshPkg.version, '0.8.1');
+  assert.equal(agyPlugin.version, '0.8.1');
+  assert.equal(claudePlugin.version, '0.8.1');
+  assert.equal(dshObserverPkg.version, '0.8.1');
+  assert.equal(rootPlugin.version, '0.8.1');
+  assert.equal(rootClaudePlugin.version, '0.8.1');
+  assert.equal(rootCodexPlugin.version, '0.8.1');
   assert.equal(pkg.bin?.['lavatory-history'], 'history-cli.mjs');
   assert.deepEqual(lock.packages?.['']?.bin, pkg.bin);
   assert.deepEqual(lock.packages?.['']?.dependencies, pkg.dependencies);
