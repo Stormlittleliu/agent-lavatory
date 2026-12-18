@@ -6,6 +6,13 @@ import { openStore } from './store.mjs';
 import { resolveProject } from './project.mjs';
 import { runInitCommand } from './init-cli.mjs';
 import { initLocalProject, resolveLocalProject } from './local-project.mjs';
+import {
+  disableLocalCapture,
+  enableLocalCapture,
+  isLocalCaptureRegistered,
+  listLocalCapture,
+  resolveRegistryUserDataDir,
+} from './local-capture-registry.mjs';
 import { computeFileAnchor } from './freshness.mjs';
 
 const PAGE_SIZE = 100;
@@ -254,6 +261,54 @@ function findGitRoot(startDir) {
   }
 }
 
+function parseCaptureCommand(args) {
+  const usage = 'Usage: lavatory capture <enable|disable|list> [--root <abs-dir>]';
+  const sub = args[0];
+  if (sub !== 'enable' && sub !== 'disable' && sub !== 'list') {
+    throw { ok: false, code: 'USAGE', message: usage };
+  }
+  if (sub === 'list') {
+    if (args.length !== 1) {
+      throw { ok: false, code: 'USAGE', message: usage };
+    }
+    return { sub, root: null };
+  }
+  let root = null;
+  for (let i = 1; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--root') {
+      if (root !== null) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+      const next = args[i + 1];
+      if (typeof next !== 'string' || next.length === 0 || next.startsWith('-')) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+      root = next;
+      i += 1;
+    } else if (arg.startsWith('--root=')) {
+      if (root !== null) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+      const inline = arg.slice('--root='.length);
+      if (inline.length === 0) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+      root = inline;
+    } else {
+      throw { ok: false, code: 'USAGE', message: usage };
+    }
+  }
+  if (root !== null && !path.isAbsolute(root)) {
+    throw {
+      ok: false,
+      code: 'CAPTURE_ROOT_INVALID',
+      message: `--root must be an absolute path: ${root}`,
+    };
+  }
+  return { sub, root };
+}
+
 function resolveAnchorRelPath(root, cwdReal, inputPath) {
   if (typeof inputPath !== 'string' || inputPath.length === 0 || inputPath.includes('\u0000')) {
     return inputPath;
@@ -291,7 +346,79 @@ async function run() {
         throw { ok: false, code: 'USAGE', message: 'Usage: lavatory status' };
       }
       const local = resolveLocalProject();
-      await writeJson(local ?? { initialized: false });
+      if (!local) {
+        await writeJson({ initialized: false });
+        return 0;
+      }
+      let captureRegistered = false;
+      let captureRegistryError;
+      try {
+        const userDataDir = resolveRegistryUserDataDir(process.env);
+        captureRegistered = isLocalCaptureRegistered({
+          root: local.root,
+          project: local.project,
+          userDataDir,
+        });
+      } catch (error) {
+        captureRegistered = false;
+        captureRegistryError =
+          typeof error?.code === 'string' && error.code.length > 0
+            ? error.code
+            : 'CAPTURE_REGISTRY_INVALID';
+      }
+      const statusPayload = { ...local, captureRegistered };
+      if (captureRegistryError !== undefined) {
+        statusPayload.captureRegistryError = captureRegistryError;
+      }
+      await writeJson(statusPayload);
+      return 0;
+    }
+    if (cmd === 'capture') {
+      const { sub, root: rootArg } = parseCaptureCommand(argv.slice(1));
+      const userDataDir = resolveRegistryUserDataDir(process.env);
+      if (sub === 'list') {
+        await writeJson(listLocalCapture({ userDataDir }));
+        return 0;
+      }
+      if (sub === 'enable') {
+        const targetEnv =
+          rootArg !== null ? { ...process.env, LAVATORY_ROOT: rootArg } : process.env;
+        const targetCwd = rootArg !== null ? rootArg : process.cwd();
+        const local = resolveLocalProject({ cwd: targetCwd, env: targetEnv });
+        if (!local) {
+          throw {
+            ok: false,
+            code: 'LAVATORY_NOT_INITIALIZED',
+            message: 'Local .lavatory/ project not found; run "lavatory init" first',
+          };
+        }
+        await writeJson(
+          enableLocalCapture({
+            root: local.root,
+            project: local.project,
+            userDataDir,
+          }),
+        );
+        return 0;
+      }
+      let targetRoot = rootArg;
+      if (targetRoot === null) {
+        try {
+          targetRoot = resolveLocalProject({ cwd: process.cwd(), env: process.env })?.root ?? null;
+        } catch (error) {
+          if (
+            error?.code === 'LAVATORY_ROOT_INVALID' ||
+            error?.code === 'LAVATORY_PROJECT_CONFLICT'
+          ) {
+            throw error;
+          }
+          targetRoot = null;
+        }
+        if (targetRoot === null) {
+          targetRoot = fs.realpathSync.native(process.cwd());
+        }
+      }
+      await writeJson(disableLocalCapture({ root: targetRoot, userDataDir }));
       return 0;
     }
     if (cmd === 'import-legacy') {
@@ -337,7 +464,7 @@ async function run() {
         ok: false,
         code: 'USAGE',
         message:
-          'Usage: lavatory <list|read <key>|export <absolute-new-dir>|anchor <path...>|status|import-legacy <project> [--apply]> | lavatory init [project|generic|antigravity|claude|codex|dsh] [options]',
+          'Usage: lavatory <list|read <key>|export <absolute-new-dir>|anchor <path...>|status|capture <enable|disable|list> [--root <abs-dir>]|import-legacy <project> [--apply]> | lavatory init [project|generic|antigravity|claude|codex|dsh] [options]',
       };
     }
     if (cmd === 'list' && argv.length !== 1) {

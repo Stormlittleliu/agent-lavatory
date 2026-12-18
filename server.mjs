@@ -749,7 +749,7 @@ async function invoke(method, args) {
 }
 
 const server = new McpServer(
-  { name: 'mcp-agent-lavatory', version: '0.7.0' },
+  { name: 'mcp-agent-lavatory', version: '0.8.0' },
   { instructions: SERVER_INSTRUCTIONS }
 );
 

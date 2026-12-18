@@ -613,3 +613,40 @@ test('delegation fields normalize empty strings to null and preserve explicit pa
   assert.equal(bySession['parent-sess'].parent_session_id, null);
   assert.equal(bySession['child-sess'].parent_session_id, 'parent-sess');
 });
+
+test('runCodexHook respects env.LAVATORY_HOME when storeFactory is omitted', (t) => {
+  const { project } = makeProject(t);
+  const customDir = path.join(makeTempRoot(t, 'lavatory-codex-envhome-'), 'custom-home');
+  const projectId = resolveProject({ cwd: project, env: {} });
+  const env = hookEnv(customDir, {
+    LAVATORY_HOME: customDir,
+    LAVATORY_CAPTURE_PROJECTS: projectId,
+  });
+
+  const result = runCodexHook({
+    rawInput: JSON.stringify(
+      sampleInput({
+        hook_event_name: 'UserPromptSubmit',
+        session_id: 'env-home-sess',
+        cwd: project,
+        prompt: 'respect LAVATORY_HOME in direct call',
+      }),
+    ),
+    env,
+    now: 1797420000400,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.stdout, '');
+  assert.equal(fs.existsSync(path.join(customDir, 'residue.sqlite')), true);
+
+  const store = openResidueStore({ dataDir: customDir });
+  try {
+    const rows = store.readSession({ host: 'codex', session_id: 'env-home-sess', limit: 10 });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].project, projectId);
+    assert.equal(rows[0].payload.prompt, 'respect LAVATORY_HOME in direct call');
+  } finally {
+    store.close();
+  }
+});

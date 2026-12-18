@@ -155,7 +155,7 @@ test('roots/list auto-discovers repoA from unrelated cwd and switches cleanly to
     roots: [{ uri: pathToFileURL(repoA).href, name: 'repoA' }],
   });
   try {
-    assert.equal(session.client.getServerVersion()?.version, '0.7.0');
+    assert.equal(session.client.getServerVersion()?.version, '0.8.0');
 
     const initialList = await session.client.callTool(
       { name: 'doc_list', arguments: {} },

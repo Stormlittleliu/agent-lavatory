@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveLocalProject } from './local-project.mjs';
 import { captureAllowed } from './history-public.mjs';
+import { isLocalCaptureRegistered } from './local-capture-registry.mjs';
 import { preferredEnvValue, resolveDefaultDataDir } from './project.mjs';
 import { openResidueStore } from './residue.mjs';
 import { normalizeResidueEvent } from './residue-schema.mjs';
@@ -155,8 +156,8 @@ export function captureLocal(envelope, env = process.env, now = Date.now()) {
     }
   }
 
-  if (!explicitRoot) {
-    return physical ? denied() : null;
+  if (!explicitRoot && !physical) {
+    return null;
   }
 
   let local;
@@ -176,16 +177,18 @@ export function captureLocal(envelope, env = process.env, now = Date.now()) {
   if (!samePath(rootReal, physicalRootReal)) return denied();
   if (local.project !== physical.project) return denied();
 
-  const explicitValue = activeEnv.LAVATORY_ROOT;
-  if (typeof explicitValue !== 'string' || !path.isAbsolute(explicitValue)) return denied();
-  const explicitReal = directoryRealPath(explicitValue);
-  if (!explicitReal || !samePath(explicitReal, rootReal)) return denied();
+  if (explicitRoot) {
+    const explicitValue = activeEnv.LAVATORY_ROOT;
+    if (typeof explicitValue !== 'string' || !path.isAbsolute(explicitValue)) return denied();
+    const explicitReal = directoryRealPath(explicitValue);
+    if (!explicitReal || !samePath(explicitReal, rootReal)) return denied();
+  }
 
   const cwdReal = directoryRealPath(cwd);
   if (!cwdReal || !isInside(rootReal, cwdReal)) return denied();
 
   if (!path.isAbsolute(local.dataDir)) return denied();
-  if (!captureAllowed(local.project, activeEnv)) return denied();
+  if (explicitRoot && !captureAllowed(local.project, activeEnv)) return denied();
 
   let userDataDir;
   try {
@@ -207,6 +210,22 @@ export function captureLocal(envelope, env = process.env, now = Date.now()) {
     isInside(path.join(local.root, '.lavatory'), userDataDir)
   ) {
     return denied();
+  }
+
+  if (!explicitRoot) {
+    let registered = false;
+    try {
+      registered = isLocalCaptureRegistered({
+        root: rootReal,
+        project: local.project,
+        userDataDir,
+      });
+    } catch {
+      return denied();
+    }
+    if (!registered) {
+      return denied();
+    }
   }
 
   let expectedPayloadHash;

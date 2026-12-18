@@ -80,7 +80,7 @@ async function createHarness(t) {
 
   async function open({ entry = SERVER_PATH, cwd = base, env = {}, roots = null } = {}) {
     const clientOptions = roots ? { capabilities: { roots: { listChanged: true } } } : {};
-    const client = new Client({ name: 'lavatory-meta-mcp-test', version: '0.7.0' }, clientOptions);
+    const client = new Client({ name: 'lavatory-meta-mcp-test', version: '0.8.0' }, clientOptions);
     if (roots) {
       client.setRequestHandler(ListRootsRequestSchema, async () => ({ roots: roots() }));
     }

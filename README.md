@@ -4,7 +4,7 @@
 
 > 定位：记录项目过程中的任务或会话文档，不替代正式交付文档与现行决策。
 
-当前版本为 **0.7.0**（支持通过 npm `npx -y mcp-agent-lavatory` / `npm install -g mcp-agent-lavatory` 或 GitHub 源码本地安装使用）：在完整保留 `0.5.0` 纯 MCP 能力（默认 5 个文档工具 `doc_save`、`doc_read`、`doc_list`、`doc_patch`、`doc_archive`、MCP `roots/list` 自动工作区识别、4 个内置 MCP 工作流 Prompts）、可选 R1 自动残差捕获、可选 R2 只读历史工具与 `lavatory://` 活证据校验，以及 `0.6.0` 严格 Opt-in 的项目本地记忆架构（`.lavatory/`）的基础上，**全面扩展并统一 Antigravity、Codex、Claude Code 与 DSH 四大宿主适配器**——新增 Claude Code 原生插件生成器与生命周期 Hook 捕获（`build-claude.mjs`、`claude-residue-hook.mjs`、`lavatory init claude`）、Codex 独立项目 bundle 生成器（`build-codex.mjs`、`lavatory init codex <dir> <out>` 并保留纯 hooks JSON 输出向后兼容），以及 DSH 生成器的 `--enable-history` / `--enable-capture` 支持；现有项目与 `docs.sqlite` / `residue.sqlite` 表结构继续保持向后兼容。
+当前版本为 **0.8.0**（支持通过 npm `npx -y mcp-agent-lavatory` / `npm install -g mcp-agent-lavatory` 或 GitHub 源码本地安装使用）：在完整保留 `0.5.0` 纯 MCP 能力（默认 5 个文档工具 `doc_save`、`doc_read`、`doc_list`、`doc_patch`、`doc_archive`、MCP `roots/list` 自动工作区识别、4 个内置 MCP 工作流 Prompts）、可选 R1 自动残差捕获、可选 R2 只读历史工具与 `lavatory://` 活证据校验、`0.6.0` 严格 Opt-in 的项目本地记忆架构（`.lavatory/`）以及 `0.7.0` 四大宿主适配器（Antigravity、Codex、Claude Code、DSH）与一仓多宿主通用插件层的基础上，**新增用户自有目录的多项目 R1 自动捕获注册表（`<LAVATORY_HOME>/capture-roots.json` + `lavatory capture enable|disable|list`）**：通用插件宿主无需为每个项目重复配置 `LAVATORY_ROOT` 或生成单项目 hook 包装器，只需一次 `lavatory capture enable` 即可跨四大宿主安全开启对应 `.lavatory/` 项目的双写留存；现有项目与 `docs.sqlite` / `residue.sqlite` 表结构继续保持向后兼容。
 
 ## 设计原则：分段启用、非侵入与优雅降级
 
@@ -13,7 +13,7 @@
 | 阶段 | 启用方式 | 能力范围 | 侵入性与降级表现 |
 | :--- | :--- | :--- | :--- |
 | **基础层（默认开启 / 纯 MCP 降级）** | 仅配置纯 MCP 服务（`npx -y mcp-agent-lavatory`、`launcher.mjs` 或 `server.mjs`） | 5 个文档工具（`doc_save`、`doc_read`、`doc_list`、`doc_patch`、`doc_archive`）+ 锚点新鲜度校验 + MCP `roots/list` 自动工作区识别 + 4 个内置 MCP 工作流 Prompts + 本地 `docs.sqlite` | **零侵入**。无需 Hook、无需观测插件、无需任何模型 Key，在任意支持 Stdio MCP 的宿主中均可独立完整运行 |
-| **R1 自动残差捕获（推荐开启，显式可选）** | 显式安装宿主适配器并设置 `LAVATORY_CAPTURE_PROJECTS` | 将白名单项目的会话事件机械、脱敏、只追加写入独立 `residue.sqlite` | **支持宿主推荐开启、默认关闭**。在 Antigravity / Claude Code / Codex / DSH 上推荐启用，以便跨会话认知工作被机械留存；不接受自动捕获时无需开启，不影响基础层，Agent 自然退回在当前会话中手动记录过程、决策与交接 |
+| **R1 自动残差捕获（推荐开启，显式可选）** | 执行 `lavatory capture enable`（推荐，适用于 `.lavatory/` 项目）或安装宿主适配器并设置 `LAVATORY_CAPTURE_PROJECTS` | 将已登记或白名单项目的会话事件机械、脱敏、只追加写入独立 `residue.sqlite` | **支持宿主推荐开启、默认关闭**。在 Antigravity / Claude Code / Codex / DSH 上推荐启用，以便跨会话认知工作被机械留存；不接受自动捕获时无需开启，不影响基础层，Agent 自然退回在当前会话中手动记录过程、决策与交接 |
 | **R2 只读历史与证据校验（推荐搭配 R1，显式可选）** | 设置 `LAVATORY_HISTORY=1` | 4 个只读 `history_*` 工具、`lavatory-history` CLI 与 `doc_read` 的 `lavatory://` 活证据校验 | **显式可选、默认关闭**。搭配 R1 使用可按 `lavatory://` 链接追溯并校验历史证据；未开启时不暴露历史工具，不读写 `residue.sqlite` |
 | **R3 语义维护与上下文编排（宿主会话 / Subagent 驱动）** | 由宿主 Agent 安排主会话或 Subagent（可调用内置 `lavatory_r3_curate` Prompt） | 基于文档与残差做跨会话整编、冲突/过期识别与按任务编排上下文 | **由宿主会话模型驱动**。不内置独立外部模型进程，也不要求额外 API Key；由宿主 Agent 在当前会话或派出的 Subagent 中按需完成 |
 
@@ -44,7 +44,7 @@
    - **9 个工具 + 4 个内置 Prompts**：默认暴露 5 个 `doc_*` 工具（`doc_save`、`doc_read`、`doc_list`、`doc_patch`、`doc_archive`）与 4 个工作流 Prompts（`lavatory_catchup`、`lavatory_handoff`、`lavatory_r3_curate`、`lavatory_explore`）；设置 `LAVATORY_HISTORY=1` 后再暴露 4 个只读 `history_*` 工具（`history_list`、`history_timeline`、`history_action`、`history_search`）及 `doc_read` 的 `lavatory://` 证据校验。
    - **新鲜度与负面判断门禁**：内置 `freshness.mjs` 实时锚点校验（`fresh` / `stale` / `unknown` / `none`）与 `NEGATIVE_UNANCHORED` 强约束，确保未锚定的负面结论无法写入。
 3. **宿主专属 Opt-in 层（R1 自动残差捕获与 Cordis 集成）**：
-   - R1 生命周期 Hooks 与 DSH Cordis 旁路观测仍保留为宿主专属且默认关闭的 Opt-in 能力（受 `LAVATORY_CAPTURE_PROJECTS` 门禁控制）。
+   - R1 生命周期 Hooks 与 DSH Cordis 旁路观测仍保留为宿主专属且默认关闭的 Opt-in 能力：对已初始化 `.lavatory/` 的项目，在项目根目录运行一次 `lavatory capture enable` 即会在用户自有目录 `<LAVATORY_HOME>/capture-roots.json` 登记精确真实根路径与 `lav-*` ID，从而同时对通用插件模式下的 Antigravity、Claude Code、Codex（用户级 hooks）与 DSH（Cordis observer）生效；单项目外置 bundle 仍可继续使用 `LAVATORY_ROOT` + `LAVATORY_CAPTURE_PROJECTS` 锁定单项目。
    - **Codex 特别说明**：Codex 插件清单（`.codex-plugin/plugin.json`）不会执行 `type: "command"` 类型的 hooks；如需在 Codex 中开启 R1 自动残差捕获，必须将命令 hook 安装到用户级 `~/.codex/hooks.json`（可通过 `lavatory init codex` 生成或参考 `codex-hooks.example.json`）并在 `/hooks` 中审查信任。
 
 ### 一键零配置安装（各宿主）
@@ -136,8 +136,13 @@ lavatory init
 # 或显式写法
 lavatory init project
 
-# 查看当前解析到的本地项目信息，返回 { root, project, dataDir } 或 { initialized: false }
+# 查看当前解析到的本地项目信息，返回 { root, project, dataDir, captureRegistered } 或 { initialized: false }
 lavatory status
+
+# 多项目 R1 自动捕获注册表（保存在用户目录 <LAVATORY_HOME>/capture-roots.json）
+lavatory capture enable [--root <abs-dir>]
+lavatory capture disable [--root <abs-dir>]
+lavatory capture list
 
 # 只读预检：从旧用户归档（LAVATORY_HOME 或默认目录）检查指定旧项目 ID 的可迁移数据
 # 返回 { ok: true, apply: false, docs, events, addedDocs, addedEvents }
@@ -161,13 +166,17 @@ lavatory import-legacy <source_project> --apply
 - **Fail-Closed 拒绝**：若 `LAVATORY_ROOT` 不是合法的已初始化项目根、或发现路径上存在非法/损坏的 `.lavatory` marker 或布局（包括符号链接、硬链接、损坏 `project.json` 或非 `*` 的 `.gitignore`），进程直接报错拒绝（`LAVATORY_ROOT_INVALID` / `LAVATORY_MARKER_INVALID` / `LAVATORY_LAYOUT_INVALID`），绝不静默回退到旧模式。
 - **冲突检测**：当本地项目与非空 `LAVATORY_PROJECT`（或兼容别名 `PROJECT_DOCS_PROJECT`）同时存在且值不等于 `.lavatory/project.json` 中的 `id` 时，直接返回冲突错误（`LAVATORY_PROJECT_CONFLICT`）。
 
-### 项目记忆副本双写（R1 增强）
+### 项目记忆副本双写与多项目 R1 注册表（`<LAVATORY_HOME>/capture-roots.json`）
 
-当目标项目已初始化 `.lavatory/`，且宿主进程同时配置了 `LAVATORY_ROOT`（指向该项目根）与 `LAVATORY_CAPTURE_PROJECTS`（包含该项目的 `lav-<32位十六进制>` ID）时，Codex hook、Claude Code hook、Antigravity hook 与 DSH observer 四个宿主适配器会启用双写模式（由 `local-capture.mjs` 统一执行）：
+当目标项目已初始化 `.lavatory/` 时，Codex hook、Claude Code hook、Antigravity hook 与 DSH observer 四个宿主适配器均通过 `local-capture.mjs` 统一支持两种严格 Opt-in 的双写授权方式：
 
-- **物理根一致性校验**：校验事件 `cwd` 为绝对路径且位于 `LAVATORY_ROOT` 对应真实目录内，且从事件 `cwd` 物理发现的 `.lavatory/` 与 `LAVATORY_ROOT` 指向同一目录和同一 `lav-<32位十六进制>` ID，同时要求用户归档目录（`LAVATORY_HOME` / 默认目录）与 `.lavatory/local` 分离。任一条件不满足（例如事件位于已初始化的 `.lavatory/` 目录内但未显式设置 `LAVATORY_ROOT`）均拒绝写入（fail-closed），避免静默错库。
-- **双写一致性**：先写入用户归档 `residue.sqlite` 并回读核验事件哈希与序号，再以相同 `seq` 同步写入 `<project>/.lavatory/local/residue.sqlite` 副本（冲突即报错，不覆盖）。
-- **独立可移植恢复**：将整个项目目录移动到新路径、新机器，甚至移除用户归档后，项目仍可通过 `.lavatory/local/{docs.sqlite, residue.sqlite}` 独立恢复文档并追溯完整历史。
+1. **多项目用户注册表（推荐用于通用插件与多项目并行开发）**：在已初始化的 `.lavatory/` 项目根目录执行 `lavatory capture enable`（或 `lavatory capture enable --root <abs-dir>`），在用户自有目录 `<LAVATORY_HOME>/capture-roots.json` 中记录 `{ root, project, enabled_at }`；可通过 `lavatory capture list` 查看各已登记根路径的当前状态（`active` / `missing_root` / `marker_missing` / `marker_invalid` / `marker_mismatch`），或用 `lavatory capture disable [--root <abs-dir>]` 撤回授权。
+2. **显式单项目锁定（用于外置生成器 / 隔离测试）**：在宿主进程中同时显式设置 `LAVATORY_ROOT`（指向该项目根）与 `LAVATORY_CAPTURE_PROJECTS`（包含该项目的 `lav-<32位十六进制>` ID）。设置 `LAVATORY_ROOT` 时始终按显式单项目锁定优先，不回退到多项目注册表。
+
+安全与一致性不变量（Fail-Closed）：
+
+- **物理根与身份精确核验**：无论采用注册表还是显式 `LAVATORY_ROOT`，每次捕获都会核验事件 `cwd` 为绝对路径且位于真实项目根内，核验物理 `.lavatory/` 布局完整、非符号链接/硬链接且 `id` 一致，并要求用户归档目录（`LAVATORY_HOME`）位于项目根目录及 `.lavatory/` 之外。**直接复制或克隆包含 `.lavatory/` 的目录、嵌套子项目、软链接 `cwd`、或损坏/硬链接/软链接的 `capture-roots.json` 均会被 fail-closed 拒绝写入**。
+- **双写一致性与可移植恢复**：先写入用户归档 `residue.sqlite` 并回读核验事件哈希与序号，再以相同 `seq` 同步写入 `<project>/.lavatory/local/residue.sqlite` 副本（冲突即报错，不覆盖）。将整个项目目录移动到新路径或新机器（甚至移除用户归档）后，项目仍可通过 `.lavatory/local/{docs.sqlite, residue.sqlite}` 独立恢复；若在新路径继续使用通用插件自动捕获，只需在新根重新执行一次 `lavatory capture enable`。
 
 ### MCP 切根隔离
 
@@ -215,10 +224,10 @@ npm ci
 ## 安装、升级与回滚
 
 - 建议使用仓库外绝对路径的独立 `LAVATORY_HOME`（未设置时使用默认目录），并限制数据目录访问权限；若采用 V0.6 项目本地记忆（`.lavatory/`），请确保 `.lavatory/.gitignore` 保持 `*` 且不要手动将其加入版本控制。
-- **严格 Opt-in 与 0.5.0 兼容**：`.lavatory/` 为严格按需启用。升级到 `0.7.0` 后，所有尚未初始化 `.lavatory/` 的现有项目 100% 保留 `0.5.0` 共享命名空间与 `LAVATORY_HOME` 行为，无需任何改动即可无缝继续使用。
+- **严格 Opt-in 与 0.5.0 兼容**：`.lavatory/` 为严格按需启用。升级到 `0.8.0` 后，所有尚未初始化 `.lavatory/` 的现有项目 100% 保留 `0.5.0` 共享命名空间与 `LAVATORY_HOME` 行为，无需任何改动即可无缝继续使用。
 - **存量项目无损迁移到 `.lavatory/`**：如需将已有项目迁入 `.lavatory/`，先在项目根目录执行 `lavatory init`，再运行只读预检 `lavatory import-legacy <source_project>` 确认记录数，最后执行 `lavatory import-legacy <source_project> --apply` 完成事务性幂等导入；原用户归档数据库全程只读、保持完整不动。
 - 升级前先停止宿主中连接本服务的进程及全部 CLI，完整备份数据目录（用户归档目录及已初始化项目的 `.lavatory/local/` 内的 `docs.sqlite`、`residue.sqlite` 与存在的 `-wal`/`-shm` 等附属文件）与配置。
-- `0.7.0` 保持与 `0.4.x` / `0.5.0` / `0.6.0` 兼容的数据库格式；`docs` 的 `anchors`/`polarity`/`recheck` 列与 `residue` 的 `residue_seq_highwater`/`retention_log` 表均在打开库时自动执行向后兼容的幂等迁移。需要回滚到旧版本时，停止进程，恢复旧版本代码或指定版本包并完整还原备份目录后再启动；不要在进程运行时直接覆盖数据库文件。
+- `0.8.0` 保持与 `0.4.x` / `0.5.0` / `0.6.0` / `0.7.0` 兼容的数据库格式；`docs` 的 `anchors`/`polarity`/`recheck` 列与 `residue` 的 `residue_seq_highwater`/`retention_log` 表均在打开库时自动执行向后兼容的幂等迁移。需要回滚到旧版本时，停止进程，恢复旧版本代码或指定版本包并完整还原备份目录后再启动；不要在进程运行时直接覆盖数据库文件。
 
 ## 配置
 
@@ -229,7 +238,7 @@ npm ci
 - `LAVATORY_HOME`（可选）：绝对路径的外置数据目录（用户归档与未初始化项目的默认库）；未设置时默认使用 `os.homedir()/.mcp-agent-lavatory`。为兼容已有数据，如果新目录下没有 `docs.sqlite` 而旧目录 `os.homedir()/.project-docs-mcp/docs.sqlite` 存在，则沿用旧目录。在已绑定 `.lavatory/` 本地项目时，MCP 文档/历史读写使用 `<project>/.lavatory/local/`，而 `LAVATORY_HOME` 仍用于 R1 双写的用户归档目标与 `lavatory import-legacy` 的源目录。启动器不设置也不修改该变量。
 - `LAVATORY_ALLOW_PROJECTS`（可选）：逗号分隔的额外允许项目 ID 列表，均须匹配 `^[a-z0-9][a-z0-9._-]{0,79}$`（仅在未绑定本地 `.lavatory/` 项目的旧模式下生效；绑定本地项目时进程严格锁定在当前单个本地项目）。启动项目始终在允许列表首位；每个工具可用可选 `project` 参数显式选择允许列表内的项目，超出列表返回 `PROJECT_DENIED`。不存在全局项目切换。history 工具复用同一选择白名单。
 - `LAVATORY_HISTORY`（可选）：设为 `1` 时在 MCP 服务中启用只读 `history_list`、`history_timeline`、`history_action`、`history_search` 及 `doc_read` 的 `lavatory://` 引用校验；默认关闭。
-- `LAVATORY_CAPTURE_PROJECTS`（可选，捕获开关）：仅在宿主进程中生效，逗号分隔的合法项目 ID 列表（任一项非法则整体拒绝捕获）；各捕获适配器（Codex hook、Claude Code hook、DSH observer、Antigravity hook）都按逻辑项目 ID 门禁，只有列表内项目会被自动捕获，默认关闭（未设置或为空不捕获）。对已初始化 `.lavatory/` 的项目，还需同时配置 `LAVATORY_ROOT` 且白名单包含其 `lav-<32位十六进制>` ID，才会触发用户归档 + `.lavatory/local/residue.sqlite` 双写。
+- `LAVATORY_CAPTURE_PROJECTS`（可选，捕获开关）：仅在宿主进程中生效，逗号分隔的合法项目 ID 列表（任一项非法则整体拒绝捕获）；各捕获适配器（Codex hook、Claude Code hook、DSH observer、Antigravity hook）对未初始化 `.lavatory/` 的旧模式项目按该白名单门禁；对已初始化 `.lavatory/` 的项目，若未通过 `LAVATORY_ROOT` 锁定单项目，则优先以用户目录 `<LAVATORY_HOME>/capture-roots.json`（通过 `lavatory capture enable` 维护）作为多项目 Opt-in 门禁，仅当同时设置显式 `LAVATORY_ROOT` 时才要求 `LAVATORY_CAPTURE_PROJECTS` 包含其 `lav-<32位十六进制>` ID。
 - `LAVATORY_TRACE`（可选诊断，非稳定对外契约）：绝对 `.jsonl` 路径，且必须位于当前工作目录之外；非法值会被忽略并在 stderr 警告。启用后为每次 MCP 工具调用（同时覆盖 `doc_*` 与 `history_*`）追加最小调用记录，写入失败不影响 MCP 输出。
 
 旧的 `PROJECT_DOCS_PROJECT`、`PROJECT_DOCS_HOME`、`PROJECT_DOCS_ALLOW_PROJECTS`、`PROJECT_DOCS_TRACE` 仍作为兼容别名接受，新的 `LAVATORY_*` 变量优先。测试还支持 `LAVATORY_TEST_ROOT`/`LAVATORY_TEST_BIN`（旧的 `PROJECT_DOCS_TEST_*` 同样兼容）。

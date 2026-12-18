@@ -141,12 +141,12 @@ test('host manifests across Antigravity, Claude Code, Codex, and DSH are valid a
     assert.equal(allowedAgKeys.has(key), true, `Forbidden key in Antigravity plugin.json: ${key}`);
   }
   assert.deepEqual(agPlugin, agTemplate);
-  assert.equal(agPlugin.version, '0.7.0');
+  assert.equal(agPlugin.version, '0.8.0');
   assert.equal(fs.existsSync(path.join(REPO_ROOT, agPlugin.logo)), true);
 
   const claudePlugin = readRepoJson('.claude-plugin/plugin.json');
   assert.equal(claudePlugin.name, 'mcp-agent-lavatory');
-  assert.equal(claudePlugin.version, '0.7.0');
+  assert.equal(claudePlugin.version, '0.8.0');
   assert.equal(typeof claudePlugin.description, 'string');
   assert.equal(claudePlugin.author?.name, 'Stormlittleliu');
   assert.equal(claudePlugin.license, 'MIT');
@@ -167,7 +167,7 @@ test('host manifests across Antigravity, Claude Code, Codex, and DSH are valid a
 
   const codexPlugin = readRepoJson('.codex-plugin/plugin.json');
   assert.equal(codexPlugin.name, 'mcp-agent-lavatory');
-  assert.equal(codexPlugin.version, '0.7.0');
+  assert.equal(codexPlugin.version, '0.8.0');
   assert.equal(codexPlugin.skills, './skills/');
   assert.equal(codexPlugin.mcpServers, './.mcp.json');
   assert.equal(fs.existsSync(path.join(REPO_ROOT, codexPlugin.skills)), true);

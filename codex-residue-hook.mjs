@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openResidueStore } from './residue.mjs';
@@ -64,6 +64,14 @@ function resolveCaptureErrorLogPath(env = process.env) {
       ? path.normalize(configured)
       : resolveDefaultDataDir();
   return path.join(dataDir, ERROR_LOG_NAME);
+}
+
+function resolveStoreOptions(env = process.env) {
+  const configured = preferredEnvValue(env, 'LAVATORY_HOME', 'PROJECT_DOCS_HOME');
+  if (configured !== undefined) {
+    return { dataDir: configured };
+  }
+  return { dataDir: resolveDefaultDataDir() };
 }
 
 /**
@@ -153,9 +161,13 @@ export function runCodexHook({
   rawInput,
   env = process.env,
   now = Date.now(),
-  storeFactory = () => openResidueStore(),
+  storeFactory,
   errorLog = appendCaptureError,
 } = {}) {
+  const openStore =
+    typeof storeFactory === 'function'
+      ? storeFactory
+      : () => openResidueStore(resolveStoreOptions(env));
   let eventType = null;
   let store;
   try {
@@ -196,7 +208,7 @@ export function runCodexHook({
     if (!captureAllowed(envelope.project, env)) {
       return { ok: false, stdout: neutralJsonFor(eventType) };
     }
-    store = storeFactory();
+    store = openStore();
     const appended = store.appendEvents([safeEnvelope], { now });
     return {
       ok: true,
@@ -231,12 +243,26 @@ async function readStdin(stream = process.stdin) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
-const modulePath = fileURLToPath(import.meta.url);
-if (
-  invokedPath.length > 0 &&
-  invokedPath.toLowerCase() === modulePath.toLowerCase()
-) {
+function normalizeRealPath(filePath) {
+  const resolved = path.resolve(filePath);
+  let real;
+  try {
+    real = realpathSync(resolved);
+  } catch {
+    real = resolved;
+  }
+  return process.platform === 'win32' ? real.toLowerCase() : real;
+}
+
+function isDirectInvocation() {
+  if (!process.argv[1]) return false;
+  return (
+    normalizeRealPath(process.argv[1]) ===
+    normalizeRealPath(fileURLToPath(import.meta.url))
+  );
+}
+
+if (isDirectInvocation()) {
   let rawInput = '';
   try {
     rawInput = await readStdin();
