@@ -62,7 +62,9 @@
     "history-search.mjs",
     "local-project.mjs",
     "local-capture.mjs",
-    "local-import.mjs"
+    "local-import.mjs",
+    "freshness.mjs",
+    "residue-retention.mjs"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs"

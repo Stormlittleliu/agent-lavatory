@@ -6,6 +6,7 @@ import { openStore } from './store.mjs';
 import { resolveProject } from './project.mjs';
 import { runInitCommand } from './init-cli.mjs';
 import { initLocalProject, resolveLocalProject } from './local-project.mjs';
+import { computeFileAnchor } from './freshness.mjs';
 
 const PAGE_SIZE = 100;
 const NL = '\n';
@@ -229,6 +230,39 @@ function cmdExport(store, project, targetDir) {
   }
 }
 
+function findGitRoot(startDir) {
+  let dir = startDir;
+  for (;;) {
+    const candidate = path.join(dir, '.git');
+    let stat = null;
+    try {
+      stat = fs.statSync(candidate);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        throw error;
+      }
+      stat = null;
+    }
+    if (stat && (stat.isFile() || stat.isDirectory())) {
+      return dir;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      return null;
+    }
+    dir = parent;
+  }
+}
+
+function resolveAnchorRelPath(root, cwdReal, inputPath) {
+  if (typeof inputPath !== 'string' || inputPath.length === 0 || inputPath.includes('\u0000')) {
+    return inputPath;
+  }
+  const resolved = path.resolve(cwdReal, inputPath);
+  const rel = path.relative(root, resolved);
+  return path.sep === '/' ? rel : rel.split(path.sep).join('/');
+}
+
 async function run() {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
@@ -285,12 +319,25 @@ async function run() {
       await writeJson(result);
       return result && typeof result === 'object' && result.ok === false ? 1 : 0;
     }
+    if (cmd === 'anchor') {
+      if (argv.length < 2) {
+        throw { ok: false, code: 'USAGE', message: 'Usage: lavatory anchor <path...>' };
+      }
+      const local = resolveLocalProject();
+      const cwdReal = fs.realpathSync.native(process.cwd());
+      const root = local ? local.root : (findGitRoot(cwdReal) ?? cwdReal);
+      const anchors = argv.slice(1).map((inputPath) =>
+        computeFileAnchor(root, resolveAnchorRelPath(root, cwdReal, inputPath)),
+      );
+      await writeJson(anchors);
+      return 0;
+    }
     if (cmd !== 'list' && cmd !== 'read' && cmd !== 'export') {
       throw {
         ok: false,
         code: 'USAGE',
         message:
-          'Usage: lavatory <list|read <key>|export <absolute-new-dir>|status|import-legacy <project> [--apply]> | lavatory init [project|generic|antigravity|dsh|codex] [options]',
+          'Usage: lavatory <list|read <key>|export <absolute-new-dir>|anchor <path...>|status|import-legacy <project> [--apply]> | lavatory init [project|generic|antigravity|dsh|codex] [options]',
       };
     }
     if (cmd === 'list' && argv.length !== 1) {

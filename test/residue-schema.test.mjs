@@ -96,3 +96,50 @@ test('accepts antigravity host in RESIDUE_HOSTS and normalizeResidueEvent while 
     /host/,
   );
 });
+
+test('normalizes delegation and cwd fields: empty strings become null, valid strings are preserved, invalid values throw', () => {
+  const base = { host: 'codex', session_id: 'child-1', event_type: 'SessionStart' };
+
+  const defaulted = normalizeResidueEvent(base, { now: 1797420000000 });
+  assert.equal(defaulted.parent_session_id, null);
+  assert.equal(defaulted.agent_id, null);
+  assert.equal(defaulted.agent_path, null);
+  assert.equal(defaulted.cwd, null);
+
+  const emptyStrings = normalizeResidueEvent(
+    { ...base, parent_session_id: '', agent_id: '', agent_path: '', cwd: '' },
+    { now: 1797420000000 },
+  );
+  assert.equal(emptyStrings.parent_session_id, null);
+  assert.equal(emptyStrings.agent_id, null);
+  assert.equal(emptyStrings.agent_path, null);
+  assert.equal(emptyStrings.cwd, null);
+
+  const populated = normalizeResidueEvent(
+    {
+      ...base,
+      parent_session_id: 'parent-0',
+      agent_id: 'agent-1',
+      agent_path: '/root/worker',
+      cwd: 'E:/repo',
+    },
+    { now: 1797420000000 },
+  );
+  assert.equal(populated.parent_session_id, 'parent-0');
+  assert.equal(populated.agent_id, 'agent-1');
+  assert.equal(populated.agent_path, '/root/worker');
+  assert.equal(populated.cwd, 'E:/repo');
+
+  assert.throws(
+    () => normalizeResidueEvent({ ...base, parent_session_id: 123 }),
+    /parent_session_id/,
+  );
+  assert.throws(
+    () => normalizeResidueEvent({ ...base, parent_session_id: 'bad\u0000id' }),
+    /parent_session_id/,
+  );
+  assert.throws(
+    () => normalizeResidueEvent({ ...base, agent_id: 'bad\uD800id' }),
+    /agent_id/,
+  );
+});

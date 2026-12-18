@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS residue_events (
 );
 CREATE INDEX IF NOT EXISTS idx_residue_project_time
   ON residue_events (project, host, captured_at);
+CREATE TABLE IF NOT EXISTS residue_seq_highwater (
+  host TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  max_seq INTEGER NOT NULL CHECK (max_seq >= 0),
+  PRIMARY KEY (host, session_id)
+);
 `;
 
 const INSERT_SQL = `
@@ -154,7 +160,10 @@ export function openResidueStore(options = {}) {
     'SELECT project, event_type, payload_sha256 FROM residue_events WHERE host = ? AND session_id = ? AND seq = ?',
   );
   const stmtNextSeq = db.prepare(
-    'SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM residue_events WHERE host = ? AND session_id = ?',
+    'SELECT MAX(' +
+      'COALESCE((SELECT MAX(seq) FROM residue_events WHERE host = ? AND session_id = ?), 0), ' +
+      'COALESCE((SELECT max_seq FROM residue_seq_highwater WHERE host = ? AND session_id = ?), 0)' +
+      ') + 1 AS next_seq',
   );
   let closed = false;
 
@@ -210,7 +219,7 @@ export function openResidueStore(options = {}) {
         let seq = event.seq;
         if (seq === null) {
           seq = Math.max(
-            Number(stmtNextSeq.get(event.host, event.session_id).next_seq),
+            Number(stmtNextSeq.get(event.host, event.session_id, event.host, event.session_id).next_seq),
             seqFloor,
           );
         }

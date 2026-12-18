@@ -713,3 +713,39 @@ test('malformed JSON, invalid inputs, and store failures are isolated with neutr
   assert.equal(records[4].event_type, null);
   assert.equal(records[4].error_code, 'CAPTURE_FAILED');
 });
+
+test('antigravity hook keeps parent_session_id null without guessing from env or unverified fields', (t) => {
+  const { project } = makeProject(t);
+  const dataDir = path.join(makeTempRoot(t, 'lavatory-ag-parent-'), 'data');
+  const env = allowedEnv(dataDir, project, {
+    ANTIGRAVITY_CONVERSATION_ID: 'child-conv-1',
+    ANTIGRAVITY_ROOT_CONVERSATION_ID: 'root-conv-0',
+  });
+  const input = sampleInput({
+    hookEventName: 'SessionStart',
+    conversationId: 'child-conv-1',
+    parentConversationId: 'guessed-parent-1',
+    cwd: project,
+  });
+
+  const mapped = mapAntigravityHookToResidueEvent(input, { env, now: 1797420000200 });
+  assert.equal(mapped.session_id, 'child-conv-1');
+  assert.equal(mapped.parent_session_id, null);
+  assert.equal(mapped.agent_id, null);
+  assert.equal(mapped.agent_path, null);
+
+  const result = spawnHook(input, env, project);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '{}\n');
+
+  const store = openResidueStore({ dataDir });
+  try {
+    const rows = store.readSession({ host: 'antigravity', session_id: 'child-conv-1', limit: 10 });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].parent_session_id, null);
+    assert.equal(rows[0].agent_id, null);
+    assert.equal(rows[0].agent_path, null);
+  } finally {
+    store.close();
+  }
+});

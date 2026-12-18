@@ -3,13 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openResidueStore } from './residue.mjs';
+import { purgeResidue } from './residue-retention.mjs';
 import { RESIDUE_HOSTS } from './residue-schema.mjs';
 import { resolveLocalProject } from './local-project.mjs';
 
 const USAGE =
   `Usage: lavatory-residue <list [--project <id>] [--host <${RESIDUE_HOSTS.join('|')}>] | ` +
   'read <host> <session_id> [--from-seq <n>] [--limit <n>] [--project <id>] | ' +
-  'export <host> <session_id> <absolute-new-file> [--project <id>]>';
+  'export <host> <session_id> <absolute-new-file> [--project <id>] | ' +
+  `purge [--session <id>] [--before <iso>] [--host <${RESIDUE_HOSTS.join('|')}>] [--apply]>`;
 
 function usageError(message = USAGE) {
   return { code: 'USAGE', message };
@@ -33,12 +35,18 @@ function formatError(error) {
   return String(error);
 }
 
-function parseOptions(args, allowed) {
+function parseOptions(args, allowed, flags = {}) {
   const options = {};
   const positionals = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg.startsWith('--')) {
+      if (Object.hasOwn(flags, arg)) {
+        const key = flags[arg];
+        if (Object.hasOwn(options, key)) throw usageError(`Duplicate option: ${arg}\n${USAGE}`);
+        options[key] = true;
+        continue;
+      }
       const key = allowed[arg];
       if (!key) throw usageError(`Unknown option: ${arg}\n${USAGE}`);
       if (Object.hasOwn(options, key)) throw usageError(`Duplicate option: ${arg}\n${USAGE}`);
@@ -89,6 +97,26 @@ function parseCommand(argv) {
       file: positionals[2],
       options,
     };
+  }
+  if (command === 'purge') {
+    const { options, positionals } = parseOptions(
+      rest,
+      {
+        '--session': 'session',
+        '--before': 'before',
+        '--host': 'host',
+      },
+      { '--apply': 'apply' },
+    );
+    if (positionals.length !== 0) throw usageError();
+    if (
+      options.session === undefined &&
+      options.before === undefined &&
+      options.host === undefined
+    ) {
+      throw usageError(`purge requires at least one of --session, --before, or --host\n${USAGE}`);
+    }
+    return { command, options };
   }
   throw usageError();
 }
@@ -229,6 +257,16 @@ export function run(
         throw { code: 'PROJECT_MISMATCH', message: '--project must match the local project' };
       }
       parsed.options.project = local.project;
+    }
+    if (parsed.command === 'purge') {
+      const purgeOptions = {};
+      if (local) purgeOptions.dataDir = local.dataDir;
+      if (parsed.options.session !== undefined) purgeOptions.session = parsed.options.session;
+      if (parsed.options.before !== undefined) purgeOptions.before = parsed.options.before;
+      if (parsed.options.host !== undefined) purgeOptions.host = parsed.options.host;
+      if (parsed.options.apply === true) purgeOptions.apply = true;
+      writeJson(stdout, purgeResidue(purgeOptions));
+      return exitCode;
     }
     let exportPlan = null;
     if (parsed.command === 'export') {

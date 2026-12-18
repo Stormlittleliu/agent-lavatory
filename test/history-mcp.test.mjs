@@ -26,6 +26,7 @@ function baseEnv(dataDir, extra = {}) {
     LAVATORY_HOME: dataDir,
   };
   for (const key of [
+    'LAVATORY_ROOT',
     'LAVATORY_HISTORY',
     'LAVATORY_TRACE',
     'PROJECT_DOCS_HISTORY',
@@ -40,10 +41,11 @@ function baseEnv(dataDir, extra = {}) {
 }
 
 async function connectServer(env) {
+  const workDir = makeTempDir();
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [serverPath],
-    cwd: repoRoot,
+    cwd: workDir,
     env,
     stderr: 'pipe',
   });
@@ -58,6 +60,7 @@ async function connectServer(env) {
       try {
         await transport.close();
       } catch {}
+      rmSync(workDir, { recursive: true, force: true });
     },
   };
 }

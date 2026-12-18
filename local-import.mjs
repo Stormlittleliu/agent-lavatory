@@ -19,6 +19,9 @@ const DOC_COLUMNS = [
   'source',
   'kind',
   'scopes',
+  'anchors',
+  'polarity',
+  'recheck',
   'status',
   'updated_at',
 ];
@@ -47,7 +50,6 @@ const EVENT_COLUMNS = [
   'original_bytes',
 ];
 
-const DOC_SELECT = DOC_COLUMNS.map((column) => `"${column}"`).join(', ');
 const DOC_COLUMN_LIST = DOC_COLUMNS.map((column) => `"${column}"`).join(', ');
 const DOC_PLACEHOLDERS = DOC_COLUMNS.map(() => '?').join(', ');
 const EVENT_SELECT = EVENT_COLUMNS.map((column) => `"${column}"`).join(', ');
@@ -96,6 +98,15 @@ function sourceDocSelect(db) {
     }
     if (column === 'scopes' && !available.has('scopes')) {
       return `'[]' AS "scopes"`;
+    }
+    if (column === 'anchors' && !available.has('anchors')) {
+      return `'[]' AS "anchors"`;
+    }
+    if (column === 'polarity' && !available.has('polarity')) {
+      return `NULL AS "polarity"`;
+    }
+    if (column === 'recheck' && !available.has('recheck')) {
+      return `NULL AS "recheck"`;
     }
     if (!available.has(column)) {
       throw new Error(`legacy source docs table missing column ${column}`);
@@ -333,8 +344,9 @@ function validateSourceDocs(docs) {
 }
 
 function planTargetDocImports(db, targetProject, docs) {
+  const select = sourceDocSelect(db);
   const selectByKey = db.prepare(
-    `SELECT ${DOC_SELECT} FROM main."docs" WHERE "project" = ? AND "key" = ? ORDER BY "version"`,
+    `SELECT ${select} FROM main."docs" WHERE "project" = ? AND "key" = ? ORDER BY "version"`,
   );
   const docsByKey = groupDocsByKey(docs);
   const docsToInsert = [];

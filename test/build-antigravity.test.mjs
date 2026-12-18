@@ -185,6 +185,19 @@ test('default generation copies template, writes valid configs, and keeps captur
     assert.equal(ALLOWED_PLUGIN_KEYS.has(key), true, `unexpected plugin.json key: ${key}`);
   }
 
+  const copiedRules = await readFile(path.join(outDir, 'rules', 'AGENTS.md'), 'utf8');
+  assert.equal(copiedRules.includes('NEGATIVE_UNANCHORED'), true);
+  assert.equal(copiedRules.includes('freshness_status'), true);
+  assert.equal(copiedRules.includes('recheck'), true);
+
+  const copiedSkill = await readFile(
+    path.join(outDir, 'skills', 'lavatory-workflow', 'SKILL.md'),
+    'utf8',
+  );
+  assert.equal(copiedSkill.includes('NEGATIVE_UNANCHORED'), true);
+  assert.equal(copiedSkill.includes('lavatory_explore'), true);
+  assert.equal(copiedSkill.includes('lavatory anchor'), true);
+
   const mcpConfig = JSON.parse(await readFile(path.join(outDir, 'mcp_config.json'), 'utf8'));
   assert.deepEqual(mcpConfig, {
     mcpServers: {

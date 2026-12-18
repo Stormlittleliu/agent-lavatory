@@ -98,6 +98,10 @@ function resolveEventProject(input, env) {
   return preferredEnvValue(env, 'LAVATORY_PROJECT', 'PROJECT_DOCS_PROJECT') ?? null;
 }
 
+function optionalNonEmptyString(value) {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
 /**
  * Mechanically map one Codex command-hook stdin object to a residue envelope.
  * No semantic interpretation, content dedupe, transcript parsing, or filtering is done.
@@ -123,17 +127,15 @@ export function mapCodexHookToResidueEvent(
         ? projectOverride
         : resolveEventProject(input, env),
     session_id: input.session_id,
-    parent_session_id:
-      typeof input.parent_session_id === 'string'
-        ? input.parent_session_id
-        : null,
-    agent_id: typeof input.agent_id === 'string' ? input.agent_id : null,
-    agent_path: typeof input.agent_path === 'string' ? input.agent_path : null,
+    // Preserve verifiable parent_session_id when provided; unknown/empty stays null.
+    parent_session_id: optionalNonEmptyString(input.parent_session_id),
+    agent_id: optionalNonEmptyString(input.agent_id),
+    agent_path: optionalNonEmptyString(input.agent_path),
     event_type: input.hook_event_name,
     turn: input.turn_id === undefined ? null : input.turn_id,
     step: null,
     occurred_at: now,
-    cwd: typeof input.cwd === 'string' && input.cwd.length > 0 ? input.cwd : null,
+    cwd: optionalNonEmptyString(input.cwd),
     payload: input,
   };
 }

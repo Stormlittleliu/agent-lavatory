@@ -11,7 +11,12 @@ import { resolveProject, resolveProjectFromRootUri } from '../project.mjs';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const LAUNCHER_PATH = join(REPO_ROOT, 'launcher.mjs');
-const EXPECTED_PROMPTS = ['lavatory_catchup', 'lavatory_handoff', 'lavatory_r3_curate'];
+const EXPECTED_PROMPTS = [
+  'lavatory_catchup',
+  'lavatory_handoff',
+  'lavatory_r3_curate',
+  'lavatory_explore',
+];
 
 async function makeTempDir(t, prefix = 'lavatory-dist-') {
   const dir = await mkdtemp(join(tmpdir(), prefix));
@@ -315,7 +320,7 @@ test('client without roots capability falls back seamlessly to launcher cwd name
   }
 });
 
-test('exposes and resolves all three universal MCP prompts with and without LAVATORY_HISTORY=1', async (t) => {
+test('exposes and resolves all four universal MCP prompts with and without LAVATORY_HISTORY=1', async (t) => {
   const tempRoot = await makeTempDir(t, 'lavatory-prompts-');
   const repoCwd = join(tempRoot, 'repo');
   const dataDir = join(tempRoot, 'data');
@@ -347,6 +352,8 @@ test('exposes and resolves all three universal MCP prompts with and without LAVA
     assert.equal(catchupDefault.messages[0].content.type, 'text');
     assert.match(catchupDefault.messages[0].content.text, /doc_list/);
     assert.match(catchupDefault.messages[0].content.text, /doc_read/);
+    assert.match(catchupDefault.messages[0].content.text, /freshness/i);
+    assert.match(catchupDefault.messages[0].content.text, /recheck/);
 
     const catchupFocused = await session.client.getPrompt(
       { name: 'lavatory_catchup', arguments: { focus: 'MCP roots integration' } },
@@ -354,6 +361,7 @@ test('exposes and resolves all three universal MCP prompts with and without LAVA
     );
     const catchupText = catchupFocused.messages[0].content.text;
     assert.ok(catchupText.includes('MCP roots integration'));
+    assert.ok(catchupText.includes('lavatory_explore'));
     if (historyEnabled) {
       assert.ok(catchupText.includes('history_list'));
       assert.ok(catchupText.includes('lavatory://<host>/<url-encoded-session_id>/<seq>'));
@@ -375,6 +383,9 @@ test('exposes and resolves all three universal MCP prompts with and without LAVA
     assert.ok(handoffText.includes('doc_save'));
     assert.ok(handoffText.includes('doc_patch'));
     assert.ok(handoffText.includes('doc_archive'));
+    assert.ok(handoffText.includes('NEGATIVE_UNANCHORED'));
+    assert.ok(handoffText.includes('observation'));
+    assert.ok(handoffText.includes('recheck'));
 
     const curate = await session.client.getPrompt(
       { name: 'lavatory_r3_curate', arguments: { task: 'Ship release checklist' } },
@@ -386,9 +397,37 @@ test('exposes and resolves all three universal MCP prompts with and without LAVA
     assert.ok(curateText.includes('Ship release checklist'));
     assert.ok(curateText.includes('decision'));
     assert.ok(curateText.includes('doc_archive'));
+    assert.ok(curateText.includes('freshness'));
+    assert.ok(curateText.includes('recheck'));
+    assert.ok(curateText.includes('observation'));
     if (historyEnabled) {
       assert.ok(curateText.includes('history_search'));
       assert.ok(curateText.includes('lavatory://<host>/<url-encoded-session_id>/<seq>'));
+    }
+
+    const exploreDefault = await session.client.getPrompt(
+      { name: 'lavatory_explore' },
+      { timeout: 20_000 }
+    );
+    assert.equal(exploreDefault.messages.length, 1);
+    assert.equal(exploreDefault.messages[0].role, 'user');
+    assert.equal(exploreDefault.messages[0].content.type, 'text');
+    assert.match(exploreDefault.messages[0].content.text, /doc_list/);
+    assert.match(exploreDefault.messages[0].content.text, /doc_read/);
+
+    const exploreFocused = await session.client.getPrompt(
+      { name: 'lavatory_explore', arguments: { question: 'Trace anchor freshness flow' } },
+      { timeout: 20_000 }
+    );
+    const exploreText = exploreFocused.messages[0].content.text;
+    assert.ok(exploreText.includes('Trace anchor freshness flow'));
+    assert.ok(exploreText.includes('recheck'));
+    assert.match(exploreText, /subagent/i);
+    if (historyEnabled) {
+      assert.ok(exploreText.includes('history_search'));
+      assert.ok(exploreText.includes('lavatory://<host>/<url-encoded-session_id>/<seq>'));
+    } else {
+      assert.match(exploreText, /disabled/i);
     }
 
     assert.equal(session.stderr(), '');

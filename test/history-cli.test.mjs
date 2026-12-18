@@ -85,8 +85,10 @@ function run(dataDir, args, project = 'alpha') {
     LAVATORY_PROJECT: project,
     PROJECT_DOCS_PROJECT: project,
   };
+  delete env.LAVATORY_ROOT;
+  const cwd = fs.existsSync(dataDir) ? dataDir : os.tmpdir();
   const res = spawnSync(process.execPath, [CLI, ...args], {
-    cwd: path.dirname(CLI),
+    cwd,
     env,
     encoding: 'utf8',
     windowsHide: true,

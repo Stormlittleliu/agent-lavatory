@@ -70,7 +70,7 @@ function optionalString(value, name) {
   if (typeof value !== 'string' || hasForbiddenText(value)) {
     throw new TypeError(`${name} must be a string when present`);
   }
-  return value;
+  return value.length === 0 ? null : value;
 }
 
 function optionalScalarString(value, name) {

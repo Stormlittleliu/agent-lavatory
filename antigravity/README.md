@@ -8,8 +8,8 @@ Template directory for generating a **single-project** Antigravity plugin bundle
 
 - `plugin.json` — Antigravity plugin manifest (`name`, `displayName`, `version`, `description`, `logo`, `suggestedPrompts`).
 - `assets/logo.svg` — 128x128 transparent plugin icon.
-- `rules/AGENTS.md` — Always-on agent instructions for safe `doc_*` and `history_*` usage.
-- `skills/lavatory-workflow/SKILL.md` — Structured workflow skill for session discovery, handoffs, and history citations.
+- `rules/AGENTS.md` — Always-on agent instructions for safe `doc_*` and `history_*` usage, the reading protocol, and observation-vs-negative-judgment governance.
+- `skills/lavatory-workflow/SKILL.md` — Structured workflow skill for the reading protocol, anchored negative judgments, handoffs, and history citations.
 
 ## Generate an Installable Bundle
 

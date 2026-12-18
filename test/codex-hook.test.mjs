@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { openResidueStore } from '../residue.mjs';
 import { resolveProject } from '../project.mjs';
 import { captureAllowed, publicPayload } from '../history-public.mjs';
+import { queryHistory } from '../history-query.mjs';
 import {
   mapCodexHookToResidueEvent,
   runCodexHook,
@@ -523,4 +524,92 @@ test('rendered commandWindows executes through real powershell.exe and writes to
   } finally {
     store.close();
   }
+});
+
+test('delegation fields normalize empty strings to null and preserve explicit parent_session_id, agent_id, agent_path', (t) => {
+  const { project } = makeProject(t);
+  const dataDir = path.join(makeTempRoot(t, 'lavatory-codex-delegation-'), 'data');
+  const projectId = resolveProject({ cwd: project, env: {} });
+  const env = allowedEnv(dataDir, project);
+
+  const emptyDelegation = mapCodexHookToResidueEvent(
+    sampleInput({
+      hook_event_name: 'SubagentStart',
+      session_id: 'parent-sess',
+      parent_session_id: '',
+      agent_id: '',
+      agent_path: '',
+      cwd: '',
+    }),
+    { env: hookEnv(dataDir), now: 1797420000300 },
+  );
+  assert.equal(emptyDelegation.parent_session_id, null);
+  assert.equal(emptyDelegation.agent_id, null);
+  assert.equal(emptyDelegation.agent_path, null);
+  assert.equal(emptyDelegation.cwd, null);
+
+  const explicitDelegation = mapCodexHookToResidueEvent(
+    sampleInput({
+      hook_event_name: 'SubagentStart',
+      session_id: 'child-sess',
+      parent_session_id: 'parent-sess',
+      agent_id: 'agent-child-1',
+      agent_path: '/root/worker',
+      cwd: project,
+    }),
+    { env: hookEnv(dataDir), now: 1797420000301 },
+  );
+  assert.equal(explicitDelegation.parent_session_id, 'parent-sess');
+  assert.equal(explicitDelegation.agent_id, 'agent-child-1');
+  assert.equal(explicitDelegation.agent_path, '/root/worker');
+
+  const events = [
+    sampleInput({
+      hook_event_name: 'SubagentStart',
+      session_id: 'parent-sess',
+      agent_id: 'agent-child-1',
+      cwd: project,
+    }),
+    sampleInput({
+      hook_event_name: 'SubagentStop',
+      session_id: 'parent-sess',
+      agent_id: 'agent-child-1',
+      cwd: project,
+    }),
+    sampleInput({
+      hook_event_name: 'SessionStart',
+      session_id: 'child-sess',
+      parent_session_id: 'parent-sess',
+      agent_id: 'agent-child-2',
+      agent_path: '/root/worker',
+      cwd: project,
+    }),
+  ];
+  for (const ev of events) {
+    const res = spawnHook(ev, env, project);
+    assert.equal(res.status, 0, res.stderr);
+  }
+
+  const store = openResidueStore({ dataDir });
+  try {
+    const parentRows = store.readSession({ host: 'codex', session_id: 'parent-sess', limit: 10 });
+    assert.equal(parentRows.length, 2);
+    assert.equal(parentRows[0].parent_session_id, null);
+    assert.equal(parentRows[0].agent_id, 'agent-child-1');
+    assert.equal(parentRows[1].agent_id, 'agent-child-1');
+
+    const childRows = store.readSession({ host: 'codex', session_id: 'child-sess', limit: 10 });
+    assert.equal(childRows.length, 1);
+    assert.equal(childRows[0].parent_session_id, 'parent-sess');
+    assert.equal(childRows[0].agent_id, 'agent-child-2');
+    assert.equal(childRows[0].agent_path, '/root/worker');
+  } finally {
+    store.close();
+  }
+
+  const listed = queryHistory('history_list', { host: 'codex' }, { dataDir, project: projectId });
+  assert.equal(listed.ok, true);
+  const bySession = Object.fromEntries(listed.items.map((item) => [item.session_id, item]));
+  assert.equal(bySession['parent-sess'].parent_session_id, null);
+  assert.equal(bySession['child-sess'].parent_session_id, 'parent-sess');
 });

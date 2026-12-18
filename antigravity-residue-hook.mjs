@@ -192,6 +192,8 @@ export function mapAntigravityHookToResidueEvent(
         : resolveEventProject(input, env),
     session_id: input.conversationId,
     seq: null,
+    // Antigravity hooks.json stdin payloads provide no parent conversation/session ID
+    // (nor are ANTIGRAVITY_* parent env vars part of the hooks contract); keep unknown as null.
     parent_session_id: null,
     agent_id: null,
     agent_path: null,
