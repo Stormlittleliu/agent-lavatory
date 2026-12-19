@@ -684,3 +684,243 @@ test('P1-3: negative guide paths, malformed markers, and refresh --dir precedenc
   assert.ok((await readFile(projHandoff, 'utf8')).includes('refresh must target projDir'));
   assert.equal(existsSync(otherHandoff), false, 'LAVATORY_ROOT must not override --dir');
 });
+
+test('P0-4: CLI list/read --json expose freshness and historical versions', async (t) => {
+  const base = await makeTempDir(t, 'lavatory-p0-4-');
+  const workDir = join(base, 'work');
+  await mkdir(join(workDir, 'src'), { recursive: true });
+  const anchorFile = join(workDir, 'src', 'feature.txt');
+  await writeFile(anchorFile, 'version one\n', 'utf8');
+  initLocalProject(workDir);
+  const anchor = computeFileAnchor(workDir, 'src/feature.txt');
+
+  const session = await openMcpSession(workDir);
+  try {
+    const savedV1 = await session.call('doc_save', {
+      key: 'fresh-doc',
+      title: 'Fresh Doc',
+      source: 'p0-4',
+      expected_version: 0,
+      kind: 'decision',
+      body: 'version one body',
+      anchors: [anchor],
+    });
+    assert.equal(savedV1.ok, true);
+    assert.equal(savedV1.doc.version, 1);
+
+    const savedV2 = await session.call('doc_save', {
+      key: 'fresh-doc',
+      title: 'Fresh Doc',
+      source: 'p0-4',
+      expected_version: 1,
+      kind: 'decision',
+      body: 'version two body',
+      anchors: [anchor],
+    });
+    assert.equal(savedV2.ok, true);
+    assert.equal(savedV2.doc.version, 2);
+  } finally {
+    await session.close();
+  }
+
+  await writeFile(anchorFile, 'version two changed\n', 'utf8');
+
+  const listJsonResult = runCli(['list', '--json'], { cwd: workDir });
+  assert.equal(listJsonResult.status, 0, listJsonResult.stderr);
+  assert.equal(listJsonResult.stderr, '');
+  const listJson = JSON.parse(listJsonResult.stdout);
+  assert.equal(listJson.ok, true);
+  assert.match(listJson.project, /^lav-[0-9a-f]{32}$/);
+  assert.equal(listJson.total, 1);
+  assert.equal(listJson.archived_count, 0);
+  assert.deepEqual(listJson.archived_keys, []);
+  const item = listJson.items.find((entry) => entry.key === 'fresh-doc');
+  assert.ok(item);
+  assert.equal(item.freshness_status, 'stale');
+  assert.equal(item.polarity, null);
+  assert.equal(Object.hasOwn(item, 'anchors'), false);
+  assert.equal(Object.hasOwn(item, 'body'), false);
+
+  const listDefaultResult = runCli(['list'], { cwd: workDir });
+  assert.equal(listDefaultResult.status, 0, listDefaultResult.stderr);
+  assert.equal(listDefaultResult.stderr, '');
+  const defaultItems = JSON.parse(listDefaultResult.stdout);
+  assert.ok(Array.isArray(defaultItems));
+  const defaultItem = defaultItems.find((entry) => entry.key === 'fresh-doc');
+  assert.ok(defaultItem);
+  assert.equal(defaultItem.freshness_status, 'stale');
+  assert.equal(Object.hasOwn(defaultItem, 'anchors'), false);
+  assert.equal(Object.hasOwn(defaultItem, 'body'), false);
+
+  const readJsonResult = runCli(['read', 'fresh-doc', '--json'], { cwd: workDir });
+  assert.equal(readJsonResult.status, 0, readJsonResult.stderr);
+  assert.equal(readJsonResult.stderr, '');
+  const readJson = JSON.parse(readJsonResult.stdout);
+  assert.equal(readJson.ok, true);
+  assert.match(readJson.project, /^lav-[0-9a-f]{32}$/);
+  assert.equal(readJson.doc.version, 2);
+  assert.equal(readJson.doc.body, 'version two body');
+  assert.equal(readJson.freshness.status, 'stale');
+  assert.ok(Array.isArray(readJson.freshness.checks));
+
+  const readV1Result = runCli(['read', 'fresh-doc', '--version', '1', '--json'], {
+    cwd: workDir,
+  });
+  assert.equal(readV1Result.status, 0, readV1Result.stderr);
+  assert.equal(readV1Result.stderr, '');
+  const readV1 = JSON.parse(readV1Result.stdout);
+  assert.equal(readV1.ok, true);
+  assert.equal(readV1.doc.version, 1);
+  assert.equal(readV1.doc.status, 'superseded');
+  assert.equal(readV1.doc.body, 'version one body');
+  assert.equal(readV1.freshness.status, 'stale');
+
+  const readV1EqResult = runCli(['read', 'fresh-doc', '--version=1', '--json'], {
+    cwd: workDir,
+  });
+  assert.equal(readV1EqResult.status, 0, readV1EqResult.stderr);
+  assert.equal(JSON.parse(readV1EqResult.stdout).doc.version, 1);
+
+  const rawRead = runCli(['read', 'fresh-doc'], { cwd: workDir });
+  assert.equal(rawRead.status, 0, rawRead.stderr);
+  assert.equal(rawRead.stderr, '');
+  assert.equal(rawRead.stdout, 'version two body');
+
+  for (const badVersion of ['0', '-1', 'abc', '1.5']) {
+    const badRead = runCli(['read', 'fresh-doc', `--version=${badVersion}`, '--json'], {
+      cwd: workDir,
+    });
+    assert.equal(badRead.status, 1, `bad version ${badVersion} must fail`);
+    assert.equal(badRead.stderr, '');
+    const badJson = JSON.parse(badRead.stdout);
+    assert.equal(badJson.ok, false);
+    assert.equal(badJson.code, 'USAGE');
+  }
+});
+
+test('P0-5: corrupted local marker yields JSON error envelopes with empty stderr', async (t) => {
+  const base = await makeTempDir(t, 'lavatory-p0-5-');
+  const workDir = join(base, 'work');
+  await mkdir(workDir, { recursive: true });
+  initLocalProject(workDir);
+  await writeFile(join(workDir, '.lavatory', 'project.json'), '{bad json', 'utf8');
+
+  for (const args of [
+    ['doctor', '--json'],
+    ['refresh', '--json'],
+  ]) {
+    const result = runCli(args, { cwd: workDir });
+    assert.equal(result.status, 1, `${args.join(' ')} must exit 1`);
+    assert.equal(result.stderr, '', `${args.join(' ')} must keep stderr empty`);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.ok, false);
+    assert.equal(payload.code, 'LAVATORY_MARKER_INVALID');
+    assert.equal(typeof payload.message, 'string');
+    assert.ok(payload.message.length > 0);
+  }
+});
+
+test('P0-6: init --write-guide malformed marker leaves no .lavatory residue', async (t) => {
+  const base = await makeTempDir(t, 'lavatory-p0-6-');
+  const workDir = join(base, 'work');
+  await mkdir(workDir, { recursive: true });
+  const originalReadme = '# Existing\n<!-- lavatory:guide:start -->\n';
+  const readmePath = join(workDir, 'README.md');
+  await writeFile(readmePath, originalReadme, 'utf8');
+
+  const result = runCli(['init', '--write-guide'], { cwd: workDir });
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes('GUIDE_MARKER_INVALID'), result.stderr);
+  assert.equal(existsSync(join(workDir, '.lavatory')), false);
+  assert.equal(await readFile(readmePath, 'utf8'), originalReadme);
+});
+
+test('P0-7: HANDOFF view emits risk alerts, H1-stripped summaries, and append-only decision tails', async (t) => {
+  const base = await makeTempDir(t, 'lavatory-p0-7-');
+  const workDir = join(base, 'work');
+  await mkdir(join(workDir, 'src'), { recursive: true });
+  const configFile = join(workDir, 'src', 'config.txt');
+  const otherFile = join(workDir, 'src', 'other.txt');
+  await writeFile(configFile, 'config v1\n', 'utf8');
+  await writeFile(otherFile, 'other v1\n', 'utf8');
+  initLocalProject(workDir);
+  const configAnchor = computeFileAnchor(workDir, 'src/config.txt');
+  const otherAnchor = computeFileAnchor(workDir, 'src/other.txt');
+
+  const sections = [];
+  for (let i = 1; i <= 8; i += 1) {
+    sections.push(
+      `## Decision ${i}\n\nDecision ${i} details: ${'append-only rationale text '.repeat(8)}`,
+    );
+  }
+  const longBody = `# Decision History\n\n${sections.join('\n\n')}`;
+  assert.ok(longBody.length > 1200);
+
+  const session = await openMcpSession(workDir);
+  try {
+    const savedLong = await session.call('doc_save', {
+      key: 'long-decision',
+      title: 'Append-only Decision Log',
+      source: 'p0-7',
+      expected_version: 0,
+      kind: 'decision',
+      body: longBody,
+    });
+    assert.equal(savedLong.ok, true);
+
+    const savedStale = await session.call('doc_save', {
+      key: 'stale-doc',
+      title: 'Stale Doc',
+      source: 'p0-7',
+      expected_version: 0,
+      kind: 'note',
+      body: 'Anchored stale note',
+      anchors: [configAnchor],
+    });
+    assert.equal(savedStale.ok, true);
+
+    const savedNegative = await session.call('doc_save', {
+      key: 'negative-doc',
+      title: 'Negative Doc',
+      source: 'p0-7',
+      expected_version: 0,
+      kind: 'note',
+      body: 'Anchored negative judgment',
+      anchors: [otherAnchor],
+      polarity: 'negative',
+      recheck: 'Re-check src/other.txt and rerun tests',
+    });
+    assert.equal(savedNegative.ok, true);
+  } finally {
+    await session.close();
+  }
+
+  await writeFile(configFile, 'config v2 changed\n', 'utf8');
+  const refresh = runCli(['refresh'], { cwd: workDir });
+  assert.equal(refresh.status, 0, refresh.stderr);
+
+  const handoff = await readFile(join(workDir, '.lavatory', 'HANDOFF.md'), 'utf8');
+  const alertsIndex = handoff.indexOf('## Risk & Freshness Alerts');
+  const indexIndex = handoff.indexOf('## Active Documents Index');
+  assert.ok(alertsIndex >= 0, 'HANDOFF.md must include Risk & Freshness Alerts');
+  assert.ok(indexIndex > alertsIndex, 'Risk & Freshness Alerts must precede Active Documents Index');
+  const alertsSection = handoff.slice(alertsIndex, indexIndex);
+  assert.ok(alertsSection.includes('stale-doc@1'));
+  assert.ok(alertsSection.includes('negative-doc@1'));
+  assert.ok(alertsSection.includes('polarity: negative'));
+  assert.ok(alertsSection.includes('freshness_status: stale'));
+  assert.ok(alertsSection.includes('recheck: Re-check src/other.txt and rerun tests'));
+
+  const decisionRow = handoff
+    .split('\n')
+    .find((line) => line.startsWith('| long-decision@1 |'));
+  assert.ok(decisionRow, 'HANDOFF.md must include the long decision row');
+  assert.equal(decisionRow.includes('# Decision History'), false);
+  assert.ok(decisionRow.includes('## Decision 1'));
+
+  const excerptIndex = handoff.indexOf('## Active Handoff & Decision Excerpts');
+  assert.ok(excerptIndex >= 0);
+  const excerptSection = handoff.slice(excerptIndex);
+  assert.ok(excerptSection.includes('## Decision 8'));
+  assert.ok(excerptSection.includes('…'));
+});

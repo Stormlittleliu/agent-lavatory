@@ -1,4 +1,4 @@
-# mcp-agent-lavatory DSH bundle (v0.8.1)
+# mcp-agent-lavatory DSH bundle (v0.1.0)
 
 Template and generator for a **single-project** DSH profile bundle that connects the local `mcp-agent-lavatory` server over stdio through `launcher.mjs` (and optionally wires read-only history tools and passive `session/event` residue capture).
 

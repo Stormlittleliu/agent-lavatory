@@ -1,6 +1,6 @@
 {
-  "name": "mcp-agent-lavatory",
-  "version": "0.8.1",
+  "name": "agent-lavatory",
+  "version": "0.1.0",
   "description": "Local project companion document MCP server with optional deterministic session residue capture and read-only history evidence for Coding Agents.",
   "license": "MIT",
   "keywords": [
@@ -28,6 +28,7 @@
     "node": ">=24"
   },
   "bin": {
+    "agent-lavatory": "launcher.mjs",
     "mcp-agent-lavatory": "launcher.mjs",
     "lavatory": "cli.mjs",
     "lavatory-residue": "residue-cli.mjs",

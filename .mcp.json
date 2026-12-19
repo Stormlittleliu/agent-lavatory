@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "mcp-agent-lavatory"
+        "agent-lavatory"
       ],
       "env": {
         "LAVATORY_HISTORY": "1"

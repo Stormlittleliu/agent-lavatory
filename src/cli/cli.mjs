@@ -12,6 +12,7 @@ import {
 import {
   formatGuideBlock,
   parseProjectInitArgs,
+  preflightEntrypointGuide,
   runInitCommand,
   writeEntrypointGuide,
 } from './init-cli.mjs';
@@ -25,6 +26,7 @@ import {
   resolveRegistryUserDataDir,
 } from '../capture/local-capture-registry.mjs';
 import { computeFileAnchor } from '../core/freshness.mjs';
+import { listDocsWithFreshness, readDocWithFreshness } from '../core/queries.mjs';
 
 const PAGE_SIZE = 100;
 const NL = '\n';
@@ -158,21 +160,36 @@ function stripBody(item) {
   return copy;
 }
 
-function listAll(store) {
+function listAll(store, projectRoot = null) {
   const all = [];
   let offset = 0;
+  let total = 0;
+  let archivedCount = 0;
+  let archivedKeys = [];
   for (;;) {
-    const res = store.doc_list({ limit: PAGE_SIZE, offset });
+    const res = listDocsWithFreshness(
+      store,
+      { limit: PAGE_SIZE, offset },
+      { projectRoot },
+    );
     if (!res || res.ok !== true || !Array.isArray(res.items)) {
       throw res && res.ok === false ? res : { ok: false, code: 'INVALID_LIST_RESPONSE' };
     }
+    total = res.total;
+    archivedCount = res.archived_count;
+    archivedKeys = res.archived_keys;
     all.push(...res.items);
     offset += res.items.length;
-    if (res.items.length === 0 || offset >= res.total) {
+    if (res.items.length === 0 || offset >= total) {
       break;
     }
   }
-  return all;
+  return {
+    items: all,
+    total,
+    archived_count: archivedCount,
+    archived_keys: archivedKeys,
+  };
 }
 
 function writeStdout(buf) {
@@ -357,6 +374,105 @@ function parseRefreshArgs(args) {
   return { dir, json };
 }
 
+function parseListArgs(args) {
+  const usage = 'Usage: lavatory list [--json]';
+  let json = false;
+  for (const arg of args) {
+    if (arg === '--json') {
+      if (json) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+      json = true;
+    } else {
+      throw { ok: false, code: 'USAGE', message: usage };
+    }
+  }
+  return { json };
+}
+
+function parseReadArgs(args) {
+  const usage = 'Usage: lavatory read <key> [--version <n>] [--json]';
+  const usageError = () => ({ ok: false, code: 'USAGE', message: usage });
+  const parseVersion = (raw) => {
+    if (typeof raw !== 'string' || !/^[0-9]+$/.test(raw)) {
+      throw usageError();
+    }
+    const parsed = Number(raw);
+    if (!Number.isSafeInteger(parsed) || parsed < 1) {
+      throw usageError();
+    }
+    return parsed;
+  };
+  let key = null;
+  let version;
+  let versionSeen = false;
+  let json = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--json') {
+      if (json) {
+        throw usageError();
+      }
+      json = true;
+    } else if (arg === '--version') {
+      if (versionSeen) {
+        throw usageError();
+      }
+      const next = args[i + 1];
+      if (typeof next !== 'string' || next.length === 0 || next.startsWith('-')) {
+        throw usageError();
+      }
+      versionSeen = true;
+      version = parseVersion(next);
+      i += 1;
+    } else if (arg.startsWith('--version=')) {
+      if (versionSeen) {
+        throw usageError();
+      }
+      versionSeen = true;
+      version = parseVersion(arg.slice('--version='.length));
+    } else if (arg.startsWith('-')) {
+      throw usageError();
+    } else {
+      if (key !== null) {
+        throw usageError();
+      }
+      key = arg;
+    }
+  }
+  if (key === null || key.length === 0) {
+    throw usageError();
+  }
+  return { key, version, json };
+}
+
+function errorEnvelope(error) {
+  let code = 'ERROR';
+  let message = formatError(error);
+  if (error instanceof Error) {
+    if (typeof error.code === 'string' && error.code.length > 0) {
+      code = error.code;
+    }
+    if (typeof error.message === 'string' && error.message.length > 0) {
+      message = error.message;
+    }
+  } else if (error && typeof error === 'object') {
+    if (typeof error.code === 'string' && error.code.length > 0) {
+      code = error.code;
+    }
+    if (typeof error.message === 'string' && error.message.length > 0) {
+      message = error.message;
+    }
+  } else if (typeof error === 'string' && error.length > 0) {
+    code = error;
+    message = error;
+  }
+  if (typeof message !== 'string' || message.length === 0) {
+    message = code;
+  }
+  return { ok: false, code, message };
+}
+
 function resolveAnchorRelPath(root, cwdReal, inputPath) {
   if (typeof inputPath !== 'string' || inputPath.length === 0 || inputPath.includes('\u0000')) {
     return inputPath;
@@ -370,6 +486,8 @@ async function run() {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
   const key = argv[1];
+  const jsonErrorCommands = new Set(['doctor', 'refresh', 'list', 'read']);
+  const jsonErrorMode = jsonErrorCommands.has(cmd) && argv.includes('--json');
   let exitCode = 0;
   let store = null;
 
@@ -384,7 +502,11 @@ async function run() {
         (typeof first === 'string' && first.startsWith('--write-guide='))
       ) {
         const options = parseProjectInitArgs(initArgs);
-        const result = initLocalProject(process.cwd());
+        const realCwd = fs.realpathSync.native(process.cwd());
+        if (options.writeGuide) {
+          preflightEntrypointGuide(realCwd, options.guidePath);
+        }
+        const result = initLocalProject(realCwd);
         const output = { ...result, guide_snippet: formatGuideBlock() };
         if (options.writeGuide) {
           const written = writeEntrypointGuide(result.root, options.guidePath);
@@ -418,6 +540,7 @@ async function run() {
       }
       store = openStore({ project: local.project, dataDir: local.dataDir });
       let res;
+      let closeError = null;
       try {
         res = refreshHandoffView({
           projectRoot: local.root,
@@ -428,20 +551,36 @@ async function run() {
         try {
           store.close();
         } catch (error) {
-          process.stderr.write(formatError(error) + NL);
+          closeError = error;
+          if (!options.json) {
+            process.stderr.write(formatError(error) + NL);
+          }
           exitCode = 1;
         }
         store = null;
+      }
+      if (closeError && options.json && res.ok) {
+        throw closeError;
       }
       if (!res.ok) {
         const warning = res.warning || {
           code: 'HANDOFF_VIEW_REFRESH_FAILED',
           message: 'Handoff view refresh failed',
         };
-        process.stderr.write(`${warning.code}: ${warning.message}${NL}`);
+        if (options.json) {
+          await writeJson({
+            ok: false,
+            code: warning.code,
+            message: warning.message,
+          });
+        } else {
+          process.stderr.write(`${warning.code}: ${warning.message}${NL}`);
+        }
       }
       if (options.json) {
-        await writeJson(res);
+        if (res.ok) {
+          await writeJson(res);
+        }
       } else if (res.ok) {
         await writeStdout(Buffer.from(`Refreshed: ${res.path}${NL}`, 'utf8'));
       }
@@ -666,12 +805,8 @@ async function run() {
           'Usage: lavatory <list|read <key>|export <absolute-new-dir>|refresh [--dir <path>] [--json]|anchor <path...>|status|doctor [--json]|capture <enable|disable|list> [--root <abs-dir>]|import-legacy <project> [--apply]> | lavatory init [project|generic|antigravity|claude|codex|dsh] [options] | lavatory init [project] [--write-guide [path]]',
       };
     }
-    if (cmd === 'list' && argv.length !== 1) {
-      throw { ok: false, code: 'USAGE', message: 'Usage: lavatory list' };
-    }
-    if (cmd === 'read' && (argv.length !== 2 || !key)) {
-      throw { ok: false, code: 'USAGE', message: 'Usage: lavatory read <key>' };
-    }
+    const listOptions = cmd === 'list' ? parseListArgs(argv.slice(1)) : null;
+    const readOptions = cmd === 'read' ? parseReadArgs(argv.slice(1)) : null;
     if (cmd === 'export' && (argv.length !== 2 || !key)) {
       throw { ok: false, code: 'USAGE', message: 'Usage: lavatory export <absolute-new-dir>' };
     }
@@ -688,30 +823,64 @@ async function run() {
     }
 
     if (cmd === 'list') {
-      const items = listAll(store).map(stripBody);
-      await writeStdout(Buffer.from(JSON.stringify(items, null, 2) + NL, 'utf8'));
+      const listed = listAll(store, local ? local.root : null);
+      const items = listed.items.map(stripBody);
+      if (listOptions.json) {
+        await writeJson({
+          ok: true,
+          project,
+          total: listed.total,
+          items,
+          archived_count: listed.archived_count,
+          archived_keys: listed.archived_keys,
+        });
+      } else {
+        await writeStdout(Buffer.from(JSON.stringify(items, null, 2) + NL, 'utf8'));
+      }
     } else if (cmd === 'read') {
-      const res = store.doc_read({ key });
+      const readKey = readOptions.key;
+      const res = readDocWithFreshness(
+        store,
+        readOptions.version === undefined
+          ? { key: readKey }
+          : { key: readKey, version: readOptions.version },
+        { projectRoot: local ? local.root : null },
+      );
       if (!res || res.ok !== true) {
         throw res || { ok: false, code: 'NOT_FOUND' };
       }
-      const body = res.doc && res.doc.body;
-      if (typeof body !== 'string') {
-        throw { ok: false, code: 'INVALID_DOCUMENT' };
+      if (readOptions.json) {
+        await writeJson({
+          ok: true,
+          project,
+          doc: res.doc,
+          freshness: res.freshness,
+        });
+      } else {
+        const body = res.doc && res.doc.body;
+        if (typeof body !== 'string') {
+          throw { ok: false, code: 'INVALID_DOCUMENT' };
+        }
+        await writeStdout(Buffer.from(body, 'utf8'));
       }
-      await writeStdout(Buffer.from(body, 'utf8'));
     } else {
       cmdExport(store, project, targetDir);
     }
   } catch (error) {
-    process.stderr.write(formatError(error) + NL);
+    if (jsonErrorMode) {
+      await writeJson(errorEnvelope(error));
+    } else {
+      process.stderr.write(formatError(error) + NL);
+    }
     exitCode = 1;
   } finally {
     if (store) {
       try {
         store.close();
       } catch (error) {
-        process.stderr.write(formatError(error) + NL);
+        if (!jsonErrorMode) {
+          process.stderr.write(formatError(error) + NL);
+        }
         exitCode = 1;
       }
     }

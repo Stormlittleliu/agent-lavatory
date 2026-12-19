@@ -117,7 +117,7 @@ test('portable MCP configs for Antigravity, Claude Code, and Codex use zero-conf
     mcpServers: {
       'mcp-agent-lavatory': {
         command: 'npx',
-        args: ['-y', 'mcp-agent-lavatory'],
+        args: ['-y', 'agent-lavatory'],
         env: {
           LAVATORY_HISTORY: '1',
         },
@@ -141,12 +141,12 @@ test('host manifests across Antigravity, Claude Code, Codex, and DSH are valid a
     assert.equal(allowedAgKeys.has(key), true, `Forbidden key in Antigravity plugin.json: ${key}`);
   }
   assert.deepEqual(agPlugin, agTemplate);
-  assert.equal(agPlugin.version, '0.8.1');
+  assert.equal(agPlugin.version, '0.1.0');
   assert.equal(fs.existsSync(path.join(REPO_ROOT, agPlugin.logo)), true);
 
   const claudePlugin = readRepoJson('.claude-plugin/plugin.json');
   assert.equal(claudePlugin.name, 'mcp-agent-lavatory');
-  assert.equal(claudePlugin.version, '0.8.1');
+  assert.equal(claudePlugin.version, '0.1.0');
   assert.equal(typeof claudePlugin.description, 'string');
   assert.equal(claudePlugin.author?.name, 'Stormlittleliu');
   assert.equal(claudePlugin.license, 'MIT');
@@ -167,7 +167,7 @@ test('host manifests across Antigravity, Claude Code, Codex, and DSH are valid a
 
   const codexPlugin = readRepoJson('.codex-plugin/plugin.json');
   assert.equal(codexPlugin.name, 'mcp-agent-lavatory');
-  assert.equal(codexPlugin.version, '0.8.1');
+  assert.equal(codexPlugin.version, '0.1.0');
   assert.equal(codexPlugin.skills, './skills/');
   assert.equal(codexPlugin.mcpServers, './.mcp.json');
   assert.equal(fs.existsSync(path.join(REPO_ROOT, codexPlugin.skills)), true);
@@ -190,11 +190,11 @@ test('host manifests across Antigravity, Claude Code, Codex, and DSH are valid a
   });
 
   const dshPatch = readRepoFile('dsh-bundle.patch.yml');
-  assert.match(dshPatch, /name:\s*mcp-agent-lavatory\/dsh-plugin/);
+  assert.match(dshPatch, /name:\s*agent-lavatory\/dsh-plugin/);
   assert.match(dshPatch, /name:\s*'@deepseek-ai\/dsh-mcp-client'/);
   assert.match(dshPatch, /command:\s*npx/);
   assert.match(dshPatch, /-\s*'-y'/);
-  assert.match(dshPatch, /-\s*mcp-agent-lavatory/);
+  assert.match(dshPatch, /-\s*agent-lavatory/);
   assert.match(dshPatch, /LAVATORY_HISTORY:\s*'1'/);
   assert.match(dshPatch, /failOnStartupError:\s*false/);
 });

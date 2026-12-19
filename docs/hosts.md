@@ -8,10 +8,10 @@
 
 | 宿主 | Core 5-tool MCP（通用 stdio） | 插件安装（本地加载 vs 远程 marketplace） | 可选 R1 捕获 / R2 历史（Opt-in） | 单项目显式生成器 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Antigravity** | 支持：`mcp_config.json` -> `npx -y mcp-agent-lavatory` | 本地链接/复制仓库至 `.gemini/config/plugins/mcp-agent-lavatory`（Windows 已验证） | R1：`hooks.json` -> `antigravity-residue-hook.mjs`；R2：`LAVATORY_HISTORY=1`；默认关闭 | `lavatory init antigravity <proj> <out>` |
-| **Claude Code** | 支持：`.mcp.json` -> `npx -y mcp-agent-lavatory` | 本地 `claude --plugin-dir <repo>`（Windows 已验证）；远程 `/plugin install mcp-agent-lavatory --marketplace Stormlittleliu/mcp-agent-lavatory`（**未验证**） | R1：`hooks/hooks.json` -> `claude-residue-hook.mjs`；R2：`LAVATORY_HISTORY=1`；默认关闭 | `lavatory init claude <proj> <out>` |
-| **Codex** | 支持：`.mcp.json` | 本地 `codex plugin marketplace add <repo>` + `codex plugin add mcp-agent-lavatory`（宿主命令未单独验证） | R1：需合并到用户级 `~/.codex/hooks.json` 并指向标准 `codex-residue-hook.mjs`；R2：`LAVATORY_HISTORY=1`；默认关闭 | `lavatory init codex <proj> <out>` / `lavatory init codex [--node] [--repo]` |
-| **DSH** | 支持：`dsh-bundle.patch.yml` | `dsh plugin --profile <name> add mcp-agent-lavatory`（宿主命令未单独验证） | R1：`dsh-residue-observer/`（Cordis `session/event` observer）；R2：`LAVATORY_HISTORY=1`；默认关闭 | `lavatory init dsh <proj> <out>` |
+| **Antigravity** | 支持：`mcp_config.json` -> `npx -y agent-lavatory` | 本地链接/复制仓库至 `.gemini/config/plugins/mcp-agent-lavatory`（Windows 已验证） | R1：`hooks.json` -> `antigravity-residue-hook.mjs`；R2：`LAVATORY_HISTORY=1`；默认关闭 | `lavatory init antigravity <proj> <out>` |
+| **Claude Code** | 支持：`.mcp.json` -> `npx -y agent-lavatory` | 本地 `claude --plugin-dir <repo>`（Windows 已验证）；远程 `/plugin install mcp-agent-lavatory --marketplace Stormlittleliu/mcp-agent-lavatory`（**未验证**） | R1：`hooks/hooks.json` -> `claude-residue-hook.mjs`；R2：`LAVATORY_HISTORY=1`；默认关闭 | `lavatory init claude <proj> <out>` |
+| **Codex** | 支持：`.mcp.json` | 本地 `codex plugin marketplace add <repo>` + `codex plugin add agent-lavatory`（宿主命令未单独验证） | R1：需合并到用户级 `~/.codex/hooks.json` 并指向标准 `codex-residue-hook.mjs`；R2：`LAVATORY_HISTORY=1`；默认关闭 | `lavatory init codex <proj> <out>` / `lavatory init codex [--node] [--repo]` |
+| **DSH** | 支持：`dsh-bundle.patch.yml` | `dsh plugin --profile <name> add agent-lavatory`（宿主命令未单独验证） | R1：`dsh-residue-observer/`（Cordis `session/event` observer）；R2：`LAVATORY_HISTORY=1`；默认关闭 | `lavatory init dsh <proj> <out>` |
 
 > 通用纯 MCP 宿主：执行 `lavatory init generic --npx [--enable-history]` 生成标准 `mcpServers` JSON 片段；或使用显式绝对路径模式 `lavatory init generic` 配合 `LAVATORY_ROOT=<abs-path>`。
 

@@ -1,6 +1,6 @@
 - insert:
     - id: mcp-agent-lavatory
-      name: mcp-agent-lavatory/dsh-plugin
+      name: agent-lavatory/dsh-plugin
       config: {}
     - id: mcp-agent-lavatory-mcp
       name: '@deepseek-ai/dsh-mcp-client'
@@ -10,7 +10,7 @@
         command: npx
         args:
           - '-y'
-          - mcp-agent-lavatory
+          - agent-lavatory
         env:
           LAVATORY_HISTORY: '1'
         failOnStartupError: false

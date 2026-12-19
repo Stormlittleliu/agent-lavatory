@@ -196,7 +196,7 @@ function resolveGuideTarget(rootDir, explicitPath) {
   return { path: fallback, exists: lstatGuidePath(fallback) !== null };
 }
 
-export function writeEntrypointGuide(root, explicitPath) {
+export function preflightEntrypointGuide(root, explicitPath) {
   const rootDir = path.resolve(root);
   const target = resolveGuideTarget(rootDir, explicitPath);
   const existing = target.exists ? fs.readFileSync(target.path, 'utf8') : '';
@@ -204,36 +204,58 @@ export function writeEntrypointGuide(root, explicitPath) {
   const endIndex = existing.indexOf(GUIDE_END_MARKER);
   const block = formatGuideBlock();
 
+  if (startIndex !== -1 || endIndex !== -1) {
+    if (startIndex === -1 || endIndex === -1) {
+      throw guideMarkerError('Guide markers must appear as a complete pair');
+    }
+    if (
+      startIndex !== existing.lastIndexOf(GUIDE_START_MARKER) ||
+      endIndex !== existing.lastIndexOf(GUIDE_END_MARKER) ||
+      endIndex < startIndex
+    ) {
+      throw guideMarkerError('Guide markers are duplicated or reversed');
+    }
+  }
+
+  return {
+    path: target.path,
+    exists: target.exists,
+    existing,
+    startIndex,
+    endIndex,
+    block,
+  };
+}
+
+export function writeEntrypointGuide(root, explicitPath) {
+  const preflight = preflightEntrypointGuide(root, explicitPath);
+  const targetPath = preflight.path;
+  const targetExists = preflight.exists;
+  const existing = preflight.existing;
+  const startIndex = preflight.startIndex;
+  const endIndex = preflight.endIndex;
+  const block = preflight.block;
+
   if (startIndex === -1 && endIndex === -1) {
     let next;
-    if (!target.exists || existing.length === 0) {
+    if (!targetExists || existing.length === 0) {
       next = block + '\n';
     } else {
       const separator = existing.endsWith('\n') ? '\n' : '\n\n';
       next = existing + separator + block + '\n';
     }
-    fs.writeFileSync(target.path, next, 'utf8');
-    return { path: target.path, created: !target.exists, updated: target.exists };
-  }
-  if (startIndex === -1 || endIndex === -1) {
-    throw guideMarkerError('Guide markers must appear as a complete pair');
-  }
-  if (
-    startIndex !== existing.lastIndexOf(GUIDE_START_MARKER) ||
-    endIndex !== existing.lastIndexOf(GUIDE_END_MARKER) ||
-    endIndex < startIndex
-  ) {
-    throw guideMarkerError('Guide markers are duplicated or reversed');
+    fs.writeFileSync(targetPath, next, 'utf8');
+    return { path: targetPath, created: !targetExists, updated: targetExists };
   }
   const next =
     existing.slice(0, startIndex) +
     block +
     existing.slice(endIndex + GUIDE_END_MARKER.length);
   if (next === existing) {
-    return { path: target.path, created: false, updated: false };
+    return { path: targetPath, created: false, updated: false };
   }
-  fs.writeFileSync(target.path, next, 'utf8');
-  return { path: target.path, created: false, updated: true };
+  fs.writeFileSync(targetPath, next, 'utf8');
+  return { path: targetPath, created: false, updated: true };
 }
 
 function parseFlags(args, { booleanFlags, valueFlags }) {
@@ -341,7 +363,7 @@ function runGeneric(rest, { execPath, packageRoot, stdout, stderr }) {
     const serverConfig = useNpx
       ? {
           command: 'npx',
-          args: ['-y', 'mcp-agent-lavatory'],
+          args: ['-y', 'agent-lavatory'],
         }
       : {
           command: execPath,

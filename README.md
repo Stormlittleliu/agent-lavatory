@@ -1,4 +1,4 @@
-# mcp-agent-lavatory
+# agent-lavatory (`mcp-agent-lavatory`)
 
 本地项目伴生文档与可选机械会话残差证据 MCP 服务：按项目保存、更新、检索和归档 Markdown 文档，并让项目持有独立于宿主生命周期的工作轨迹副本。基于 **Node.js `>= 24`**（内置 `node:sqlite`，**零原生编译依赖、零外部 API Key**）与 ESM，仅依赖 `@modelcontextprotocol/sdk` 与 `zod`。
 
@@ -8,11 +8,11 @@
 
 ## 分段启用、非侵入与纯 MCP 保底降级
 
-`mcp-agent-lavatory` 按**四层渐进能力**设计，保证**不启用侵入式 Hook 也能完整运转**：
+`agent-lavatory` 按**四层渐进能力**设计，保证**不启用侵入式 Hook 也能完整运转**：
 
 | 能力层 | 开启方式 | 能力范围 | 侵入性与降级表现 |
 | :--- | :--- | :--- | :--- |
-| **基础层（默认 / 纯 MCP 保底）** | 仅配置 `npx -y mcp-agent-lavatory`（或 `launcher.mjs`） | 5 个 `doc_*` 工具 + `doc_list` 章节与归档投影 + 锚点新鲜度校验 + MCP `roots/list` + 4 个工作流 Prompts | **零侵入**。无需 Hook、观测器或 API Key；任意 Stdio MCP 宿主可直接运行 |
+| **基础层（默认 / 纯 MCP 保底）** | 仅配置 `npx -y agent-lavatory`（或 `launcher.mjs`） | 5 个 `doc_*` 工具 + `doc_list` 章节与归档投影 + 锚点新鲜度校验 + MCP `roots/list` + 4 个工作流 Prompts | **零侵入**。无需 Hook、观测器或 API Key；任意 Stdio MCP 宿主可直接运行 |
 | **R1 自动残差捕获（推荐开启，Opt-in）** | `lavatory init` + `lavatory capture enable`（或宿主启用 `LAVATORY_CAPTURE_PROJECTS`） | 将允许项目的会话动作机械、脱敏、只追加写入 `residue.sqlite`（并双写至 `.lavatory/local/residue.sqlite`） | **默认关闭**。不开启不影响基础层，Agent 通过 `lavatory_handoff` 等手动维护记录 |
 | **R2 只读历史与证据校验（可选）** | 设置 `LAVATORY_HISTORY=1` | 4 个只读 `history_*` 工具、`lavatory-history` CLI 与 `doc_read` 的 `lavatory://` 引用核验 | **默认关闭**。不改动任何数据库，历史文本强制作为不可信证据 |
 | **R3 语义整理（宿主会话 / Subagent）** | 由宿主主会话或 Subagent 调度（支持 `lavatory_r3_curate`） | 梳理文档过期、补充证据引用与汇总上下文 | **零常驻后端模型**，由当前会话模型按需执行 |
@@ -24,13 +24,13 @@
 ### 1. 作为纯 MCP 服务运行（零安装）
 
 ```bash
-npx -y mcp-agent-lavatory
+npx -y agent-lavatory
 ```
 
-或全局安装获取 CLI 工具（`mcp-agent-lavatory`、`lavatory`、`lavatory-history`、`lavatory-residue`）：
+或全局安装获取 CLI 工具（`agent-lavatory`、`mcp-agent-lavatory`、`lavatory`、`lavatory-history`、`lavatory-residue`）：
 
 ```bash
-npm install -g mcp-agent-lavatory
+npm install -g agent-lavatory
 ```
 
 ### 2. 为仓库开启透明的 `.lavatory/` 本地项目记忆
@@ -49,7 +49,7 @@ lavatory doctor --json
 - **Antigravity**：链接或复制本仓库至 `%USERPROFILE%\.gemini\config\plugins\mcp-agent-lavatory`（macOS/Linux：`~/.gemini/config/plugins/mcp-agent-lavatory`）。
 - **Claude Code**：`claude --plugin-dir /path/to/mcp-agent-lavatory` 或 `/plugin install mcp-agent-lavatory --marketplace Stormlittleliu/mcp-agent-lavatory`。
 - **Codex**：`codex plugin marketplace add /path/to/mcp-agent-lavatory` 后执行 `codex plugin add mcp-agent-lavatory`（R1 hooks 需另行参考 `docs/hosts.md` 安装到 `~/.codex/hooks.json`）。
-- **DSH**：`dsh plugin --profile <name> add mcp-agent-lavatory`。
+- **DSH**：`dsh plugin --profile <name> add agent-lavatory`。
 
 详细多宿主说明与单项目隔离生成器（`lavatory init <host>`）见 [docs/hosts.md](docs/hosts.md)。
 
@@ -69,7 +69,7 @@ lavatory doctor --json
 
 | 层级 | 状态 | 说明 |
 | :--- | :--- | :--- |
-| **Core 5-tool MCP** | **Verified** | 零 Hook、通用 stdio；仅配置 `npx -y mcp-agent-lavatory` 或 `launcher.mjs` 即可使用 5 个 `doc_*` 工具。 |
+| **Core 5-tool MCP** | **Verified** | 零 Hook、通用 stdio；仅配置 `npx -y agent-lavatory` 或 `launcher.mjs` 即可使用 5 个 `doc_*` 工具。 |
 | **No-Plugin Fallback** | **Verified** | 本地 MCP 写入自动刷新 `.lavatory/HANDOFF.md`；支持 `lavatory refresh` 与可选的 `lavatory init --write-guide [path]` 入口指引。 |
 | **Optional R1 Capture / R2 History** | **Opt-in（按宿主）** | 需显式开启 `lavatory capture enable`（R1）与 `LAVATORY_HISTORY=1`（R2）。真实 `/compact` 恢复与远程 marketplace 安装在本构建**未验证（Unverified）**。 |
 

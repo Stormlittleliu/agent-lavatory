@@ -9,7 +9,9 @@ import { patchDocument } from '../core/patch.mjs';
 import { refreshHandoffView } from '../core/handoff-view.mjs';
 import { preferredEnvValue, resolveDefaultDataDir } from '../core/project.mjs';
 import { resolveLocalProject } from '../core/local-project.mjs';
-import { computeFileAnchor, evaluateFreshness } from '../core/freshness.mjs';
+import { computeFileAnchor } from '../core/freshness.mjs';
+import { listDocsWithFreshness, readDocWithFreshness } from '../core/queries.mjs';
+import { PACKAGE_VERSION } from '../core/version.mjs';
 import { resolveEvidence } from '../history/history-evidence.mjs';
 import { registerLavatoryPrompts } from './prompts-mcp.mjs';
 import { buildServerInstructions, IDENTIFIER_PATTERN, registerDocumentTools } from './tools.mjs';
@@ -27,7 +29,7 @@ const BUSINESS_ERROR_CODES = new Set([
   'ANCHOR_PATH_INVALID',
 ]);
 const HISTORY_ENABLED = process.env.LAVATORY_HISTORY === '1';
-const SERVER_VERSION = '0.8.1';
+const SERVER_VERSION = PACKAGE_VERSION;
 
 function failStartup(message) {
   console.error('mcp-agent-lavatory: ' + message);
@@ -436,25 +438,24 @@ async function invoke(method, args) {
           if (anchorError) {
             result = toToolResult(anchorError);
           } else {
-            const outcome = normalizeOutcome(selectedStore[method](storeArgs));
+            let outcome;
+            if (method === 'doc_list') {
+              const root = roots.resolveWorkspaceRoot(selectedProject);
+              outcome = normalizeOutcome(
+                listDocsWithFreshness(selectedStore, storeArgs, { projectRoot: root }),
+              );
+            } else if (method === 'doc_read') {
+              const root = roots.resolveWorkspaceRoot(selectedProject);
+              outcome = normalizeOutcome(
+                readDocWithFreshness(selectedStore, storeArgs, { projectRoot: root }),
+              );
+            } else {
+              outcome = normalizeOutcome(selectedStore[method](storeArgs));
+            }
             if (outcome.ok === true) {
               const successPayload = { ...outcome, project: selectedProject };
               if (method === 'doc_list') {
-                const root = roots.resolveWorkspaceRoot(selectedProject);
-                const items = Array.isArray(outcome.items) ? outcome.items : [];
-                successPayload.items = items.map((item) => {
-                  const { anchors, ...rest } = item;
-                  return {
-                    ...rest,
-                    polarity: item.polarity ?? null,
-                    freshness_status: evaluateFreshness(anchors, { root }).status,
-                  };
-                });
                 successPayload.projects = roots.getAllowedProjects();
-              }
-              if (method === 'doc_read') {
-                const root = roots.resolveWorkspaceRoot(selectedProject);
-                successPayload.freshness = evaluateFreshness(outcome.doc?.anchors, { root });
               }
               if (
                 method === 'doc_read' &&

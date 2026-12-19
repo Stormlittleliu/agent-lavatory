@@ -3,6 +3,7 @@ import { lstatSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { evaluateFreshness } from './freshness.mjs';
 import { extractHeadings, summarize } from './store.mjs';
+import { PACKAGE_VERSION } from './version.mjs';
 
 const HANDOFF_BANNER =
   'READ-ONLY DERIVED SNAPSHOT — authoritative source is .lavatory/local/docs.sqlite; offline readers cannot verify live freshness; DO NOT reverse-import.';
@@ -39,6 +40,77 @@ function clipExcerpt(text, maxContentCodePoints) {
     chars.push(character);
   }
   return { text: chars.join(''), truncated: false };
+}
+
+function stripLeadingH1(body) {
+  if (typeof body !== 'string') {
+    return '';
+  }
+  const match = /^\s*#\s+([^\r\n]+)\r?\n+([\s\S]+)$/.exec(body);
+  if (match && match[2].trim().length > 0) {
+    return match[2];
+  }
+  return body;
+}
+
+function findH2HeadingCodePointOffsets(body) {
+  const offsets = [];
+  let fenceChar = null;
+  let fenceLen = 0;
+  let codePointOffset = 0;
+  const lines = body.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i];
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    const trimmed = line.trim();
+    const fenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const ch = marker[0];
+      const len = marker.length;
+      if (fenceChar === null) {
+        fenceChar = ch;
+        fenceLen = len;
+      } else if (ch === fenceChar && len >= fenceLen && fenceMatch[2].trim() === '') {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+    } else if (fenceChar === null && /^##\s+/.test(trimmed)) {
+      offsets.push(codePointOffset);
+    }
+    codePointOffset += Array.from(rawLine).length + (i < lines.length - 1 ? 1 : 0);
+  }
+  return offsets;
+}
+
+function splitLongExcerpt(body, maxForDoc) {
+  const chars = Array.from(body);
+  if (chars.length <= maxForDoc) {
+    return null;
+  }
+  const headingOffsets = findH2HeadingCodePointOffsets(body);
+  if (headingOffsets.length < 2) {
+    return null;
+  }
+  const separator = '\n…\n';
+  const separatorLength = 3;
+  const available = maxForDoc - separatorLength;
+  if (available <= 1) {
+    return null;
+  }
+  const lastHeading = headingOffsets[headingOffsets.length - 1];
+  const headBudget = Math.floor(available * 0.4);
+  const tailBudget = available - headBudget;
+  if (headBudget <= 0 || tailBudget <= 0) {
+    return null;
+  }
+  const tailEnd = Math.min(chars.length, lastHeading + tailBudget);
+  if (tailEnd <= lastHeading) {
+    return null;
+  }
+  const head = chars.slice(0, headBudget).join('');
+  const tail = chars.slice(lastHeading, tailEnd).join('');
+  return head + separator + tail;
 }
 
 function fenceFor(text) {
@@ -79,9 +151,19 @@ export function renderHandoffView({ project, projectRoot, docs, generatedAt, ver
       ? generatedAt
       : new Date().toISOString();
   const viewVersion =
-    typeof version === 'string' && version.length > 0 ? version : '0.8.1';
+    typeof version === 'string' && version.length > 0 ? version : PACKAGE_VERSION;
   const projectLabel =
     typeof project === 'string' && project.length > 0 ? project : 'unknown';
+
+  const docFreshness = new Map();
+  for (const doc of sortedDocs) {
+    docFreshness.set(doc, evaluateFreshness(doc.anchors, { root: projectRoot }).status);
+  }
+  const flaggedDocs = sortedDocs.filter((doc) => {
+    const freshnessStatus = docFreshness.get(doc);
+    const polarity = doc.polarity ?? null;
+    return freshnessStatus === 'stale' || polarity === 'negative';
+  });
 
   const lines = [
     '# Lavatory Handoff View',
@@ -92,9 +174,25 @@ export function renderHandoffView({ project, projectRoot, docs, generatedAt, ver
     '',
     HANDOFF_BANNER,
     '',
-    '## Active Documents Index',
-    '',
   ];
+
+  if (flaggedDocs.length > 0) {
+    lines.push('## Risk & Freshness Alerts', '');
+    for (const doc of flaggedDocs) {
+      const freshnessStatus = docFreshness.get(doc);
+      const polarity = doc.polarity ?? 'none';
+      const recheck =
+        typeof doc.recheck === 'string' && doc.recheck.length > 0
+          ? `; recheck: ${escapeCell(doc.recheck)}`
+          : '';
+      lines.push(
+        `- ${escapeCell(`${doc.key}@${doc.version}`)} — polarity: ${escapeCell(polarity)}; freshness_status: ${escapeCell(freshnessStatus)}${recheck}`,
+      );
+    }
+    lines.push('');
+  }
+
+  lines.push('## Active Documents Index', '');
 
   if (sortedDocs.length === 0) {
     lines.push('_No active documents._');
@@ -106,9 +204,9 @@ export function renderHandoffView({ project, projectRoot, docs, generatedAt, ver
     for (const doc of sortedDocs) {
       const body = typeof doc.body === 'string' ? doc.body : '';
       const title = typeof doc.title === 'string' ? doc.title : '';
-      const summary = summarize(body, title);
+      const summary = summarize(stripLeadingH1(body), title);
       const headings = extractHeadings(body);
-      const freshnessStatus = evaluateFreshness(doc.anchors, { root: projectRoot }).status;
+      const freshnessStatus = docFreshness.get(doc);
       const polarity = doc.polarity ?? 'none';
       const scopes =
         Array.isArray(doc.scopes) && doc.scopes.length > 0 ? doc.scopes.join(', ') : 'none';
@@ -140,7 +238,11 @@ export function renderHandoffView({ project, projectRoot, docs, generatedAt, ver
       }
       const body = typeof doc.body === 'string' ? doc.body : '';
       let maxForDoc = Math.min(EXCERPT_MAX_CODE_POINTS, remainingBudget);
-      let clipped = clipExcerpt(body, maxForDoc);
+      const split = splitLongExcerpt(body, maxForDoc);
+      let clipped =
+        split !== null
+          ? { text: split, truncated: true }
+          : clipExcerpt(body, maxForDoc);
       let cost = Array.from(clipped.text).length;
       if (clipped.truncated && cost > remainingBudget) {
         maxForDoc -= cost - remainingBudget;
@@ -188,7 +290,7 @@ export function refreshHandoffView(options = {}) {
       projectRoot,
       project,
       store,
-      version = '0.8.1',
+      version = PACKAGE_VERSION,
     } = options && typeof options === 'object' ? options : {};
     if (typeof projectRoot !== 'string' || projectRoot.length === 0) {
       throw new Error('projectRoot is required');
