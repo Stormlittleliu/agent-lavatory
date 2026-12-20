@@ -1,0 +1,150 @@
+name: CI
+
+# S5 CI skeleton for agent-lavatory@0.1.1.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+        # package.json declares engines.node >=24, and the code imports
+        # node:sqlite (DatabaseSync), which requires Node 24+. Node 24 is the
+        # current stable line compatible with engines.node.
+        node-version:
+          - "24"
+        include:
+          # Floating current stable Node compatibility check.
+          - os: ubuntu-latest
+            node-version: "current"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check host assets are in sync
+        run: node scripts/sync-host-assets.mjs --check
+
+      - name: Run tests
+        run: npm test
+
+      - name: Verify package contents
+        run: npm pack --dry-run
+
+  pack-clean-install:
+    name: Pack and clean install (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+        # Node 24 matches engines.node >=24 and the node:sqlite requirement.
+        node-version:
+          - "24"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Pack, install into clean temp prefix, and smoke-test CLI
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tarball="$(npm pack --silent | tail -n 1)"
+          tarball_path="$PWD/$tarball"
+          prefix="$(mktemp -d "${RUNNER_TEMP:-/tmp}/lavatory-clean-install-XXXXXX")"
+          cleanup() {
+            rm -rf "$prefix" "$tarball_path"
+          }
+          trap cleanup EXIT
+
+          npm install --prefix "$prefix" --no-audit --no-fund "$tarball_path"
+          export PATH="$prefix/node_modules/.bin:$PATH"
+
+          if tar -tzf "$tarball_path" | grep -Eq '(^|/)\.lavatory(/|$)'; then
+            echo "Tarball must not contain .lavatory/" >&2
+            exit 1
+          fi
+
+          mkdir -p "$prefix/workdir"
+          cd "$prefix/workdir"
+          lavatory --version
+          lavatory doctor --json
+
+      - name: Pack, install into clean temp prefix, and smoke-test CLI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tarball = (npm pack --silent | Select-Object -Last 1).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $tarball) {
+            throw 'npm pack failed'
+          }
+          $tarballPath = Join-Path (Get-Location) $tarball
+          $prefix = Join-Path $env:RUNNER_TEMP ("lavatory-clean-install-" + [guid]::NewGuid().ToString('N'))
+
+          try {
+            New-Item -ItemType Directory -Path $prefix -Force | Out-Null
+            npm install --prefix $prefix --no-audit --no-fund $tarballPath
+            if ($LASTEXITCODE -ne 0) {
+              throw 'npm install into clean prefix failed'
+            }
+
+            $entries = tar -tzf $tarballPath
+            if ($LASTEXITCODE -ne 0) {
+              throw 'failed to list tarball contents'
+            }
+            if ($entries -match '(^|/)\.lavatory(/|$)') {
+              throw 'Tarball must not contain .lavatory/'
+            }
+
+            $env:PATH = (Join-Path $prefix 'node_modules\.bin') + ';' + $env:PATH
+            $workDir = Join-Path $prefix 'workdir'
+            New-Item -ItemType Directory -Path $workDir -Force | Out-Null
+            Push-Location $workDir
+            try {
+              lavatory --version
+              if ($LASTEXITCODE -ne 0) {
+                throw 'lavatory --version failed'
+              }
+              lavatory doctor --json
+              if ($LASTEXITCODE -ne 0) {
+                throw 'lavatory doctor --json failed'
+              }
+            } finally {
+              Pop-Location
+            }
+          } finally {
+            Remove-Item -Recurse -Force $prefix -ErrorAction SilentlyContinue
+            Remove-Item -Force $tarballPath -ErrorAction SilentlyContinue
+          }

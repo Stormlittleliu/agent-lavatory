@@ -1,6 +1,6 @@
 {
   "name": "agent-lavatory",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local project companion document MCP server with optional deterministic session residue capture and read-only history evidence for Coding Agents.",
   "license": "MIT",
   "keywords": [
@@ -67,6 +67,10 @@
     "antigravity",
     "dsh-residue-observer",
     "README.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "PRIVACY.md",
+    "CONTRIBUTING.md",
     "history-public.mjs",
     "history-project.mjs",
     "history-query.mjs",

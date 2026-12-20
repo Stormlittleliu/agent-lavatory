@@ -12,10 +12,13 @@ import { resolveLocalProject } from '../core/local-project.mjs';
 import { computeFileAnchor } from '../core/freshness.mjs';
 import { listDocsWithFreshness, readDocWithFreshness } from '../core/queries.mjs';
 import { PACKAGE_VERSION } from '../core/version.mjs';
+import { emitDiagnosticEvent } from '../core/diagnostics.mjs';
 import { resolveEvidence } from '../history/history-evidence.mjs';
 import { registerLavatoryPrompts } from './prompts-mcp.mjs';
 import { buildServerInstructions, IDENTIFIER_PATTERN, registerDocumentTools } from './tools.mjs';
 import { createRootsController, findProjectRoot, isInside, realpathAllowMissing } from './roots.mjs';
+
+const DIAGNOSTIC_METHODS = new Set(['doc_save', 'doc_patch', 'doc_archive', 'doc_read', 'doc_list']);
 
 const BUSINESS_ERROR_CODES = new Set([
   'NOT_FOUND',
@@ -398,9 +401,33 @@ function maybeRefreshHandoff(selectedProject, selectedStore) {
   };
 }
 
+function emitAllowlistDiagnostic(method, status, code, durationMs, dataDir) {
+  try {
+    if (!DIAGNOSTIC_METHODS.has(method)) return;
+    if (!roots.isLocalBound()) return;
+    emitDiagnosticEvent({
+      dataDir,
+      component: 'mcp',
+      op: method,
+      status,
+      code,
+      durationMs,
+    });
+  } catch {
+    // Diagnostics must never affect protocol output or tool behavior.
+  }
+}
+
 async function invoke(method, args) {
   await roots.waitForRoots();
   roots.markDynamicRootsSynced();
+  const diagStart = Date.now();
+  let currentDataDir = null;
+  try {
+    currentDataDir = roots.getDataDir();
+  } catch {
+    currentDataDir = null;
+  }
   const startedAt = process.hrtime.bigint();
   const inputBytes = byteLengthOfJson(args);
   let result;
@@ -487,21 +514,27 @@ async function invoke(method, args) {
     }
   } catch {
     recordTrace(method, 'error', startedAt, inputBytes, 0);
+    emitAllowlistDiagnostic(method, 'error', 'INTERNAL_ERROR', Date.now() - diagStart, currentDataDir);
     throw new Error('Unexpected internal error');
   }
 
   const outputText = result?.content?.[0]?.text;
   const outputBytes = typeof outputText === 'string' ? Buffer.byteLength(outputText, 'utf8') : 0;
   let status = 'error';
+  let code = 'INTERNAL_ERROR';
   try {
     const payload = JSON.parse(outputText);
     if (payload && payload.ok === true) {
       status = 'ok';
+      code = 'OK';
+    } else if (payload && typeof payload.code === 'string' && payload.code.length > 0) {
+      code = payload.code;
     }
   } catch {
     // Keep error status for malformed output.
   }
   recordTrace(method, status, startedAt, inputBytes, outputBytes);
+  emitAllowlistDiagnostic(method, status, code, Date.now() - diagStart, currentDataDir);
   return result;
 }
 

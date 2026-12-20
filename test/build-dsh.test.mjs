@@ -120,7 +120,7 @@ test('generates a single-project bundle with the expected patch and template fil
   }
   const copiedPackage = JSON.parse(await readFile(path.join(outDir, 'package.json'), 'utf8'));
   assert.equal(copiedPackage.name, '@local/mcp-agent-lavatory');
-  assert.equal(copiedPackage.version, '0.1.0');
+  assert.equal(copiedPackage.version, '0.1.1');
   assert.equal(copiedPackage.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(
     JSON.stringify(copiedPackage.files),
@@ -129,7 +129,7 @@ test('generates a single-project bundle with the expected patch and template fil
   const observerPkg = JSON.parse(
     await readFile(path.join(REPO_ROOT, 'dsh-residue-observer', 'package.json'), 'utf8'),
   );
-  assert.equal(observerPkg.version, '0.1.0');
+  assert.equal(observerPkg.version, '0.1.1');
   assert.equal(await readFile(path.join(TEMPLATE_DIR, 'cordis.patch.yml'), 'utf8'), '[]\n');
 });
 

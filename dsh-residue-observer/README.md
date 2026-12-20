@@ -1,4 +1,4 @@
-# DSH residue observer (v0.1.0)
+# DSH residue observer (v0.1.1)
 
 `@local/dsh-residue-observer` is a passive DSH/Cordis plugin that subscribes to
 `session/event` and appends deterministic residue records to Lavatory's separate
@@ -69,7 +69,7 @@ the DSH session path.
 
 ## Packaging note
 
-For v0.1.0 this package is linked from the Lavatory repository because `index.js`
+For v0.1.1 this package is linked from the Lavatory repository because `index.js`
 imports `../residue.mjs`, `../project.mjs`, `../history-public.mjs`, and
 `../local-capture.mjs` from the repository root. Do not copy this directory away
 from the checkout. Running `build-dsh.mjs ... --enable-capture` emits the

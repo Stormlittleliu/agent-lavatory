@@ -1,6 +1,6 @@
 ![Agent 通过 MCP 工具读写本地项目文档数据库](preview.svg)
 
-## 单项目 profile bundle（v0.1.0）
+## 单项目 profile bundle（v0.1.1）
 
 源码 `dsh/` 模板不是可直接安装的 bundle；其 `dsh/cordis.patch.yml` 故意为空数组 `[]`。请在包根目录生成实际 bundle：
 

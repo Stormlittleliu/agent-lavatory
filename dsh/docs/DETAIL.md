@@ -1,6 +1,6 @@
 ![An agent exchanges document operations with the local project document database](preview.svg)
 
-## Generated single-project profile bundle (v0.1.0)
+## Generated single-project profile bundle (v0.1.1)
 
 The source `dsh/` template is not a runnable installation; its `dsh/cordis.patch.yml` is intentionally the empty array `[]`. Generate a concrete bundle from the package root:
 

@@ -17,6 +17,7 @@ const RECHECK_MAX = 500;
 const SUMMARY_MAX_CODE_POINTS = 120;
 const HEADINGS_MAX_COUNT = 12;
 const HEADING_MAX_CODE_POINTS = 80;
+const QUERY_SNIPPET_MAX_CODE_POINTS = 160;
 const ARCHIVED_KEYS_PREVIEW_MAX = 20;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/;
@@ -272,6 +273,81 @@ function truncateCodePoints(text, maxCodePoints) {
     count += 1;
   }
   return out;
+}
+
+function clipQuerySnippet(value, needleLower) {
+  const collapsed = String(value ?? '').replace(/\s+/g, ' ').trim();
+  const chars = Array.from(collapsed);
+  if (chars.length <= QUERY_SNIPPET_MAX_CODE_POINTS) {
+    return collapsed;
+  }
+  const lowerCollapsed = collapsed.toLowerCase();
+  const matchIndex = lowerCollapsed.indexOf(needleLower);
+  let matchCodePointIndex = 0;
+  if (matchIndex > 0) {
+    matchCodePointIndex = Array.from(collapsed.slice(0, matchIndex)).length;
+  }
+  const matchSpan = Math.min(
+    Math.max(1, Array.from(needleLower).length),
+    QUERY_SNIPPET_MAX_CODE_POINTS,
+  );
+  const contentBudget = QUERY_SNIPPET_MAX_CODE_POINTS - 2;
+  let start = matchCodePointIndex - Math.floor(Math.max(0, contentBudget - matchSpan) / 2);
+  if (start < 0) {
+    start = 0;
+  }
+  let end = start + contentBudget;
+  if (end > chars.length) {
+    end = chars.length;
+    start = Math.max(0, end - contentBudget);
+  }
+  let snippet = chars.slice(start, end).join('');
+  if (start > 0) {
+    snippet = `…${snippet}`;
+  }
+  if (end < chars.length) {
+    snippet = `${snippet}…`;
+  }
+  return snippet;
+}
+
+function extractQueryMatch(row, query) {
+  const needle = typeof query === 'string' ? query.trim() : '';
+  if (needle.length === 0) {
+    return null;
+  }
+  const needleLower = needle.toLowerCase();
+  const keyText = typeof row.key === 'string' ? row.key : '';
+  const titleText = typeof row.title === 'string' ? row.title : '';
+  const bodyText = typeof row.body === 'string' ? row.body : '';
+  const keyMatches = keyText.toLowerCase().includes(needleLower);
+  const titleMatches = titleText.toLowerCase().includes(needleLower);
+  const bodyMatches = bodyText.toLowerCase().includes(needleLower);
+  const fields = [];
+  if (keyMatches) {
+    fields.push('key');
+  }
+  if (titleMatches) {
+    fields.push('title');
+  }
+  if (bodyMatches) {
+    fields.push('body');
+  }
+  let snippetSource = bodyText;
+  if (!bodyMatches) {
+    if (titleMatches) {
+      snippetSource = titleText;
+    } else if (keyMatches) {
+      snippetSource = keyText;
+    } else {
+      snippetSource = bodyText || titleText || keyText;
+    }
+  }
+  return {
+    fields,
+    source: `${row.key}@${row.version}`,
+    snippet: clipQuerySnippet(snippetSource, needleLower),
+  };
 }
 
 function normalizeHeadingComparison(text) {
@@ -891,10 +967,21 @@ export function openStore(options = {}) {
       const rows = stmtListFiltered.all(...filterParams, actualLimit, actualOffset);
       const archivedCountRow = stmtArchivedKeysCount.get(project);
       const archivedKeys = stmtArchivedKeys.all(project, ARCHIVED_KEYS_PREVIEW_MAX).map((row) => row.key);
+      const matchQuery = queryText.trim().length > 0 ? queryText : null;
+      const items = rows.map((row) => {
+        const item = toListItem(row);
+        if (matchQuery !== null) {
+          const match = extractQueryMatch(row, matchQuery);
+          if (match !== null) {
+            item.match = match;
+          }
+        }
+        return item;
+      });
       return {
         ok: true,
         total: Number(totalRow.total),
-        items: rows.map(toListItem),
+        items,
         archived_count: Number(archivedCountRow.total),
         archived_keys: archivedKeys,
       };

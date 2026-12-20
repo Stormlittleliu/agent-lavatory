@@ -196,7 +196,7 @@ test('default pure-MCP generation copies template, writes .mcp.json, and omits h
     await readFile(path.join(outDir, '.claude-plugin', 'plugin.json'), 'utf8'),
   );
   assert.equal(pluginJson.name, 'mcp-agent-lavatory');
-  assert.equal(pluginJson.version, '0.1.0');
+  assert.equal(pluginJson.version, '0.1.1');
   for (const key of Object.keys(pluginJson)) {
     assert.equal(ALLOWED_PLUGIN_KEYS.has(key), true, `unexpected plugin.json key: ${key}`);
   }
@@ -272,7 +272,7 @@ test('full options bundle emits hooks and enforces strict multi-workspace captur
     await readFile(path.join(outDir, '.claude-plugin', 'plugin.json'), 'utf8'),
   );
   assert.equal(pluginJson.name, 'custom-lav');
-  assert.equal(pluginJson.version, '0.1.0');
+  assert.equal(pluginJson.version, '0.1.1');
   for (const key of Object.keys(pluginJson)) {
     assert.equal(ALLOWED_PLUGIN_KEYS.has(key), true, `unexpected plugin.json key: ${key}`);
   }

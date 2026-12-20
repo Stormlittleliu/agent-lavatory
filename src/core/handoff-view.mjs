@@ -10,6 +10,7 @@ const HANDOFF_BANNER =
 const EXCERPT_KIND_ORDER = Object.freeze({ handoff: 0, decision: 1 });
 const EXCERPT_MAX_CODE_POINTS = 600;
 const EXCERPT_TOTAL_BUDGET_CODE_POINTS = 6000;
+const ALERT_LINES_MAX = 10;
 const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const RENAME_MAX_RETRIES = 3;
 const RENAME_BACKOFF_MS = 25;
@@ -32,14 +33,17 @@ function clipExcerpt(text, maxContentCodePoints) {
   if (maxContentCodePoints <= 0) {
     return { text: '', truncated: false };
   }
-  const chars = [];
-  for (const character of text) {
-    if (chars.length >= maxContentCodePoints) {
-      return { text: chars.join('') + '…', truncated: true };
-    }
-    chars.push(character);
+  const chars = Array.from(text);
+  if (chars.length <= maxContentCodePoints) {
+    return { text, truncated: false };
   }
-  return { text: chars.join(''), truncated: false };
+  if (maxContentCodePoints === 1) {
+    return { text: '…', truncated: true };
+  }
+  return {
+    text: chars.slice(0, maxContentCodePoints - 1).join('') + '…',
+    truncated: true,
+  };
 }
 
 function stripLeadingH1(body) {
@@ -178,7 +182,8 @@ export function renderHandoffView({ project, projectRoot, docs, generatedAt, ver
 
   if (flaggedDocs.length > 0) {
     lines.push('## Risk & Freshness Alerts', '');
-    for (const doc of flaggedDocs) {
+    const displayedAlerts = flaggedDocs.slice(0, ALERT_LINES_MAX);
+    for (const doc of displayedAlerts) {
       const freshnessStatus = docFreshness.get(doc);
       const polarity = doc.polarity ?? 'none';
       const recheck =
@@ -189,35 +194,14 @@ export function renderHandoffView({ project, projectRoot, docs, generatedAt, ver
         `- ${escapeCell(`${doc.key}@${doc.version}`)} — polarity: ${escapeCell(polarity)}; freshness_status: ${escapeCell(freshnessStatus)}${recheck}`,
       );
     }
+    const remainingAlerts = flaggedDocs.length - displayedAlerts.length;
+    if (remainingAlerts > 0) {
+      lines.push(`- ... (+${remainingAlerts} more alerts)`);
+    }
     lines.push('');
   }
 
-  lines.push('## Active Documents Index', '');
-
-  if (sortedDocs.length === 0) {
-    lines.push('_No active documents._');
-  } else {
-    lines.push(
-      '| key@version | kind | polarity | freshness_status | scopes | summary | headings |',
-      '| --- | --- | --- | --- | --- | --- | --- |',
-    );
-    for (const doc of sortedDocs) {
-      const body = typeof doc.body === 'string' ? doc.body : '';
-      const title = typeof doc.title === 'string' ? doc.title : '';
-      const summary = summarize(stripLeadingH1(body), title);
-      const headings = extractHeadings(body);
-      const freshnessStatus = docFreshness.get(doc);
-      const polarity = doc.polarity ?? 'none';
-      const scopes =
-        Array.isArray(doc.scopes) && doc.scopes.length > 0 ? doc.scopes.join(', ') : 'none';
-      const headingsCell = headings.length > 0 ? headings.join('; ') : 'none';
-      lines.push(
-        `| ${escapeCell(`${doc.key}@${doc.version}`)} | ${escapeCell(doc.kind)} | ${escapeCell(polarity)} | ${escapeCell(freshnessStatus)} | ${escapeCell(scopes)} | ${escapeCell(summary)} | ${escapeCell(headingsCell)} |`,
-      );
-    }
-  }
-
-  lines.push('', '## Active Handoff & Decision Excerpts', '');
+  lines.push('## Active Handoff & Decision Excerpts', '');
 
   const excerptDocs = sortedDocs
     .filter((doc) => doc.kind === 'handoff' || doc.kind === 'decision')
@@ -228,9 +212,9 @@ export function renderHandoffView({ project, projectRoot, docs, generatedAt, ver
       return compareKeys(left, right);
     });
 
-  if (excerptDocs.length === 0) {
-    lines.push('_No active handoff or decision documents._');
-  } else {
+  const excerptLines = [];
+  let shownCount = 0;
+  if (excerptDocs.length > 0) {
     let remainingBudget = EXCERPT_TOTAL_BUDGET_CODE_POINTS;
     for (const doc of excerptDocs) {
       if (remainingBudget <= 0) {
@@ -259,7 +243,7 @@ export function renderHandoffView({ project, projectRoot, docs, generatedAt, ver
           ? ` — ${String(doc.title).replace(/\s+/g, ' ').trim()}`
           : '';
       const fence = fenceFor(excerpt);
-      lines.push(
+      excerptLines.push(
         `### ${doc.key}@${doc.version} (${doc.kind})${title}`,
         '',
         `${fence}text`,
@@ -267,10 +251,51 @@ export function renderHandoffView({ project, projectRoot, docs, generatedAt, ver
         fence,
         '',
       );
+      shownCount += 1;
+    }
+  }
+
+  const omittedCount = excerptDocs.length - shownCount;
+  lines.push(
+    `_Budget: ${EXCERPT_MAX_CODE_POINTS} code points/doc, ${EXCERPT_TOTAL_BUDGET_CODE_POINTS} total; showing ${shownCount} of ${excerptDocs.length} handoff/decision doc(s) (${omittedCount} omitted); expand via \`lavatory read <key>\` or MCP \`doc_read\`._`,
+    '',
+  );
+
+  if (excerptDocs.length === 0) {
+    lines.push('_No active handoff or decision documents._', '');
+  } else {
+    lines.push(...excerptLines);
+  }
+
+  lines.push('## Active Documents Index', '');
+
+  if (sortedDocs.length === 0) {
+    lines.push('_No active documents._');
+  } else {
+    lines.push(
+      `_Showing ${sortedDocs.length} active doc(s)._`,
+      '',
+      '| key@version | kind | polarity | freshness_status | scopes | summary | headings |',
+      '| --- | --- | --- | --- | --- | --- | --- |',
+    );
+    for (const doc of sortedDocs) {
+      const body = typeof doc.body === 'string' ? doc.body : '';
+      const title = typeof doc.title === 'string' ? doc.title : '';
+      const summary = summarize(stripLeadingH1(body), title);
+      const headings = extractHeadings(body);
+      const freshnessStatus = docFreshness.get(doc);
+      const polarity = doc.polarity ?? 'none';
+      const scopes =
+        Array.isArray(doc.scopes) && doc.scopes.length > 0 ? doc.scopes.join(', ') : 'none';
+      const headingsCell = headings.length > 0 ? headings.join('; ') : 'none';
+      lines.push(
+        `| ${escapeCell(`${doc.key}@${doc.version}`)} | ${escapeCell(doc.kind)} | ${escapeCell(polarity)} | ${escapeCell(freshnessStatus)} | ${escapeCell(scopes)} | ${escapeCell(summary)} | ${escapeCell(headingsCell)} |`,
+      );
     }
   }
 
   lines.push(
+    '',
     '## Opt-In Recovery Commands',
     '',
     '- CLI list: `lavatory list`',

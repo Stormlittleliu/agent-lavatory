@@ -13,11 +13,18 @@ import {
   formatGuideBlock,
   parseProjectInitArgs,
   preflightEntrypointGuide,
+  previewEntrypointGuide,
+  removeEntrypointGuide,
   runInitCommand,
   writeEntrypointGuide,
 } from './init-cli.mjs';
 import { initLocalProject, resolveLocalProject } from '../core/local-project.mjs';
 import { refreshHandoffView } from '../core/handoff-view.mjs';
+import {
+  buildSanitizedShare,
+  readActiveDocsReadOnly,
+  writeSanitizedShare,
+} from '../core/share-export.mjs';
 import {
   disableLocalCapture,
   enableLocalCapture,
@@ -27,9 +34,16 @@ import {
 } from '../capture/local-capture-registry.mjs';
 import { computeFileAnchor } from '../core/freshness.mjs';
 import { listDocsWithFreshness, readDocWithFreshness } from '../core/queries.mjs';
+import { diagnoseProject } from '../core/doctor.mjs';
+import { PACKAGE_NAME, PACKAGE_VERSION } from '../core/version.mjs';
+import { createBackup, restoreBackup } from '../core/backup.mjs';
+import { emitDiagnosticEvent, readDiagnosticLogs } from '../core/diagnostics.mjs';
+import { buildSupportBundle } from '../core/support-bundle.mjs';
+import { inspectStorage } from '../core/storage-inspect.mjs';
 
-const PAGE_SIZE = 100;
 const NL = '\n';
+const SHARE_USAGE =
+  'Usage: lavatory share [--keys k1,k2] [--kind handoff,decision] [--out <abs-file>] [--apply --confirm-sha256 <64-hex>] [--json]';
 
 function formatError(err) {
   if (err instanceof Error) {
@@ -158,38 +172,6 @@ function stripBody(item) {
     }
   }
   return copy;
-}
-
-function listAll(store, projectRoot = null) {
-  const all = [];
-  let offset = 0;
-  let total = 0;
-  let archivedCount = 0;
-  let archivedKeys = [];
-  for (;;) {
-    const res = listDocsWithFreshness(
-      store,
-      { limit: PAGE_SIZE, offset },
-      { projectRoot },
-    );
-    if (!res || res.ok !== true || !Array.isArray(res.items)) {
-      throw res && res.ok === false ? res : { ok: false, code: 'INVALID_LIST_RESPONSE' };
-    }
-    total = res.total;
-    archivedCount = res.archived_count;
-    archivedKeys = res.archived_keys;
-    all.push(...res.items);
-    offset += res.items.length;
-    if (res.items.length === 0 || offset >= total) {
-      break;
-    }
-  }
-  return {
-    items: all,
-    total,
-    archived_count: archivedCount,
-    archived_keys: archivedKeys,
-  };
 }
 
 function writeStdout(buf) {
@@ -375,19 +357,146 @@ function parseRefreshArgs(args) {
 }
 
 function parseListArgs(args) {
-  const usage = 'Usage: lavatory list [--json]';
-  let json = false;
-  for (const arg of args) {
+  const usage =
+    'Usage: lavatory list [--query <text>] [--kind <kind>] [--scope <scope>] [--limit <n>] [--offset <n>] [--json]';
+  const options = {
+    query: undefined,
+    kind: undefined,
+    scope: undefined,
+    limit: undefined,
+    offset: undefined,
+    json: false,
+  };
+  const seen = new Set();
+  const valueFlags = new Set(['query', 'kind', 'scope', 'limit', 'offset']);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
     if (arg === '--json') {
-      if (json) {
+      if (options.json) {
         throw { ok: false, code: 'USAGE', message: usage };
       }
-      json = true;
-    } else {
+      options.json = true;
+      continue;
+    }
+    if (!arg.startsWith('--')) {
       throw { ok: false, code: 'USAGE', message: usage };
     }
+    const eq = arg.indexOf('=');
+    const flag = eq === -1 ? arg : arg.slice(0, eq);
+    const key = flag.slice(2);
+    if (!valueFlags.has(key)) {
+      throw { ok: false, code: 'USAGE', message: usage };
+    }
+    if (seen.has(key)) {
+      throw { ok: false, code: 'USAGE', message: usage };
+    }
+    let value;
+    if (eq !== -1) {
+      value = arg.slice(eq + 1);
+      if (value.length === 0) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+    } else {
+      const next = args[i + 1];
+      if (typeof next !== 'string' || next.length === 0 || next.startsWith('-')) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+      value = next;
+      i += 1;
+    }
+    seen.add(key);
+    if (key === 'limit' || key === 'offset') {
+      if (!/^[0-9]+$/.test(value)) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+      const parsed = Number(value);
+      if (!Number.isSafeInteger(parsed)) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+      if (key === 'limit' && (parsed < 1 || parsed > 100)) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+      if (key === 'offset' && parsed < 0) {
+        throw { ok: false, code: 'USAGE', message: usage };
+      }
+      options[key] = parsed;
+    } else {
+      options[key] = value;
+    }
   }
-  return { json };
+  return options;
+}
+
+function parseShareArgs(args) {
+  const usageError = () => ({ ok: false, code: 'USAGE', message: SHARE_USAGE });
+  const options = {
+    keys: null,
+    kinds: null,
+    outPath: null,
+    confirmSha256: null,
+    apply: false,
+    json: false,
+  };
+  const seen = new Set();
+  const valueFlags = new Set(['keys', 'kind', 'out', 'confirm-sha256']);
+  const parseList = (raw) => {
+    const parts = raw.split(',').map((part) => part.trim());
+    if (parts.length === 0 || parts.some((part) => part.length === 0)) {
+      throw usageError();
+    }
+    return parts;
+  };
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--apply') {
+      if (options.apply) {
+        throw usageError();
+      }
+      options.apply = true;
+      continue;
+    }
+    if (arg === '--json') {
+      if (options.json) {
+        throw usageError();
+      }
+      options.json = true;
+      continue;
+    }
+    if (typeof arg !== 'string' || !arg.startsWith('--')) {
+      throw usageError();
+    }
+    const eq = arg.indexOf('=');
+    const flag = eq === -1 ? arg : arg.slice(0, eq);
+    const key = flag.slice(2);
+    if (!valueFlags.has(key) || seen.has(key)) {
+      throw usageError();
+    }
+    let value;
+    if (eq !== -1) {
+      value = arg.slice(eq + 1);
+      if (value.length === 0) {
+        throw usageError();
+      }
+    } else {
+      const next = args[i + 1];
+      if (typeof next !== 'string' || next.length === 0 || next.startsWith('-')) {
+        throw usageError();
+      }
+      value = next;
+      i += 1;
+    }
+    seen.add(key);
+    if (key === 'keys') {
+      options.keys = parseList(value);
+    } else if (key === 'kind') {
+      options.kinds = parseList(value);
+    } else if (key === 'out') {
+      options.outPath = value;
+    } else {
+      options.confirmSha256 = value;
+    }
+  }
+  return options;
 }
 
 function parseReadArgs(args) {
@@ -482,16 +591,320 @@ function resolveAnchorRelPath(root, cwdReal, inputPath) {
   return path.sep === '/' ? rel : rel.split(path.sep).join('/');
 }
 
+function usageError(message) {
+  return { ok: false, code: 'USAGE', message };
+}
+
+function parsePositiveIntFlag(raw, usage) {
+  if (typeof raw !== 'string' || !/^[0-9]+$/.test(raw)) {
+    throw usageError(usage);
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw usageError(usage);
+  }
+  return parsed;
+}
+
+function parseBackupArgs(args) {
+  const usage = 'Usage: lavatory backup <outDir> [--include-residue] [--json]';
+  let outDir = null;
+  let includeResidue = false;
+  let json = false;
+  for (const arg of args) {
+    if (arg === '--include-residue') {
+      if (includeResidue) throw usageError(usage);
+      includeResidue = true;
+    } else if (arg === '--json') {
+      if (json) throw usageError(usage);
+      json = true;
+    } else if (
+      typeof arg !== 'string' ||
+      arg.length === 0 ||
+      arg.startsWith('-') ||
+      outDir !== null
+    ) {
+      throw usageError(usage);
+    } else {
+      outDir = arg;
+    }
+  }
+  if (outDir === null) {
+    throw usageError(usage);
+  }
+  return { outDir, includeResidue, json };
+}
+
+function parseRestoreArgs(args) {
+  const usage =
+    'Usage: lavatory restore <backupDir> <targetDir> [--apply] [--expected-project <id>] [--include-residue] [--json]';
+  const options = {
+    backupDir: null,
+    targetDir: null,
+    apply: false,
+    expectedProjectId: null,
+    includeResidue: false,
+    json: false,
+  };
+  const seen = new Set();
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--apply') {
+      if (options.apply) throw usageError(usage);
+      options.apply = true;
+      continue;
+    }
+    if (arg === '--include-residue') {
+      if (options.includeResidue) throw usageError(usage);
+      options.includeResidue = true;
+      continue;
+    }
+    if (arg === '--json') {
+      if (options.json) throw usageError(usage);
+      options.json = true;
+      continue;
+    }
+    if (typeof arg === 'string' && arg.startsWith('--expected-project')) {
+      if (seen.has('expected-project')) throw usageError(usage);
+      let value;
+      if (arg === '--expected-project') {
+        const next = args[i + 1];
+        if (typeof next !== 'string' || next.length === 0 || next.startsWith('-')) {
+          throw usageError(usage);
+        }
+        value = next;
+        i += 1;
+      } else if (arg.startsWith('--expected-project=')) {
+        value = arg.slice('--expected-project='.length);
+        if (value.length === 0) throw usageError(usage);
+      } else {
+        throw usageError(usage);
+      }
+      seen.add('expected-project');
+      options.expectedProjectId = value;
+      continue;
+    }
+    if (typeof arg !== 'string' || arg.length === 0 || arg.startsWith('-')) {
+      throw usageError(usage);
+    }
+    if (options.backupDir === null) {
+      options.backupDir = arg;
+    } else if (options.targetDir === null) {
+      options.targetDir = arg;
+    } else {
+      throw usageError(usage);
+    }
+  }
+  if (options.backupDir === null || options.targetDir === null) {
+    throw usageError(usage);
+  }
+  return options;
+}
+
+function parseLogsArgs(args) {
+  const usage = 'Usage: lavatory logs [--last <N>] [--json]';
+  let last;
+  let lastSeen = false;
+  let json = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--json') {
+      if (json) throw usageError(usage);
+      json = true;
+      continue;
+    }
+    if (arg === '--last' || (typeof arg === 'string' && arg.startsWith('--last='))) {
+      if (lastSeen) throw usageError(usage);
+      let raw;
+      if (arg === '--last') {
+        raw = args[i + 1];
+        if (typeof raw !== 'string' || raw.length === 0 || raw.startsWith('-')) {
+          throw usageError(usage);
+        }
+        i += 1;
+      } else {
+        raw = arg.slice('--last='.length);
+      }
+      last = parsePositiveIntFlag(raw, usage);
+      lastSeen = true;
+      continue;
+    }
+    throw usageError(usage);
+  }
+  return { last, json };
+}
+
+function parseSupportBundleArgs(args) {
+  const usage =
+    'Usage: lavatory support-bundle [--preview] [--apply] [--out <absPath>] [--confirm-sha256 <64-hex>] [--last <N>] [--json]';
+  const options = {
+    preview: false,
+    apply: false,
+    outPath: null,
+    confirmSha256: null,
+    last: undefined,
+    json: false,
+  };
+  const seen = new Set();
+  const readValue = (arg, flagName, i) => {
+    if (arg === flagName) {
+      const next = args[i + 1];
+      if (typeof next !== 'string' || next.length === 0 || next.startsWith('-')) {
+        throw usageError(usage);
+      }
+      return { value: next, nextIndex: i + 1 };
+    }
+    const value = arg.slice(flagName.length + 1);
+    if (value.length === 0) throw usageError(usage);
+    return { value, nextIndex: i };
+  };
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--preview') {
+      if (options.preview) throw usageError(usage);
+      options.preview = true;
+      continue;
+    }
+    if (arg === '--apply') {
+      if (options.apply) throw usageError(usage);
+      options.apply = true;
+      continue;
+    }
+    if (arg === '--json') {
+      if (options.json) throw usageError(usage);
+      options.json = true;
+      continue;
+    }
+    if (
+      arg === '--out' ||
+      arg === '--confirm-sha256' ||
+      arg === '--last' ||
+      (typeof arg === 'string' &&
+        (arg.startsWith('--out=') ||
+          arg.startsWith('--confirm-sha256=') ||
+          arg.startsWith('--last=')))
+    ) {
+      const flagName =
+        arg === '--out' || (typeof arg === 'string' && arg.startsWith('--out='))
+          ? '--out'
+          : arg === '--confirm-sha256' ||
+              (typeof arg === 'string' && arg.startsWith('--confirm-sha256='))
+            ? '--confirm-sha256'
+            : '--last';
+      if (seen.has(flagName)) throw usageError(usage);
+      const { value, nextIndex } = readValue(arg, flagName, i);
+      i = nextIndex;
+      seen.add(flagName);
+      if (flagName === '--out') {
+        options.outPath = value;
+      } else if (flagName === '--confirm-sha256') {
+        options.confirmSha256 = value;
+      } else {
+        options.last = parsePositiveIntFlag(value, usage);
+      }
+      continue;
+    }
+    throw usageError(usage);
+  }
+  if (options.preview && options.apply) {
+    throw usageError(usage);
+  }
+  return options;
+}
+
+function parseStorageArgs(args) {
+  const usage = 'Usage: lavatory storage <status|inspect> [--json]';
+  let sub = null;
+  let json = false;
+  for (const arg of args) {
+    if (arg === '--json') {
+      if (json) throw usageError(usage);
+      json = true;
+    } else if (
+      typeof arg !== 'string' ||
+      arg.length === 0 ||
+      arg.startsWith('-') ||
+      sub !== null
+    ) {
+      throw usageError(usage);
+    } else {
+      sub = arg;
+    }
+  }
+  if (sub === null) sub = 'status';
+  if (sub !== 'status' && sub !== 'inspect') {
+    throw usageError(usage);
+  }
+  return { sub, json };
+}
+
+function dataDirExists(local) {
+  if (!local || typeof local.dataDir !== 'string' || local.dataDir.length === 0) {
+    return false;
+  }
+  try {
+    const stat = fs.lstatSync(local.dataDir);
+    return stat.isDirectory() && !stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function emitCliDiagnostic(local, { component = 'cli', op, startedAt = Date.now() } = {}) {
+  try {
+    if (!dataDirExists(local)) return;
+    emitDiagnosticEvent({
+      dataDir: local.dataDir,
+      component,
+      op,
+      durationMs: Math.max(0, Date.now() - startedAt),
+    });
+  } catch {
+    // Diagnostics must never affect CLI stdout/stderr or exit codes.
+  }
+}
+
+function resolveCwdLocalSafe() {
+  try {
+    return resolveLocalProject({ cwd: process.cwd() });
+  } catch {
+    return null;
+  }
+}
+
+function formatCounts(counts) {
+  const c = counts && typeof counts === 'object' ? counts : {};
+  return `docs_total=${c.docs_total ?? 0}, docs_active=${c.docs_active ?? 0}, docs_archived=${c.docs_archived ?? 0}, residue_events=${c.residue_events ?? 0}`;
+}
+
 async function run() {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
   const key = argv[1];
-  const jsonErrorCommands = new Set(['doctor', 'refresh', 'list', 'read']);
+  const jsonErrorCommands = new Set([
+    'doctor',
+    'refresh',
+    'list',
+    'read',
+    'share',
+    'backup',
+    'restore',
+    'logs',
+    'support-bundle',
+    'storage',
+  ]);
   const jsonErrorMode = jsonErrorCommands.has(cmd) && argv.includes('--json');
   let exitCode = 0;
   let store = null;
 
   try {
+    if (argv[0] === '--version' || argv[0] === '-v') {
+      const text = argv.includes('--json')
+        ? JSON.stringify({ ok: true, name: PACKAGE_NAME, version: PACKAGE_VERSION })
+        : `${PACKAGE_VERSION}`;
+      await writeStdout(Buffer.from(text + NL, 'utf8'));
+      return 0;
+    }
     if (cmd === 'init') {
       const initArgs = argv.slice(1);
       const first = initArgs[0];
@@ -499,13 +912,28 @@ async function run() {
         initArgs.length === 0 ||
         first === 'project' ||
         first === '--write-guide' ||
-        (typeof first === 'string' && first.startsWith('--write-guide='))
+        first === '--preview-guide' ||
+        first === '--remove-guide' ||
+        (typeof first === 'string' && first.startsWith('--write-guide=')) ||
+        (typeof first === 'string' && first.startsWith('--preview-guide=')) ||
+        (typeof first === 'string' && first.startsWith('--remove-guide='))
       ) {
         const options = parseProjectInitArgs(initArgs);
         const realCwd = fs.realpathSync.native(process.cwd());
+        if (options.previewGuide) {
+          const preview = previewEntrypointGuide(realCwd, options.guidePath);
+          await writeJson({ ok: true, preview });
+          return 0;
+        }
+        if (options.removeGuide) {
+          const guideRemoved = removeEntrypointGuide(realCwd, options.guidePath);
+          await writeJson({ ok: true, guide_removed: guideRemoved });
+          return 0;
+        }
         if (options.writeGuide) {
           preflightEntrypointGuide(realCwd, options.guidePath);
         }
+        const startedAt = Date.now();
         const result = initLocalProject(realCwd);
         const output = { ...result, guide_snippet: formatGuideBlock() };
         if (options.writeGuide) {
@@ -516,6 +944,7 @@ async function run() {
             updated: written.updated,
           };
         }
+        emitCliDiagnostic(result, { component: 'cli', op: 'init', startedAt });
         await writeJson(output);
         return 0;
       }
@@ -523,6 +952,7 @@ async function run() {
     }
     if (cmd === 'refresh') {
       const options = parseRefreshArgs(argv.slice(1));
+      const startedAt = Date.now();
       let local;
       if (options.dir !== null) {
         const refreshEnv = { ...process.env };
@@ -562,6 +992,9 @@ async function run() {
       if (closeError && options.json && res.ok) {
         throw closeError;
       }
+      if (res.ok) {
+        emitCliDiagnostic(local, { component: 'cli', op: 'refresh', startedAt });
+      }
       if (!res.ok) {
         const warning = res.warning || {
           code: 'HANDOFF_VIEW_REFRESH_FAILED',
@@ -591,72 +1024,21 @@ async function run() {
         throw { ok: false, code: 'USAGE', message: 'Usage: lavatory doctor [--json]' };
       }
       const asJson = argv[1] === '--json';
-      const cwdReal = fs.realpathSync.native(process.cwd());
-      const local = resolveLocalProject({ cwd: cwdReal, env: process.env });
-      const mode = local ? 'local' : 'archive';
-      const root = local ? local.root : null;
-      const project = local
-        ? local.project
-        : resolveProject({ cwd: cwdReal, env: process.env });
-      let dataDir;
-      if (local) {
-        dataDir = local.dataDir;
-      } else {
-        const configuredHome = preferredEnvValue(
-          process.env,
-          'LAVATORY_HOME',
-          'PROJECT_DOCS_HOME',
-        );
-        if (configuredHome !== undefined) {
-          if (!path.isAbsolute(configuredHome)) {
-            throw { ok: false, code: 'LAVATORY_HOME_INVALID', message: 'LAVATORY_HOME must be an absolute path' };
-          }
-          dataDir = path.normalize(configuredHome);
-        } else {
-          dataDir = resolveDefaultDataDir();
-        }
-      }
-      const docsDbExists = fs.existsSync(path.join(dataDir, 'docs.sqlite'));
-      const residueDbExists = fs.existsSync(path.join(dataDir, 'residue.sqlite'));
-      let captureRegistered = false;
-      let captureRegistryError;
-      if (local) {
-        try {
-          const userDataDir = resolveRegistryUserDataDir(process.env);
-          captureRegistered = isLocalCaptureRegistered({
-            root: local.root,
-            project: local.project,
-            userDataDir,
-          });
-        } catch (error) {
-          captureRegistered = false;
-          captureRegistryError =
-            typeof error?.code === 'string' && error.code.length > 0
-              ? error.code
-              : 'CAPTURE_REGISTRY_INVALID';
-        }
-      }
-      const activeEnvKeys = Object.keys(process.env)
-        .filter(
-          (name) =>
-            (name.startsWith('LAVATORY_') || name.startsWith('PROJECT_DOCS_')) &&
-            typeof process.env[name] === 'string' &&
-            process.env[name].length > 0,
-        )
-        .sort();
-      const report = {
-        mode,
-        cwd: cwdReal,
-        root,
-        project,
-        dataDir,
-        docsDbExists,
-        residueDbExists,
-        captureRegistered,
-        activeEnvKeys,
-      };
-      if (captureRegistryError !== undefined) {
-        report.captureRegistryError = captureRegistryError;
+      const report = diagnoseProject({ cwd: process.cwd(), env: process.env });
+      const thrownDoctorReasons = new Set([
+        'LAVATORY_MARKER_INVALID',
+        'LAVATORY_LAYOUT_INVALID',
+        'LAVATORY_ROOT_INVALID',
+        'LAVATORY_PROJECT_CONFLICT',
+        'LAVATORY_CWD_INVALID',
+        'LAVATORY_HOME_INVALID',
+      ]);
+      if (report.state === 'error' && thrownDoctorReasons.has(report.reason_code)) {
+        const message =
+          report.reason_code === 'LAVATORY_HOME_INVALID'
+            ? 'LAVATORY_HOME must be an absolute path'
+            : report.reason_code;
+        throw { ok: false, code: report.reason_code, message };
       }
       if (asJson) {
         await writeJson(report);
@@ -671,6 +1053,11 @@ async function run() {
           `residueDbExists: ${report.residueDbExists}`,
           `captureRegistered: ${report.captureRegistered}`,
           `activeEnvKeys: ${report.activeEnvKeys.length > 0 ? report.activeEnvKeys.join(', ') : '(none)'}`,
+          `state: ${report.state}`,
+          `reason_code: ${report.reason_code}`,
+          `next_steps: ${report.next_steps.length > 0 ? report.next_steps.join('; ') : '(none)'}`,
+          `unverified: ${report.unverified.length > 0 ? report.unverified.join('; ') : '(none)'}`,
+          `legacyArchive: ${JSON.stringify(report.legacyArchive)}`,
         ];
         if (report.captureRegistryError !== undefined) {
           lines.push(`captureRegistryError: ${report.captureRegistryError}`);
@@ -730,13 +1117,14 @@ async function run() {
             message: 'Local .lavatory/ project not found; run "lavatory init" first',
           };
         }
-        await writeJson(
-          enableLocalCapture({
-            root: local.root,
-            project: local.project,
-            userDataDir,
-          }),
-        );
+        const startedAt = Date.now();
+        const enabled = enableLocalCapture({
+          root: local.root,
+          project: local.project,
+          userDataDir,
+        });
+        emitCliDiagnostic(local, { component: 'capture', op: 'capture.enable', startedAt });
+        await writeJson(enabled);
         return 0;
       }
       let targetRoot = rootArg;
@@ -756,7 +1144,16 @@ async function run() {
           targetRoot = fs.realpathSync.native(process.cwd());
         }
       }
-      await writeJson(disableLocalCapture({ root: targetRoot, userDataDir }));
+      const startedAt = Date.now();
+      const disabled = disableLocalCapture({ root: targetRoot, userDataDir });
+      let localForDiag = null;
+      try {
+        localForDiag = resolveLocalProject({ cwd: targetRoot, env: process.env });
+      } catch {
+        localForDiag = null;
+      }
+      emitCliDiagnostic(localForDiag, { component: 'capture', op: 'capture.disable', startedAt });
+      await writeJson(disabled);
       return 0;
     }
     if (cmd === 'import-legacy') {
@@ -775,12 +1172,20 @@ async function run() {
         };
       }
       const { importLegacy } = await import('../capture/local-import.mjs');
+      const local = resolveLocalProject();
+      const startedAt = Date.now();
       const result = importLegacy({
-        local: resolveLocalProject(),
+        local,
         sourceProject: key,
         apply: argv[2] === '--apply',
         env: process.env,
       });
+      if (
+        argv[2] === '--apply' &&
+        !(result && typeof result === 'object' && result.ok === false)
+      ) {
+        emitCliDiagnostic(local, { component: 'cli', op: 'import-legacy', startedAt });
+      }
       await writeJson(result);
       return result && typeof result === 'object' && result.ok === false ? 1 : 0;
     }
@@ -797,12 +1202,291 @@ async function run() {
       await writeJson(anchors);
       return 0;
     }
+    if (cmd === 'share') {
+      const options = parseShareArgs(argv.slice(1));
+      const startedAt = Date.now();
+      if (options.apply) {
+        if (options.keys === null && options.kinds === null) {
+          throw {
+            ok: false,
+            code: 'SHARE_SELECTION_REQUIRED',
+            message: 'lavatory share --apply requires explicit --keys or --kind selection',
+          };
+        }
+        if (
+          typeof options.confirmSha256 !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(options.confirmSha256)
+        ) {
+          throw {
+            ok: false,
+            code: 'SHARE_CONFIRM_REQUIRED',
+            message:
+              'lavatory share --apply requires --confirm-sha256 <64-hex> from preview',
+          };
+        }
+        if (options.outPath === null) {
+          throw {
+            ok: false,
+            code: 'USAGE',
+            message: `${SHARE_USAGE} (--apply requires --out <abs-file>)`,
+          };
+        }
+      }
+      const local = resolveLocalProject();
+      let project;
+      let dataDir;
+      if (local) {
+        project = local.project;
+        dataDir = local.dataDir;
+      } else {
+        project = resolveProject({ cwd: process.cwd(), env: process.env });
+        const envHome = preferredEnvValue(process.env, 'LAVATORY_HOME', 'PROJECT_DOCS_HOME');
+        if (envHome !== undefined) {
+          if (!path.isAbsolute(envHome)) {
+            throw new Error('LAVATORY_HOME must be an absolute path');
+          }
+          dataDir = path.normalize(envHome);
+        } else {
+          dataDir = resolveDefaultDataDir();
+        }
+      }
+      const projectRoot = local ? local.root : null;
+      const readResult = readActiveDocsReadOnly({ dataDir, project });
+      const activeDocs = readResult.docs
+        .filter(
+          (doc) =>
+            doc !== null &&
+            typeof doc === 'object' &&
+            (doc.status === undefined || doc.status === 'active'),
+        );
+      const latestUpdatedAt = activeDocs
+        .map((doc) => doc.updated_at)
+        .filter((value) => typeof value === 'string' && value.length > 0)
+        .sort()
+        .at(-1);
+      const res = buildSanitizedShare({
+        docs: activeDocs,
+        project,
+        projectRoot,
+        keys: options.keys,
+        kinds: options.kinds,
+        generatedAt: latestUpdatedAt ?? '1970-01-01T00:00:00.000Z',
+      });
+      if (!options.apply) {
+        if (options.json) {
+          await writeJson({
+            ok: true,
+            mode: 'preview',
+            project,
+            sha256: res.sha256,
+            included_keys: res.included_keys,
+            redactions: res.redactions,
+            content: res.content,
+          });
+        } else {
+          await writeStdout(Buffer.from(res.content, 'utf8'));
+          process.stderr.write(`Preview SHA-256: ${res.sha256}${NL}`);
+        }
+        return 0;
+      }
+      const written = writeSanitizedShare({
+        outPath: options.outPath,
+        content: res.content,
+        expectedSha256: options.confirmSha256,
+        projectRoot,
+      });
+      emitCliDiagnostic(local, { component: 'cli', op: 'share', startedAt });
+      if (options.json) {
+        await writeJson({
+          ok: true,
+          mode: 'applied',
+          project,
+          path: written.path,
+          sha256: written.sha256,
+          bytes: written.bytes,
+          included_keys: res.included_keys,
+          redactions: res.redactions,
+        });
+      } else {
+        await writeStdout(
+          Buffer.from(`Shared: ${written.path} (sha256: ${written.sha256})${NL}`, 'utf8'),
+        );
+      }
+      return 0;
+    }
+    if (cmd === 'backup') {
+      const options = parseBackupArgs(argv.slice(1));
+      const startedAt = Date.now();
+      const res = await createBackup({
+        root: process.cwd(),
+        outDir: options.outDir,
+        includeResidue: options.includeResidue,
+      });
+      emitCliDiagnostic(resolveCwdLocalSafe(), {
+        component: 'backup',
+        op: 'backup',
+        startedAt,
+      });
+      if (options.json) {
+        await writeJson(res);
+      } else {
+        const files = Array.isArray(res.files) ? res.files : [];
+        const names = files
+          .map((file) => (file && typeof file.path === 'string' ? file.path : null))
+          .filter(Boolean)
+          .join(', ');
+        const consistency =
+          res.consistency && typeof res.consistency === 'object' ? res.consistency : {};
+        const lines = [
+          `Backup created: ${res.backup_dir}`,
+          `Project: ${res.project_id}`,
+          `Files: ${files.length}${names ? ` (${names})` : ''}`,
+          `Consistency: ${consistency.scope ?? 'unknown'} / ${consistency.mode ?? 'unknown'} (quiescent=${String(Boolean(consistency.quiescent))})${consistency.note ? ` - ${consistency.note}` : ''}`,
+        ];
+        await writeStdout(Buffer.from(lines.join(NL) + NL, 'utf8'));
+      }
+      return 0;
+    }
+    if (cmd === 'restore') {
+      const options = parseRestoreArgs(argv.slice(1));
+      const startedAt = Date.now();
+      const res = await restoreBackup({
+        backupDir: options.backupDir,
+        targetDir: options.targetDir,
+        apply: options.apply,
+        expectedProjectId: options.expectedProjectId,
+        includeResidue: options.includeResidue ? true : null,
+      });
+      if (options.apply) {
+        emitCliDiagnostic(resolveCwdLocalSafe(), {
+          component: 'backup',
+          op: 'restore',
+          startedAt,
+        });
+      }
+      if (options.json) {
+        await writeJson(res);
+      } else if (!res.apply) {
+        const lines = [
+          'Restore preview (dry-run)',
+          `Backup: ${res.backup_dir}`,
+          `Target: ${res.target_dir}`,
+          `Project: ${res.project_id}`,
+          `Counts: ${formatCounts(res.counts)}`,
+          `Will restore residue: ${Boolean(res.will_restore_residue)}`,
+          'No files were written. Pass --apply to restore.',
+        ];
+        await writeStdout(Buffer.from(lines.join(NL) + NL, 'utf8'));
+      } else {
+        const lines = [
+          'Restore completed',
+          `Target: ${res.target_dir}`,
+          `Project: ${res.project_id}`,
+          `Counts: ${formatCounts(res.counts)}`,
+          `Residue restored: ${Boolean(res.will_restore_residue)}`,
+          `Handoff refreshed: ${Boolean(res.handoff_refreshed)}`,
+        ];
+        await writeStdout(Buffer.from(lines.join(NL) + NL, 'utf8'));
+      }
+      return 0;
+    }
+    if (cmd === 'logs') {
+      const options = parseLogsArgs(argv.slice(1));
+      const local = resolveLocalProject({ cwd: process.cwd() });
+      const res = readDiagnosticLogs({ dataDir: local?.dataDir, last: options.last });
+      if (options.json) {
+        await writeJson(res);
+      } else if (!res.log_dir_exists) {
+        await writeStdout(Buffer.from(`No diagnostic logs found.${NL}`, 'utf8'));
+      } else if (res.count === 0) {
+        await writeStdout(Buffer.from(`No diagnostic events recorded.${NL}`, 'utf8'));
+      } else {
+        const lines = ['TIME\tSTATUS\tCOMPONENT\tOP\tCODE\tDURATION_MS\tVERSION'];
+        for (const event of res.events) {
+          lines.push(
+            `${event.ts}\t${event.status}\t${event.component}\t${event.op}\t${event.code}\t${event.duration_ms}\t${event.app_version}`,
+          );
+        }
+        await writeStdout(Buffer.from(lines.join(NL) + NL, 'utf8'));
+      }
+      return 0;
+    }
+    if (cmd === 'support-bundle') {
+      const options = parseSupportBundleArgs(argv.slice(1));
+      const res = buildSupportBundle({
+        root: process.cwd(),
+        last: options.last,
+        outPath: options.outPath,
+        apply: options.apply,
+        confirmSha256: options.confirmSha256,
+      });
+      if (options.json) {
+        await writeJson(res);
+      } else if (!res.apply) {
+        const lines = [
+          'Support bundle preview',
+          `Format: ${res.format} (version ${res.format_version})`,
+          `Bytes: ${res.bytes}`,
+          `Preview SHA-256: ${res.preview_sha256}`,
+          'No file written. Pass --apply --out <absPath> --confirm-sha256 <sha256> to write the bundle.',
+        ];
+        await writeStdout(Buffer.from(lines.join(NL) + NL, 'utf8'));
+      } else {
+        const lines = [
+          `Support bundle written: ${res.out_path}`,
+          `Bytes: ${res.bytes}`,
+          `SHA-256: ${res.sha256}`,
+        ];
+        await writeStdout(Buffer.from(lines.join(NL) + NL, 'utf8'));
+      }
+      return 0;
+    }
+    if (cmd === 'storage') {
+      const options = parseStorageArgs(argv.slice(1));
+      const res = inspectStorage({ root: process.cwd() });
+      if (options.json) {
+        await writeJson(res);
+      } else {
+        const categories =
+          res.categories && typeof res.categories === 'object' ? res.categories : {};
+        const lines = [`Storage: ${options.sub}`];
+        if (res.project_id) lines.push(`Project: ${res.project_id}`);
+        lines.push(`Initialized: ${Boolean(res.initialized)}`);
+        lines.push(`Total: ${res.total_bytes ?? 0} bytes`);
+        for (const name of ['databases', 'derived', 'logs', 'other']) {
+          const category = categories[name] ?? { bytes: 0, files: [] };
+          const fileCount = Array.isArray(category.files) ? category.files.length : 0;
+          lines.push(`${name}: ${category.bytes ?? 0} bytes (${fileCount} files)`);
+        }
+        lines.push(`retention_policy: ${JSON.stringify(res.retention_policy ?? {})}`);
+        const cleanup =
+          res.cleanup_preview && typeof res.cleanup_preview === 'object'
+            ? res.cleanup_preview
+            : { reclaimable_bytes: 0, candidates: [] };
+        lines.push(
+          `cleanup preview (${cleanup.mode ?? 'preview_only'}): ${cleanup.reclaimable_bytes ?? 0} reclaimable bytes`,
+        );
+        const candidates = Array.isArray(cleanup.candidates) ? cleanup.candidates : [];
+        if (candidates.length === 0) {
+          lines.push('candidates: (none)');
+        } else {
+          lines.push('candidates:');
+          for (const candidate of candidates) {
+            lines.push(
+              `- ${candidate.path} (${candidate.bytes ?? 0} bytes, ${candidate.reason ?? 'candidate'})`,
+            );
+          }
+        }
+        await writeStdout(Buffer.from(lines.join(NL) + NL, 'utf8'));
+      }
+      return 0;
+    }
     if (cmd !== 'list' && cmd !== 'read' && cmd !== 'export') {
       throw {
         ok: false,
         code: 'USAGE',
         message:
-          'Usage: lavatory <list|read <key>|export <absolute-new-dir>|refresh [--dir <path>] [--json]|anchor <path...>|status|doctor [--json]|capture <enable|disable|list> [--root <abs-dir>]|import-legacy <project> [--apply]> | lavatory init [project|generic|antigravity|claude|codex|dsh] [options] | lavatory init [project] [--write-guide [path]]',
+          'Usage: lavatory <list [--query <text>] [--kind <kind>] [--scope <scope>] [--limit <n>] [--offset <n>] [--json]|read <key> [--version <n>] [--json]|export <absolute-new-dir>|refresh [--dir <path>] [--json]|anchor <path...>|status|doctor [--json]|capture <enable|disable|list> [--root <abs-dir>]|import-legacy <project> [--apply]|share [--keys k1,k2] [--kind handoff,decision] [--out <abs-file>] [--apply --confirm-sha256 <64-hex>] [--json]|backup <outDir> [--include-residue] [--json]|restore <backupDir> <targetDir> [--apply] [--expected-project <id>] [--include-residue] [--json]|logs [--last <N>] [--json]|support-bundle [--preview] [--apply] [--out <absPath>] [--confirm-sha256 <64-hex>] [--last <N>] [--json]|storage <status|inspect> [--json]> | lavatory --version | -v | lavatory init [project|generic|antigravity|claude|codex|dsh] [options] | lavatory init [project] [--write-guide [path] | --preview-guide [path] | --remove-guide [path]]',
       };
     }
     const listOptions = cmd === 'list' ? parseListArgs(argv.slice(1)) : null;
@@ -823,7 +1507,63 @@ async function run() {
     }
 
     if (cmd === 'list') {
-      const listed = listAll(store, local ? local.root : null);
+      const listContext = { projectRoot: local ? local.root : null };
+      const baseParams = {
+        query: listOptions.query,
+        kind: listOptions.kind,
+        scope: listOptions.scope,
+      };
+      const validateListResponse = (response) => {
+        if (!response || response.ok !== true || !Array.isArray(response.items)) {
+          throw response && response.ok === false
+            ? response
+            : { ok: false, code: 'INVALID_LIST_RESPONSE' };
+        }
+        return response;
+      };
+      let listed;
+      if (
+        listOptions.limit === undefined &&
+        listOptions.offset === undefined
+      ) {
+        const pageSize = 100;
+        const allItems = [];
+        let offset = 0;
+        let firstPage = null;
+        for (;;) {
+          const page = validateListResponse(
+            listDocsWithFreshness(
+              store,
+              { ...baseParams, limit: pageSize, offset },
+              listContext,
+            ),
+          );
+          if (firstPage === null) {
+            firstPage = page;
+          }
+          allItems.push(...page.items);
+          if (
+            page.items.length === 0 ||
+            offset + page.items.length >= page.total
+          ) {
+            break;
+          }
+          offset += page.items.length;
+        }
+        listed = { ...firstPage, items: allItems };
+      } else {
+        listed = validateListResponse(
+          listDocsWithFreshness(
+            store,
+            {
+              ...baseParams,
+              limit: listOptions.limit,
+              offset: listOptions.offset,
+            },
+            listContext,
+          ),
+        );
+      }
       const items = listed.items.map(stripBody);
       if (listOptions.json) {
         await writeJson({
