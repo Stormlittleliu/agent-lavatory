@@ -23,7 +23,7 @@ import {
 import { openStore } from '../src/core/store.mjs';
 
 function makeTempDir(t, prefix = 'lav-build08-') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   t.after(() =>
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
   );
@@ -433,7 +433,9 @@ test('redactShareText redacts JSON-quoted and single-quoted key secrets', () => 
 });
 
 test('readActiveDocsReadOnly reads active docs without modifying the DB and does not create missing paths', (t) => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'lav-build08-readonly-'));
+  const base = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'lav-build08-readonly-')),
+  );
   t.after(() =>
     fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
   );
@@ -523,7 +525,9 @@ test('readActiveDocsReadOnly reads active docs without modifying the DB and does
 });
 
 test('readActiveDocsReadOnly handles legacy docs tables without optional columns and never migrates them', (t) => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'lav-build08-legacy-'));
+  const base = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'lav-build08-legacy-')),
+  );
   t.after(() =>
     fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
   );
@@ -582,7 +586,9 @@ test('readActiveDocsReadOnly handles legacy docs tables without optional columns
 });
 
 test('buildSanitizedShare enforces whitelist, redaction, active selection, banner, and residue isolation', (t) => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'lav-build08-build-'));
+  const base = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'lav-build08-build-')),
+  );
   const root = path.join(base, 'project');
   const dataDir = path.join(base, 'data');
   fs.mkdirSync(root, { recursive: true });
@@ -804,7 +810,9 @@ test('buildSanitizedShare enforces whitelist, redaction, active selection, banne
 });
 
 test('writeSanitizedShare writes exact preview bytes atomically and rejects mismatches, existing files, and .lavatory paths', (t) => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'lav-build08-write-'));
+  const base = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'lav-build08-write-')),
+  );
   const dataDir = path.join(base, 'data');
   fs.mkdirSync(dataDir, { recursive: true });
   const store = openStore({ project: 'alpha', dataDir });
@@ -901,4 +909,32 @@ test('writeSanitizedShare writes exact preview bytes atomically and rejects mism
       (error) => error && error.code === 'SHARE_PATH_INVALID',
     );
   }
+});
+
+test('writeSanitizedShare rejects a user-created symlinked ancestor directory with SHARE_PATH_INVALID and zero files', (t) => {
+  const base = makeTempDir(t, 'lav-build08-symlink-ancestor-');
+  const realDir = path.join(base, 'real');
+  fs.mkdirSync(realDir, { recursive: true });
+  const linkDir = path.join(base, 'link');
+  fs.symlinkSync(
+    realDir,
+    linkDir,
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  const outPath = path.join(linkDir, 'handoff.md');
+  const content = '# Lavatory Sanitized Share\n\nSafe body.\n';
+  const expectedSha256 = createHash('sha256').update(content, 'utf8').digest('hex');
+
+  assert.throws(
+    () =>
+      writeSanitizedShare({
+        outPath,
+        content,
+        expectedSha256,
+        projectRoot: base,
+      }),
+    (error) => error && error.code === 'SHARE_PATH_INVALID',
+  );
+  assert.equal(fs.existsSync(path.join(linkDir, 'handoff.md')), false);
+  assert.equal(fs.existsSync(path.join(realDir, 'handoff.md')), false);
 });

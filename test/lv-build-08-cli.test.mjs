@@ -15,7 +15,7 @@ const CLI_PATH = path.join(REPO_ROOT, 'cli.mjs');
 const REMOVE_OPTIONS = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
 
 function makeTempDir(t, prefix = 'lavatory-lv-build08-cli-') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   t.after(() => fs.rmSync(dir, REMOVE_OPTIONS));
   return dir;
 }
