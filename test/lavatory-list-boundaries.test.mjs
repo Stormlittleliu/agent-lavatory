@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { openStore } from '../store.mjs';
+import { openStore } from '../src/core/store.mjs';
 
 function setup(t, project = 'alpha') {
   const dataDir = fs.mkdtempSync(path.join(tmpdir(), 'lav-list-'));

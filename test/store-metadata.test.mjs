@@ -5,10 +5,10 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-import { importLegacy } from '../local-import.mjs';
-import { initLocalProject } from '../local-project.mjs';
-import { patchDocument } from '../patch.mjs';
-import { openStore } from '../store.mjs';
+import { importLegacy } from '../src/capture/local-import.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { patchDocument } from '../src/core/patch.mjs';
+import { openStore } from '../src/core/store.mjs';
 
 const PROJECT = 'store-metadata-test';
 const HASH_A = 'a'.repeat(64);

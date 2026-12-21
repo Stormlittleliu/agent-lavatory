@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { initLocalProject, resolveLocalProject } from '../local-project.mjs';
+import { initLocalProject, resolveLocalProject } from '../src/core/local-project.mjs';
 
 const roots = [];
 function temp() {

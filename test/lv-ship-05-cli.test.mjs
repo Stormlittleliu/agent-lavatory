@@ -8,9 +8,9 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
-import { initLocalProject } from '../local-project.mjs';
-import { resolveProject } from '../project.mjs';
-import { openStore } from '../store.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { resolveProject } from '../src/core/project.mjs';
+import { openStore } from '../src/core/store.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(REPO_ROOT, 'cli.mjs');

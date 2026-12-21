@@ -11,7 +11,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const LAUNCHER_PATH = join(REPO_ROOT, 'launcher.mjs');
 const { preferredEnvValue, resolveDefaultDataDir, resolveProject } = await import(
-  pathToFileURL(join(REPO_ROOT, 'project.mjs')).href
+  pathToFileURL(join(REPO_ROOT, 'src', 'core', 'project.mjs')).href
 );
 
 async function makeTempDir(t, prefix = 'lavatory-naming-') {

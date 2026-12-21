@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { queryHistory } from '../history-query.mjs';
-import { openResidueStore } from '../residue.mjs';
+import { queryHistory } from '../src/history/history-query.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
 
 function tempDir(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'history-query-'));

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { captureLocal } from '../local-capture.mjs';
-import { initLocalProject } from '../local-project.mjs';
-import { openResidueStore } from '../residue.mjs';
-import { normalizeResidueEvent } from '../residue-schema.mjs';
+import { captureLocal } from '../src/capture/local-capture.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
+import { normalizeResidueEvent } from '../src/capture/residue-schema.mjs';
 import {
   mapAntigravityHookToResidueEvent,
   runAntigravityHook,

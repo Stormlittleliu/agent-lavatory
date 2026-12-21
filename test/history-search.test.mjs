@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { searchHistory } from '../history-search.mjs';
-import { openResidueStore } from '../residue.mjs';
+import { searchHistory } from '../src/history/history-search.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
 
 const tempDir = () => mkdtempSync(path.join(os.tmpdir(), 'history-search-'));
 

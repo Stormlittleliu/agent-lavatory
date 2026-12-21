@@ -143,6 +143,36 @@ test('offline bundle builds and verifies with all package files and runtime depe
     assert.ok(manifestPaths.includes('payload/node_modules/agent-lavatory/cli.mjs'));
     assert.ok(manifestPaths.includes('payload/node_modules/agent-lavatory/LICENSE'));
     assert.ok(manifestPaths.includes('payload/node_modules/agent-lavatory/package.json'));
+    assert.ok(manifestPaths.includes('payload/node_modules/agent-lavatory/src/core/store.mjs'));
+    assert.ok(manifestPaths.includes('payload/node_modules/agent-lavatory/src/history/history-mcp.mjs'));
+    assert.ok(manifestPaths.includes('payload/node_modules/agent-lavatory/src/mcp/server.mjs'));
+    for (const retired of [
+      'freshness.mjs',
+      'history-evidence.mjs',
+      'history-mcp.mjs',
+      'history-project.mjs',
+      'history-public.mjs',
+      'history-query.mjs',
+      'history-search.mjs',
+      'init-cli.mjs',
+      'local-capture.mjs',
+      'local-capture-registry.mjs',
+      'local-import.mjs',
+      'local-project.mjs',
+      'patch.mjs',
+      'project.mjs',
+      'prompts-mcp.mjs',
+      'residue.mjs',
+      'residue-retention.mjs',
+      'residue-schema.mjs',
+      'store.mjs',
+    ]) {
+      assert.equal(
+        manifestPaths.includes(`payload/node_modules/agent-lavatory/${retired}`),
+        false,
+        `offline bundle must not collect retired root shim ${retired}`,
+      );
+    }
     assert.ok(manifestPaths.includes('payload/node_modules/@modelcontextprotocol/sdk/package.json'));
     assert.ok(manifestPaths.includes('payload/node_modules/zod/package.json'));
     assert.ok(fs.existsSync(path.join(bundleDir, 'install-offline.mjs')));

@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openResidueStore } from '../residue.mjs';
-import { resolveProject } from '../project.mjs';
-import { initLocalProject } from '../local-project.mjs';
-import { captureAllowed, publicPayload } from '../history-public.mjs';
-import { queryHistory } from '../history-query.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
+import { resolveProject } from '../src/core/project.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { captureAllowed, publicPayload } from '../src/history/history-public.mjs';
+import { queryHistory } from '../src/history/history-query.mjs';
 import {
   appendCaptureError,
   mapClaudeHookToResidueEvent,

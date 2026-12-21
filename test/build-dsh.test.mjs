@@ -5,11 +5,11 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { apply as applyObserver } from '../dsh-residue-observer/index.js';
-import { initLocalProject } from '../local-project.mjs';
-import { resolveProject } from '../project.mjs';
-import { openResidueStore } from '../residue.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { resolveProject } from '../src/core/project.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const BUILD_SCRIPT = path.join(REPO_ROOT, 'build-dsh.mjs');
@@ -29,13 +29,14 @@ const DSH_TEXT_FILES = [
 ];
 
 // Final user-facing DSH copy must not drift back to temporary
-// release-preparation notices or to unverified host CLI instructions.
+// release-preparation notices or to the retired profile-option ordering of
+// the DSH plugin command (DSH 0.3.0-rc.4 reads --profile before the pnpm args).
 const DSH_FORBIDDEN_TERMS = [
   [/release[- ]prepar/i, 'release-preparation wording'],
   [/not (?:yet )?published|unpublished|尚未上\s*npm|尚未发布|未发布|暂不可用|尚未可用/i, 'temporary unavailability wording'],
   [/发布准备|经批准|获批|\bafter approval\b|\bapproved\b/i, 'approval-gated wording'],
   [/not independently verified|未单独验证/i, 'internal verification caveat'],
-  [/\bdsh\s+plugin\s+(?:--|add\b)/i, 'unverified host CLI invocation'],
+  [/\bdsh\s+plugin\s+add\b[^\n]*--profile/i, 'misplaced dsh plugin profile option'],
   [/\bdraft\b|草稿|release-preview/i, 'draft or preview wording'],
   [/LV\d{3}-[A-Z0-9-]+/, 'internal task identifier'],
 ];
@@ -144,7 +145,7 @@ test('generates a single-project bundle with the expected patch and template fil
   }
   const copiedPackage = JSON.parse(await readFile(path.join(outDir, 'package.json'), 'utf8'));
   assert.equal(copiedPackage.name, '@local/mcp-agent-lavatory');
-  assert.equal(copiedPackage.version, '0.2.0');
+  assert.equal(copiedPackage.version, '0.2.1');
   assert.equal(copiedPackage.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(
     JSON.stringify(copiedPackage.files),
@@ -153,14 +154,31 @@ test('generates a single-project bundle with the expected patch and template fil
   const observerPkg = JSON.parse(
     await readFile(path.join(REPO_ROOT, 'dsh-residue-observer', 'package.json'), 'utf8'),
   );
-  assert.equal(observerPkg.version, '0.2.0');
+  assert.equal(observerPkg.version, '0.2.1');
   assert.equal(await readFile(path.join(TEMPLATE_DIR, 'cordis.patch.yml'), 'utf8'), '[]\n');
 });
 
-test('root npm package exposes the lightweight DSH patch with the pinned npx package', async () => {
+function readJsConfigScalar(patch, field) {
+  const prefix = new RegExp(`^\\s*${field}:\\s*!!js\\s+`);
+  const line = patch.split(/\r?\n/).find((candidate) => prefix.test(candidate));
+  assert.ok(line, `lightweight DSH patch must configure ${field} with a Loader !!js expression`);
+  const raw = line.replace(prefix, '').trim();
+  if (raw.startsWith('"') && raw.endsWith('"')) return JSON.parse(raw);
+  if (raw.startsWith("'") && raw.endsWith("'")) return raw.slice(1, -1).replace(/''/g, "'");
+  return raw;
+}
+
+function evaluateLoaderExpression(expression, ctx) {
+  // Mirrors @deepseek-ai/cordis-plugin-loader's evaluate(ctx, expr): the
+  // expression is evaluated with the row's plugin context in scope.
+  return new Function('ctx', `with (ctx) { return eval(${JSON.stringify(expression)}) }`)(ctx);
+}
+
+test('root npm package resolves its profile-installed CLI first and keeps the pinned npx fallback', async (t) => {
   const rootPackage = JSON.parse(await readFile(ROOT_PACKAGE_PATH, 'utf8'));
   assert.equal(rootPackage.name, 'agent-lavatory');
-  assert.equal(rootPackage.version, '0.2.0');
+  assert.equal(rootPackage.version, '0.2.1');
+  assert.equal(rootPackage.exports?.['./launcher.mjs'], './launcher.mjs');
   assert.equal(typeof rootPackage.dsh?.bundle?.patch, 'string');
   const patchPath = path.resolve(REPO_ROOT, rootPackage.dsh.bundle.patch);
   assert.equal(path.relative(REPO_ROOT, patchPath), 'dsh-bundle.patch.yml');
@@ -174,42 +192,62 @@ test('root npm package exposes the lightweight DSH patch with the pinned npx pac
   assert.match(patch, /^\s*name:\s*['"]?@deepseek-ai\/dsh-mcp-client['"]?\s*$/m);
   assert.match(patch, /^\s*serverName:\s*['"]?mcp-agent-lavatory['"]?\s*$/m);
   assert.match(patch, /^\s*transport:\s*['"]?stdio['"]?\s*$/m);
-  assert.match(patch, /^\s*command:\s*['"]?npx['"]?\s*$/m);
+  assert.doesNotMatch(patch, /^\s*command:\s*['"]?npx['"]?\s*$/m, 'command must use the supported Loader expression');
+  const commandExpression = readJsConfigScalar(patch, 'command');
+  const argsExpression = readJsConfigScalar(patch, 'args');
+  assert.match(commandExpression, /createRequire\(baseUrl\)\.resolve\('agent-lavatory\/launcher\.mjs'\)/);
+  assert.match(commandExpression, /process\.execPath/);
+  assert.match(argsExpression, /createRequire\(baseUrl\)\.resolve\('agent-lavatory\/launcher\.mjs'\)/);
+  assert.match(argsExpression, /agent-lavatory@0\.2\.1/);
+  assert.equal(`agent-lavatory@${rootPackage.version}`, 'agent-lavatory@0.2.1');
 
-  const lines = patch.split(/\r?\n/);
-  const argsIndex = lines.findIndex((line) => /^\s*args:\s*$/.test(line));
-  assert.notEqual(argsIndex, -1, 'lightweight DSH patch must contain MCP args');
-  const argsIndent = lines[argsIndex].match(/^\s*/)[0].length;
-  const args = [];
-  for (let index = argsIndex + 1; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (line.trim() === '') continue;
-    const indent = line.match(/^\s*/)[0].length;
-    const item = /^\s*-\s+(.+?)\s*$/.exec(line);
-    if (indent <= argsIndent || !item) break;
-    let value = item[1];
-    if (
-      (value.startsWith("'") && value.endsWith("'")) ||
-      (value.startsWith('"') && value.endsWith('"'))
-    ) {
-      value = value.slice(1, -1);
+  // Local branch: a profile directory with profile/node_modules/agent-lavatory
+  // installed (as dsh plugin add does) resolves to that package's launcher and
+  // runs it with the current Node/Electron runtime, with no npx download.
+  const root = await makeTempRoot(t, 'lavatory-dsh-profile-');
+  const profileDir = path.join(root, 'profile');
+  await mkdir(path.join(profileDir, 'node_modules'), { recursive: true });
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  let linked = true;
+  try {
+    await symlink(REPO_ROOT, path.join(profileDir, 'node_modules', 'agent-lavatory'), linkType);
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP', 'EINVAL'].includes(error?.code)) {
+      linked = false;
+    } else {
+      throw error;
     }
-    args.push(value);
   }
-  assert.deepEqual(args, ['-y', 'agent-lavatory@0.2.0']);
-  assert.equal(args[1], `agent-lavatory@${rootPackage.version}`);
+  if (linked) {
+    const localCtx = { baseUrl: `${pathToFileURL(profileDir).href.replace(/\/?$/, '/')}` };
+    assert.equal(evaluateLoaderExpression(commandExpression, localCtx), process.execPath);
+    const localArgs = evaluateLoaderExpression(argsExpression, localCtx);
+    assert.ok(Array.isArray(localArgs));
+    assert.equal(localArgs.length, 1);
+    assert.equal(await realpath(localArgs[0]), await realpath(LAUNCHER_PATH));
+  }
+
+  // Fallback branch: without a resolvable profile package (or without a
+  // profile baseUrl) the pinned npx runtime is kept.
+  const emptyDir = path.join(root, 'empty-profile');
+  await mkdir(emptyDir);
+  for (const fallbackCtx of [{ baseUrl: pathToFileURL(emptyDir).href + '/' }, {}, { baseUrl: undefined }]) {
+    assert.equal(evaluateLoaderExpression(commandExpression, fallbackCtx), 'npx');
+    assert.deepEqual(evaluateLoaderExpression(argsExpression, fallbackCtx), ['-y', 'agent-lavatory@0.2.1']);
+  }
 
   const envNames = [...patch.matchAll(/^\s+([A-Z][A-Z0-9_]*):/gm)].map((match) => match[1]);
-  assert.deepEqual(envNames, ['LAVATORY_HISTORY']);
+  assert.deepEqual(envNames, ['ELECTRON_RUN_AS_NODE', 'LAVATORY_HISTORY']);
+  assert.match(patch, /^\s*ELECTRON_RUN_AS_NODE:\s*['"]?1['"]?\s*$/m);
   assert.match(patch, /^\s*LAVATORY_HISTORY:\s*['"]?1['"]?\s*$/m);
   assert.match(patch, /^\s*failOnStartupError:\s*false\s*$/m);
   assert.match(patch, /^\s*toolCallTimeoutMs:\s*60000\s*$/m);
   assert.doesNotMatch(patch, /^\s*-\s*['"]?agent-lavatory['"]?\s*$/m);
 });
 
-test('documents final v0.2.0 DSH routes, install commands and the read-only Restaurant entry', async () => {
+test('documents final v0.2.1 DSH routes, install commands and the read-only Restaurant entry', async () => {
   const templatePackage = JSON.parse(await readFile(path.join(TEMPLATE_DIR, 'package.json'), 'utf8'));
-  assert.equal(templatePackage.version, '0.2.0');
+  assert.equal(templatePackage.version, '0.2.1');
 
   const docs = [
     ['dsh/README.md', path.join(TEMPLATE_DIR, 'README.md')],
@@ -218,24 +256,40 @@ test('documents final v0.2.0 DSH routes, install commands and the read-only Rest
   ];
   for (const [name, file] of docs) {
     const text = await readFile(file, 'utf8');
-    assert.match(text, /v0\.2\.0/, `${name} must show v0.2.0`);
+    assert.match(text, /v0\.2\.1/, `${name} must show v0.2.1`);
     assert.doesNotMatch(text, /v0\.1\.1/, `${name} must not retain v0.1.1`);
     assert.match(text, /dsh\.bundle\.patch/, `${name} must document the npm lightweight patch route`);
-    assert.match(text, /agent-lavatory@0\.2\.0/, `${name} must document the pinned npx package`);
+    assert.match(
+      text,
+      /dsh plugin --profile <profile> add agent-lavatory@0\.2\.1/,
+      `${name} must document the verified DSH plugin install command`,
+    );
+    assert.match(text, /lavatory-workflow/, `${name} must name the bundled Skill`);
+    assert.match(text, /ctx\.inject\(/, `${name} must document Cordis-injected optional skills registration`);
+    assert.match(text, /session\/event/, `${name} must describe the passive residue observer`);
+    assert.match(text, /agent-lavatory@0\.2\.1/, `${name} must document the pinned npx package`);
     assert.match(text, /node build-dsh\.mjs/, `${name} must document local generation`);
     assert.match(text, /lavatory --version/, `${name} must document the version check`);
     assert.match(text, /lavatory doctor --json/, `${name} must document the read-only doctor`);
     assert.match(text, /lavatory restaurant/, `${name} must document the public CLI entry`);
     assert.match(text, /domain:\s*"published"/, `${name} must document the explicit public MCP domain`);
     assert.match(text, /\.lavatory\//, `${name} must mention preserving project memory`);
-    assert.match(text, /npx -y agent-lavatory@0\.2\.0/, `${name} must pin the npx runtime to 0.2.0`);
-    assert.match(text, /npm install -g agent-lavatory@0\.2\.0/, `${name} must document the global CLI install command`);
+    assert.match(text, /lavatory init/, `${name} must explain how project-local memory is initialized`);
+    assert.match(text, /LAVATORY_HOME/, `${name} must say where uninitialized projects store documents`);
+    assert.match(text, /lavatory capture enable/, `${name} must document the local-registry capture opt-in`);
+    assert.match(text, /lavatory capture disable/, `${name} must state disable only revokes the local registry entry`);
+    assert.match(text, /LAVATORY_ROOT/, `${name} must document the explicit-root capture gate`);
+    assert.match(text, /LAVATORY_CAPTURE_PROJECTS/, `${name} must document the allowlist capture gate`);
+    assert.match(text, /registry|注册表/i, `${name} must name the local capture registry`);
+    assert.match(text, /fallback|回退/i, `${name} must document the user-level fallback gate`);
+    assert.match(text, /npx -y agent-lavatory@0\.2\.1/, `${name} must pin the npx runtime to 0.2.1`);
+    assert.match(text, /npm install -g agent-lavatory@0\.2\.1/, `${name} must document the global CLI install command`);
     assert.match(text, /runtime|运行时/i, `${name} must explain npx as the package-launched runtime`);
     assert.match(text, /\bglobal\b[^.\n]{0,40}CLI|全局[^。\n]{0,20}CLI/i, `${name} must distinguish the global lavatory CLI`);
     assert.match(text, /plugin\s+manager\s*\/\s*UI|插件管理器\/界面/, `${name} must direct users to the host plugin manager`);
     assert.match(
       text,
-      /add the npm package `agent-lavatory@0\.2\.0`|添加 npm 包 `agent-lavatory@0\.2\.0`/,
+      /add the npm package `agent-lavatory@0\.2\.1`|添加 npm 包 `agent-lavatory@0\.2\.1`/,
       `${name} must document adding the pinned npm package in DSH`,
     );
     assert.match(
@@ -260,21 +314,35 @@ test('documents final v0.2.0 DSH routes, install commands and the read-only Rest
   for (const [name, file] of localeFiles) {
     const locale = JSON.parse(await readFile(file, 'utf8'));
     const description = locale.meta.description;
-    assert.match(description, /v0\.2\.0/, `${name} description must show v0.2.0`);
+    assert.match(description, /v0\.2\.1/, `${name} description must show v0.2.1`);
     assert.doesNotMatch(description, /v0\.1\.1/, `${name} description must not retain v0.1.1`);
     assert.match(description, /dsh\.bundle\.patch/, `${name} must distinguish the npm lightweight route`);
-    assert.match(description, /agent-lavatory@0\.2\.0/, `${name} must name the pinned npx package`);
+    assert.match(
+      description,
+      /dsh plugin --profile <profile> add agent-lavatory@0\.2\.1/,
+      `${name} must include the verified DSH plugin install command`,
+    );
+    assert.match(description, /lavatory-workflow/, `${name} must name the bundled Skill`);
+    assert.match(description, /agent-lavatory@0\.2\.1/, `${name} must name the pinned npx package`);
     assert.match(description, /node build-dsh\.mjs/, `${name} must distinguish local generation`);
     assert.match(description, /lavatory doctor --json/, `${name} must document the read-only doctor`);
     assert.match(description, /domain:\s*"published"/, `${name} must document the explicit public domain`);
-    assert.match(description, /npx -y agent-lavatory@0\.2\.0/, `${name} must pin the npx runtime to 0.2.0`);
-    assert.match(description, /npm install -g agent-lavatory@0\.2\.0/, `${name} must document the global CLI install command`);
+    assert.match(description, /lavatory init/, `${name} must explain how project-local memory is initialized`);
+    assert.match(description, /LAVATORY_HOME/, `${name} must say where uninitialized projects store documents`);
+    assert.match(description, /lavatory capture enable/, `${name} must document the local-registry capture opt-in`);
+    assert.match(description, /lavatory capture disable/, `${name} must state disable only revokes the local registry entry`);
+    assert.match(description, /LAVATORY_ROOT/, `${name} must document the explicit-root capture gate`);
+    assert.match(description, /LAVATORY_CAPTURE_PROJECTS/, `${name} must document the allowlist capture gate`);
+    assert.match(description, /registry|注册表/i, `${name} must name the local capture registry`);
+    assert.match(description, /fallback|回退/i, `${name} must document the user-level fallback gate`);
+    assert.match(description, /npx -y agent-lavatory@0\.2\.1/, `${name} must pin the npx runtime to 0.2.1`);
+    assert.match(description, /npm install -g agent-lavatory@0\.2\.1/, `${name} must document the global CLI install command`);
     assert.match(description, /runtime|运行时/i, `${name} must explain npx as the package-launched runtime`);
     assert.match(description, /\bglobal\b[^.\n]{0,40}CLI|全局[^。\n]{0,20}CLI/i, `${name} must distinguish the global lavatory CLI`);
     assert.match(description, /plugin\s+manager\s*\/\s*UI|插件管理器\/界面/, `${name} must direct users to the host plugin manager`);
     assert.match(
       description,
-      /add the npm package `agent-lavatory@0\.2\.0`|添加 npm 包 `agent-lavatory@0\.2\.0`/,
+      /add the npm package `agent-lavatory@0\.2\.1`|添加 npm 包 `agent-lavatory@0\.2\.1`/,
       `${name} must document adding the pinned npm package in DSH`,
     );
     assert.match(description, /lavatory --version/, `${name} must document the version check`);
@@ -296,23 +364,34 @@ test('documents final v0.2.0 DSH routes, install commands and the read-only Rest
   const observerPackage = JSON.parse(
     await readFile(path.join(REPO_ROOT, 'dsh-residue-observer', 'package.json'), 'utf8'),
   );
-  assert.equal(observerPackage.version, '0.2.0');
+  assert.equal(observerPackage.version, '0.2.1');
   const observerReadme = await readFile(path.join(REPO_ROOT, 'dsh-residue-observer', 'README.md'), 'utf8');
-  assert.match(observerReadme, /v0\.2\.0/);
+  assert.match(observerReadme, /v0\.2\.1/);
   assert.doesNotMatch(observerReadme, /v0\.1\.1/);
   assert.match(observerReadme, /dsh\.bundle\.patch/);
-  assert.match(observerReadme, /agent-lavatory@0\.2\.0/);
+  assert.match(observerReadme, /dsh plugin --profile <profile> add agent-lavatory@0\.2\.1/);
+  assert.match(observerReadme, /lavatory-workflow/);
+  assert.match(observerReadme, /ctx\.inject\(/);
+  assert.match(observerReadme, /agent-lavatory@0\.2\.1/);
   assert.match(observerReadme, /node build-dsh\.mjs/);
   assert.match(observerReadme, /lavatory --version/);
   assert.match(observerReadme, /lavatory doctor --json/);
+  assert.match(observerReadme, /lavatory init/);
+  assert.match(observerReadme, /LAVATORY_HOME/);
+  assert.match(observerReadme, /lavatory capture enable/);
+  assert.match(observerReadme, /lavatory capture disable/);
+  assert.match(observerReadme, /LAVATORY_ROOT/);
+  assert.match(observerReadme, /LAVATORY_CAPTURE_PROJECTS/);
+  assert.match(observerReadme, /registry/i);
+  assert.match(observerReadme, /fallback/i);
   assert.match(observerReadme, /lavatory restaurant/);
   assert.match(observerReadme, /domain:\s*"published"/);
-  assert.match(observerReadme, /npx -y agent-lavatory@0\.2\.0/);
-  assert.match(observerReadme, /npm install -g agent-lavatory@0\.2\.0/);
+  assert.match(observerReadme, /npx -y agent-lavatory@0\.2\.1/);
+  assert.match(observerReadme, /npm install -g agent-lavatory@0\.2\.1/);
   assert.match(observerReadme, /runtime/i);
   assert.match(observerReadme, /\bglobal\b[^.\n]{0,40}CLI/i);
   assert.match(observerReadme, /plugin\s+manager\s*\/\s*UI/);
-  assert.match(observerReadme, /add the npm package `agent-lavatory@0\.2\.0`/);
+  assert.match(observerReadme, /add the npm package `agent-lavatory@0\.2\.1`/);
   assert.match(observerReadme, /independent (?:of|from) the npm (?:wrapper|bundle|package)/i);
   assert.match(observerReadme, /makes no npm\/npx/);
   assert.match(observerReadme, /\.restaurant\/MENU\.md/);
@@ -320,10 +399,10 @@ test('documents final v0.2.0 DSH routes, install commands and the read-only Rest
   assert.match(observerReadme, /back up/i);
 });
 
-test('DSH user-facing text keeps permanent 0.2.0 wording and no release-preparation placeholders', async () => {
+test('DSH user-facing text keeps permanent 0.2.1 wording and no release-preparation placeholders', async () => {
   for (const relative of DSH_TEXT_FILES) {
     const text = await readFile(path.join(REPO_ROOT, relative), 'utf8');
-    assert.match(text, /agent-lavatory@0\.2\.0/, `${relative} must name the pinned 0.2.0 package`);
+    assert.match(text, /agent-lavatory@0\.2\.1/, `${relative} must name the pinned 0.2.1 package`);
     for (const [pattern, label] of DSH_FORBIDDEN_TERMS) {
       assert.doesNotMatch(text, pattern, `${relative} must not contain ${label}`);
     }

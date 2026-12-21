@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openResidueStore } from '../residue.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
 
 const CLI = fileURLToPath(new URL('../history-cli.mjs', import.meta.url));
 

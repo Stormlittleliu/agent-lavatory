@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openResidueStore } from '../residue.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
 
 function openTempStore(t, prefix = 'lavatory-residue-') {
   const dir = mkdtempSync(join(tmpdir(), prefix));

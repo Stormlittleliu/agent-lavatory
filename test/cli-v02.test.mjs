@@ -7,8 +7,8 @@ import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openStore } from '../store.mjs';
-import { resolveProject } from '../project.mjs';
+import { openStore } from '../src/core/store.mjs';
+import { resolveProject } from '../src/core/project.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(REPO_ROOT, 'cli.mjs');

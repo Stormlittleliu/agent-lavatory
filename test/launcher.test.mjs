@@ -13,7 +13,9 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const TEST_ROOT = (process.env.LAVATORY_TEST_ROOT || process.env.PROJECT_DOCS_TEST_ROOT)
   ? resolve(process.env.LAVATORY_TEST_ROOT || process.env.PROJECT_DOCS_TEST_ROOT)
   : REPO_ROOT;
-const { resolveProject } = await import(pathToFileURL(join(TEST_ROOT, 'project.mjs')).href);
+const { resolveProject } = await import(
+  pathToFileURL(join(TEST_ROOT, 'src', 'core', 'project.mjs')).href
+);
 
 const NAMESPACE_RE = /^codex-[0-9a-f]{32}$/;
 const LAUNCHER_PATH = join(TEST_ROOT, 'launcher.mjs');

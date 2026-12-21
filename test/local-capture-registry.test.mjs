@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { initLocalProject } from '../local-project.mjs';
-import { captureLocal } from '../local-capture.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { captureLocal } from '../src/capture/local-capture.mjs';
 import {
   REGISTRY_FILE,
   disableLocalCapture,
@@ -14,8 +14,8 @@ import {
   isLocalCaptureRegistered,
   listLocalCapture,
   readCaptureRegistry,
-} from '../local-capture-registry.mjs';
-import { openResidueStore } from '../residue.mjs';
+} from '../src/capture/local-capture-registry.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
 import { runAntigravityHook } from '../antigravity-residue-hook.mjs';
 import { runClaudeHook } from '../claude-residue-hook.mjs';
 import { runCodexHook } from '../codex-residue-hook.mjs';

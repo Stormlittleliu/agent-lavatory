@@ -1,6 +1,8 @@
 # 架构与记忆模型（Architecture & Memory Governance）
 
-本文档说明 `mcp-agent-lavatory` 的三大记忆资产边界、第 7 条原则、透明化项目绑定契约、读取协议以及负面判断不对称治理机制。
+本文档说明 `agent-lavatory` 的三大记忆资产边界、第 7 条原则、透明化项目绑定契约、读取协议以及负面判断不对称治理机制。
+
+> **适用版本**：`0.2.1`。从 0.2.1 起，仓库根目录只保留可执行入口，不再保留纯转发 shim；库实现位于 `src/`，19 个旧 `agent-lavatory/<module>.mjs` 子路径导入由 `package.json` 的精确 `exports` 映射到 `src/` 实现，其余有效包路径继承 0.2.0 的 `"./*": "./*"` 通配。本文的源码引用均使用真实的 `src/...` 路径。
 
 ## 1. 三大资产分层与第 7 条原则
 
@@ -42,8 +44,9 @@
 
 ## 5. R1 自动捕获与纯净边界
 
-- **机械脱敏、不解释语义**：通过 `publicPayload` 白名单与正则/深度字段清洗剥离 `reasoning` / `thinking` / `system` / `developer` 及常见密钥模式，在只读事务外严格保持只追加（`residue.mjs` 不包含 `UPDATE` / `DELETE` 对 `residue_events` 的写操作；清理仅通过受控 CLI `lavatory-residue purge` 配高水位表完成）。
-- **并发与可确认关联**：`residue.mjs` 与 `history-evidence.mjs` 均配置 `PRAGMA busy_timeout = 10000` 及 `BEGIN IMMEDIATE`；各宿主仅保存真实可确认的 `parent_session_id` / `agent_id` / `agent_path`，无法确认保持 `null`（绝不猜测回填）。
+- **机械脱敏、不解释语义**：通过 `publicPayload` 白名单与正则/深度字段清洗剥离 `reasoning` / `thinking` / `system` / `developer` 及常见密钥模式，在只读事务外严格保持只追加（[src/capture/residue.mjs](../src/capture/residue.mjs) 不包含 `UPDATE` / `DELETE` 对 `residue_events` 的写操作；清理仅通过受控 CLI `lavatory-residue purge` 配高水位表完成）。
+- **并发与可确认关联**：[src/capture/residue.mjs](../src/capture/residue.mjs) 与 [src/history/history-evidence.mjs](../src/history/history-evidence.mjs) 均配置 `PRAGMA busy_timeout = 10000` 及 `BEGIN IMMEDIATE`；各宿主仅保存真实可确认的 `parent_session_id` / `agent_id` / `agent_path`，无法确认保持 `null`（绝不猜测回填）。
+- **捕获门禁默认关闭**：`captureLocal` 先判定，接受或拒绝后 observer/hook 不再 fallback。未显式设置 `LAVATORY_ROOT` 的已初始化本地项目由用户本地注册表（`lavatory capture enable` / `lavatory capture list` / `lavatory capture disable`）决定，不看 `LAVATORY_CAPTURE_PROJECTS`；显式 `LAVATORY_ROOT`（即使空串）必须同时有匹配的 `LAVATORY_CAPTURE_PROJECTS` 白名单，否则拒绝且不写用户归档；没有有效本地绑定的旧式/用户级路径才由该名单放行写用户级 `residue.sqlite`。`lavatory capture disable` 只撤销本地注册，不删除已捕获数据；彻底停用还需移除显式配置或停用/卸载 observer/hook。只读 `LAVATORY_HISTORY=1`/`history_*` 与捕获独立。详见 [PRIVACY.md](../PRIVACY.md)。
 
 ## 6. 公开 Restaurant 对象与域隔离（对象并存原则）
 

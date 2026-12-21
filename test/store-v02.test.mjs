@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-import { openStore } from '../store.mjs';
+import { openStore } from '../src/core/store.mjs';
 
 const PROJECT = 'store-v02-test';
 

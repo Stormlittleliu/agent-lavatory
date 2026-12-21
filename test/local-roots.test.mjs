@@ -8,9 +8,9 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { initLocalProject } from '../local-project.mjs';
-import { openResidueStore } from '../residue.mjs';
-import { openStore } from '../store.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
+import { openStore } from '../src/core/store.mjs';
 
 const launcher = fileURLToPath(new URL('../launcher.mjs', import.meta.url));
 const entry = (p) => ({ uri: pathToFileURL(p).href, name: 'test' });

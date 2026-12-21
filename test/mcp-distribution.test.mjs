@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { resolveProject, resolveProjectFromRootUri } from '../project.mjs';
+import { resolveProject, resolveProjectFromRootUri } from '../src/core/project.mjs';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const LAUNCHER_PATH = join(REPO_ROOT, 'launcher.mjs');
@@ -157,7 +157,7 @@ test('roots/list auto-discovers repoA from unrelated cwd and switches cleanly to
     roots: [{ uri: pathToFileURL(repoA).href, name: 'repoA' }],
   });
   try {
-    assert.equal(session.client.getServerVersion()?.version, '0.2.0');
+    assert.equal(session.client.getServerVersion()?.version, '0.2.1');
 
     const initialList = await session.client.callTool(
       { name: 'doc_list', arguments: {} },

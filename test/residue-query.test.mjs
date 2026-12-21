@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openResidueStore } from '../residue.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('../residue-cli.mjs', import.meta.url));
 const FIXTURES = [

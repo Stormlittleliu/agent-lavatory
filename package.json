@@ -1,6 +1,6 @@
 {
   "name": "agent-lavatory",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local project companion document MCP server with optional deterministic session residue capture and read-only history evidence for Coding Agents.",
   "license": "MIT",
   "keywords": [
@@ -17,11 +17,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Stormlittleliu/mcp-agent-lavatory.git"
+    "url": "git+https://github.com/Stormlittleliu/agent-lavatory.git"
   },
-  "homepage": "https://github.com/Stormlittleliu/mcp-agent-lavatory#readme",
+  "homepage": "https://github.com/Stormlittleliu/agent-lavatory#readme",
   "bugs": {
-    "url": "https://github.com/Stormlittleliu/mcp-agent-lavatory/issues"
+    "url": "https://github.com/Stormlittleliu/agent-lavatory/issues"
   },
   "type": "module",
   "engines": {
@@ -37,8 +37,29 @@
   "exports": {
     ".": "./launcher.mjs",
     "./dsh-plugin": "./dsh-plugin.mjs",
+    "./dsh-plugin.mjs": "./dsh-plugin.mjs",
+    "./launcher.mjs": "./launcher.mjs",
     "./dsh-bundle.patch.yml": "./dsh-bundle.patch.yml",
     "./package.json": "./package.json",
+    "./freshness.mjs": "./src/core/freshness.mjs",
+    "./history-evidence.mjs": "./src/history/history-evidence.mjs",
+    "./history-mcp.mjs": "./src/history/history-mcp.mjs",
+    "./history-project.mjs": "./src/history/history-project.mjs",
+    "./history-public.mjs": "./src/history/history-public.mjs",
+    "./history-query.mjs": "./src/history/history-query.mjs",
+    "./history-search.mjs": "./src/history/history-search.mjs",
+    "./init-cli.mjs": "./src/cli/init-cli.mjs",
+    "./local-capture.mjs": "./src/capture/local-capture.mjs",
+    "./local-capture-registry.mjs": "./src/capture/local-capture-registry.mjs",
+    "./local-import.mjs": "./src/capture/local-import.mjs",
+    "./local-project.mjs": "./src/core/local-project.mjs",
+    "./patch.mjs": "./src/core/patch.mjs",
+    "./project.mjs": "./src/core/project.mjs",
+    "./prompts-mcp.mjs": "./src/mcp/prompts-mcp.mjs",
+    "./residue.mjs": "./src/capture/residue.mjs",
+    "./residue-retention.mjs": "./src/capture/residue-retention.mjs",
+    "./residue-schema.mjs": "./src/capture/residue-schema.mjs",
+    "./store.mjs": "./src/core/store.mjs",
     "./*": "./*"
   },
   "dsh": {
@@ -49,16 +70,9 @@
   "files": [
     "server.mjs",
     "launcher.mjs",
-    "project.mjs",
-    "store.mjs",
-    "patch.mjs",
     "cli.mjs",
-    "init-cli.mjs",
-    "prompts-mcp.mjs",
     "build-dsh.mjs",
     "dsh",
-    "residue-schema.mjs",
-    "residue.mjs",
     "residue-cli.mjs",
     "codex-residue-hook.mjs",
     "codex-hooks.example.json",
@@ -71,19 +85,7 @@
     "SECURITY.md",
     "PRIVACY.md",
     "CONTRIBUTING.md",
-    "history-public.mjs",
-    "history-project.mjs",
-    "history-query.mjs",
-    "history-mcp.mjs",
     "history-cli.mjs",
-    "history-evidence.mjs",
-    "history-search.mjs",
-    "local-project.mjs",
-    "local-capture.mjs",
-    "local-capture-registry.mjs",
-    "local-import.mjs",
-    "freshness.mjs",
-    "residue-retention.mjs",
     "claude-residue-hook.mjs",
     "build-claude.mjs",
     "claude",

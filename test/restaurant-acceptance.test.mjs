@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-import { initLocalProject, resolveLocalProject } from '../local-project.mjs';
+import { initLocalProject, resolveLocalProject } from '../src/core/local-project.mjs';
 import { openStore } from '../src/core/store.mjs';
 import { PRIVATE_DESCRIPTION_CONTENT } from '../src/core/private-description.mjs';
 import {

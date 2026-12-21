@@ -4,10 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { computeFileAnchor } from '../freshness.mjs';
+import { computeFileAnchor } from '../src/core/freshness.mjs';
 import { renderHandoffView } from '../src/core/handoff-view.mjs';
 import { listDocsWithFreshness } from '../src/core/queries.mjs';
-import { openStore } from '../store.mjs';
+import { openStore } from '../src/core/store.mjs';
 
 function makeTempDir(t, prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

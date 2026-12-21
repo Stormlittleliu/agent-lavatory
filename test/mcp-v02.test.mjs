@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { patchDocument } from '../patch.mjs';
+import { patchDocument } from '../src/core/patch.mjs';
 
 const SERVER_PATH = fileURLToPath(new URL('../server.mjs', import.meta.url));
 

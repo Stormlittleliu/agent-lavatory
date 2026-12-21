@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { openResidueStore } from '../residue.mjs';
-import { RESIDUE_HOSTS } from '../residue-schema.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
+import { RESIDUE_HOSTS } from '../src/capture/residue-schema.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const serverPath = join(repoRoot, 'server.mjs');

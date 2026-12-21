@@ -1,6 +1,6 @@
 # 工具、提示词、CLI 与环境变量参考（Reference）
 
-> **版本状态**：当前版本 **`0.2.0`**，发布标签 **`agent-lavatory-v0.2.0`**（与历史 `v0.8.x` 标签无关）。本文安装与使用命令均以 `0.2.0` 为准。
+> **版本状态**：本文对应 **`0.2.1`**。DSH 原生插件请安装固定版本 `agent-lavatory@0.2.1`（见 [DSH 接入文档](../dsh/README.md)）；通用 MCP 与全局 CLI 安装使用稳定通道 `@latest`，装完用 `lavatory --version` 核对实际版本。变更见 [CHANGELOG](../CHANGELOG.md)。
 
 ## 1. MCP 工具契约（5 核心 + 4 可选只读历史）
 
@@ -194,9 +194,19 @@ lavatory-residue <list|read|export|purge [--apply]> ...
 - `LAVATORY_HOME`：外置用户归档及 `capture-roots.json` 所在目录（默认 `~/.mcp-agent-lavatory`，若仅存在旧库则兼容 `~/.project-docs-mcp`）。
 - `LAVATORY_ALLOW_PROJECTS`：旧共享命名空间模式下的逗号分隔允许项目白名单。
 - `LAVATORY_HISTORY`：设为 `1` 时启用 4 个只读 `history_*` MCP 工具与 `doc_read` 的 `lavatory://` 证据校验。
-- `LAVATORY_CAPTURE_PROJECTS`：单项目外置模式或旧模式下允许写入 `residue.sqlite` 的项目白名单。
+- `LAVATORY_CAPTURE_PROJECTS`：项目白名单。显式设置 `LAVATORY_ROOT`（属性存在，空串/无效值也算显式）时，它是本地捕获必须匹配的名单；没有有效本地绑定的旧式/用户级 fallback 只用它放行写用户级 `residue.sqlite`。未显式设置 `LAVATORY_ROOT` 的已初始化本地项目**不看**此变量，由本地注册表决定（见 §4.1）。
 - `LAVATORY_TRACE`：可选绝对 `.jsonl` 路径（必须在项目目录外），记录每次 MCP 工具耗时与字节体积。
 - `LAVATORY_DEBUG_UNTIL`：限时调试标记，接受毫秒时间戳或可解析日期字符串；仅当当前时间早于该截止时间且剩余时间不超过 **24 小时（最大 24h）** 时生效，过期、非法或空值均为未启用。它只在白名单诊断事件中设置 `debug_active: true/false`，不会扩大日志字段、记录敏感信息或绕过 allowlist-only 规则。该变量不影响项目文档内容与网络行为。
+
+### 4.1 R1 自动捕获门禁与停用
+
+捕获默认关闭，`captureLocal` 先判定；它接受或拒绝后，observer/hook 不再回退到用户级写入。三条路径：
+
+- **已初始化本地项目，未显式设置 `LAVATORY_ROOT`**：只看用户本地注册表 `<LAVATORY_HOME>/capture-roots.json`（在项目根用 `lavatory capture enable` 登记、`lavatory capture list` 查看、`lavatory capture disable` 撤销），按项目 ID 与真实根目录匹配。此模式不读取 `LAVATORY_CAPTURE_PROJECTS`：名单未设/为空不影响已登记项目；未登记项目即使名单包含也会被拒绝且不写用户归档。接受后同时写入用户归档与 `<project>/.lavatory/local/residue.sqlite`。
+- **显式 `LAVATORY_ROOT`（属性存在，空串或无效值也算显式）**：必须绑定匹配，且 `LAVATORY_CAPTURE_PROJECTS` 为有效名单并包含该项目；本地注册表不参与，`lavatory capture disable` 不影响它。失败直接拒绝，不写用户归档。停用需移除/清空对应 env/config 中的 `LAVATORY_ROOT` 与 `LAVATORY_CAPTURE_PROJECTS`，或停用/卸载 observer/plugin/hook。
+- **没有有效本地绑定的旧式/用户级 fallback**：仅在 `LAVATORY_CAPTURE_PROJECTS` 为有效名单并包含项目时写用户级 `residue.sqlite`；停用需撤销该名单并停用/卸载 observer/hook。
+
+`lavatory capture disable` 只撤销本地注册表条目，不影响显式 root 或 fallback 路径，也不删除已捕获数据；`--enable-capture` 生成的 observer/hook 自带显式 `LAVATORY_CAPTURE_PROJECTS`（本地项目还带 `LAVATORY_ROOT`），停用需移除/停用该 observer/hook 或清掉这些配置。`LAVATORY_HISTORY=1` 与只读 `history_*` 独立于捕获。完整隐私说明见 [PRIVACY.md](../PRIVACY.md)。
 
 ## 5. 备份/恢复与卸载恢复
 
@@ -204,16 +214,16 @@ lavatory-residue <list|read|export|purge [--apply]> ...
 - **原始导出（文档级）**：`lavatory export <abs-new-dir>` 将活跃文档导出为未脱敏原始 Markdown（`doc-<uuid>.md`）与 `manifest.json`（含元数据与校验和；不含 R1 残差/会话历史）；目标必须是不存在的绝对新目录，且不能位于 `.lavatory/` 或当前工作目录内。
 - **脱敏分享（跨机）**：`lavatory share` 默认只读预览，`--out <abs-file> --apply` 才会写出经字段白名单与密钥/路径脱敏的只读 Markdown；与 `lavatory export` 不同，分享文件不含 `anchors` 等非白名单字段，也不可反向导入。
 - **遗留归档对账**：`lavatory import-legacy <project>` 默认 dry-run 只读预检，仅 `--apply` 才事务性幂等写入已初始化的本地项目。
-- **卸载恢复**：卸载 `agent-lavatory`（如卸载全局 npm 包或删除离线安装前缀）**会保留**项目中的 `.lavatory/`。运行 `lavatory capture disable`，移除宿主插件 / hooks 配置项（Codex 为 `~/.codex/hooks.json`）；仓库文件保持不变。**不要随意删除 `.lavatory/`**：其中的 `.lavatory/local/docs.sqlite` 与 `residue.sqlite` 是本地唯一事实源（文档与会话残差历史），删除前务必先运行 `lavatory backup <dir>` 或 `lavatory export <dir>` 保存，误删后不可恢复。确认无需保留后才可选删除整个 `.lavatory/`。若使用过 `lavatory init --write-guide`，可运行 `lavatory init --remove-guide [path]` 幂等移除 `<!-- lavatory:guide:start -->` … `<!-- lavatory:guide:end -->` 区块（只移除 Lavatory 自身的区块：新区块按 `meta sep=N` 精确还原其分隔换行；旧版无元数据区块只移除区块本身，不猜测前置空白，不触碰人类内容）。离线 bundle 的安装与卸载都要求使用**专用空前缀（空目录）**；`node install-offline.mjs --uninstall --prefix <user-dir>` 卸载前会逐一校验每个已安装文件的 SHA-256，若发现被修改、缺失、额外或符号链接文件会直接拒绝且**不删除**任何文件，且不会删除项目 `.lavatory/` 数据。
+- **卸载恢复**：卸载 `agent-lavatory`（如卸载全局 npm 包或删除离线安装前缀）**会保留**项目中的 `.lavatory/`。先运行 `lavatory capture disable` 撤销本地注册，再移除/停用宿主插件、observer 与 hooks 配置项（Codex 为 `~/.codex/hooks.json`）；若宿主 env/config 或生成的 observer/hook 中还有显式 `LAVATORY_ROOT` / `LAVATORY_CAPTURE_PROJECTS`，一并移除/清空，否则禁用注册表不会停止这些路径。`lavatory capture disable` 不删除已捕获的残差数据，历史数据清理另按备份/删除流程处理；仓库文件保持不变。**不要随意删除 `.lavatory/`**：其中的 `.lavatory/local/docs.sqlite` 与 `residue.sqlite` 是本地唯一事实源（文档与会话残差历史），删除前务必先运行 `lavatory backup <dir>` 或 `lavatory export <dir>` 保存，误删后不可恢复。确认无需保留后才可选删除整个 `.lavatory/`。若使用过 `lavatory init --write-guide`，可运行 `lavatory init --remove-guide [path]` 幂等移除 `<!-- lavatory:guide:start -->` … `<!-- lavatory:guide:end -->` 区块（只移除 Lavatory 自身的区块：新区块按 `meta sep=N` 精确还原其分隔换行；旧版无元数据区块只移除区块本身，不猜测前置空白，不触碰人类内容）。离线 bundle 的安装与卸载都要求使用**专用空前缀（空目录）**；`node install-offline.mjs --uninstall --prefix <user-dir>` 卸载前会逐一校验每个已安装文件的 SHA-256，若发现被修改、缺失、额外或符号链接文件会直接拒绝且**不删除**任何文件，且不会删除项目 `.lavatory/` 数据。
 
 ## 6. 内网 / 隔离网络路径（Intranet / Air-Gapped）
 
 1. **零 Node 只读接手**：直接阅读 `.lavatory/HANDOFF.md` 或 `lavatory share` 生成的脱敏 Markdown 文件，只需文件读取能力，不需要 Node.js、npm、插件或网络。
-2. **组织批准的内部 npm registry（固定版本）**：安装固定版本 `0.2.0`：
+2. **组织批准的内部 npm registry**：在获批源安装当前可用版本（示例用 `@latest`；需要固定版本时，请以该 registry 中实际可用的已发布版本为准）：
    ```bash
-   npm install -g --registry <approved-url> agent-lavatory@0.2.0
+   npm install -g --registry <approved-url> agent-lavatory@latest
    ```
-   公网 npm 示例：`npm install -g agent-lavatory@0.2.0`。仅使用获批内网 registry / 镜像，不绕过网络管控；真实企业私有 registry 在本开发机未验证（Unverified）。`scripts/upgrade-check.mjs` 的旧版基线为 `0.1.0`（`5d14373`）、升级目标版本为 `0.2.0`，用于离线打包、升级、重装与回滚检查；脚本需要本地离线 npm 环境，结果不代表企业实机验证。
+   公网 npm 示例：`npm install -g agent-lavatory@latest`。仅使用获批内网 registry / 镜像，不绕过网络管控；真实企业私有 registry 未验证（Unverified）。源码仓库中的 `scripts/upgrade-check.mjs` 用于离线打包、升级、重装与回滚检查，需要本地离线 npm 环境，结果不代表企业实机验证。
 3. **自包含离线 bundle（运行时依赖 + SHA-256 校验清单）**：
    `scripts/build-offline-bundle.mjs` **仅存在于源码仓库（不在 npm tarball 内）**。
    ```bash

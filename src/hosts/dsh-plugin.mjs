@@ -175,8 +175,17 @@ function toDisposer(handle) {
 }
 
 /**
- * DSH/Cordis native plugin entry: mounts passive fail-closed residue observer
- * on session/event (when ctx.on is available) and registers bundled skills.
+ * DSH/Cordis native plugin entry: mounts the passive fail-closed residue
+ * observer on session/event (when ctx.on is available) and contributes the
+ * bundled skills while the optional `skills` service is available.
+ *
+ * Cordis service properties are guarded reads: `ctx.skills` throws unless the
+ * reading fiber declared `skills` in its inject. The top-level fiber must not
+ * depend on `skills` because the observer works without a skill registry and
+ * the service may mount later or be replaced. `ctx.inject(['skills'], ...)` is
+ * the public Cordis pattern for an optional dependency: it runs the callback
+ * only when the service exists, re-runs it after a replacement, and disposes
+ * the callback's returned cleanup when the service or this plugin unloads.
  */
 export function apply(ctx, config = {}) {
   const observer = createDshResidueObserver(config ?? {});
@@ -189,34 +198,40 @@ export function apply(ctx, config = {}) {
 
   let skillCleanup = null;
   let injectCleanup = null;
+  let disposed = false;
 
   function mountSkills(skillsService) {
     if (!skillsService || typeof skillsService.registerProvider !== 'function') {
       return null;
     }
-    return toDisposer(skillsService.registerProvider(createSkillProvider));
+    const registered = toDisposer(skillsService.registerProvider(createSkillProvider));
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      try {
+        registered?.();
+      } catch {
+      }
+      if (skillCleanup === release) {
+        skillCleanup = null;
+      }
+    };
+    skillCleanup = release;
+    return release;
   }
 
-  if (ctx?.skills && typeof ctx.skills.registerProvider === 'function') {
-    skillCleanup = mountSkills(ctx.skills);
-  } else if (ctx && typeof ctx.inject === 'function') {
+  // Read the service only from the child context that declared `skills`.
+  // Never touch `ctx.skills` here: an undeclared read throws on the real
+  // Cordis context proxy and used to make the whole plugin entry fail.
+  if (ctx && typeof ctx.inject === 'function') {
     const injectHandle = ctx.inject(['skills'], (scopedCtx) => {
-      const localCleanup = mountSkills(scopedCtx?.skills);
-      skillCleanup = localCleanup;
-      return () => {
-        try {
-          localCleanup?.();
-        } catch {
-        }
-        if (skillCleanup === localCleanup) {
-          skillCleanup = null;
-        }
-      };
+      if (disposed) return undefined;
+      return mountSkills(scopedCtx?.skills) ?? undefined;
     });
     injectCleanup = toDisposer(injectHandle);
   }
 
-  let disposed = false;
   return () => {
     if (disposed) return;
     disposed = true;
@@ -228,16 +243,21 @@ export function apply(ctx, config = {}) {
       observer.close();
     } catch {
     }
+    const stopInjection = injectCleanup;
+    const releaseSkills = skillCleanup;
+    injectCleanup = null;
+    skillCleanup = null;
     try {
-      injectCleanup?.();
+      stopInjection?.();
     } catch {
     }
+    // Cordis runs the callback's returned cleanup when the injected child
+    // fiber unloads. Calling it here as well covers plain/non-Cordis contexts
+    // and synchronous teardown; the release function is idempotent.
     try {
-      skillCleanup?.();
+      releaseSkills?.();
     } catch {
     }
     off = null;
-    injectCleanup = null;
-    skillCleanup = null;
   };
 }

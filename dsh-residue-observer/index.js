@@ -1,9 +1,9 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { openResidueStore } from '../residue.mjs';
-import { preferredEnvValue, resolveDefaultDataDir, resolveProject } from '../project.mjs';
-import { captureAllowed, publicPayload } from '../history-public.mjs';
-import { captureLocal } from '../local-capture.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
+import { preferredEnvValue, resolveDefaultDataDir, resolveProject } from '../src/core/project.mjs';
+import { captureAllowed, publicPayload } from '../src/history/history-public.mjs';
+import { captureLocal } from '../src/capture/local-capture.mjs';
 
 export const name = 'dsh-residue-observer';
 export const inject = [];

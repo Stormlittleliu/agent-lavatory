@@ -6,11 +6,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { computeFileAnchor } from '../freshness.mjs';
-import { formatGuideBlock } from '../init-cli.mjs';
-import { initLocalProject } from '../local-project.mjs';
-import { registerLavatoryPrompts } from '../prompts-mcp.mjs';
-import { openStore } from '../store.mjs';
+import { computeFileAnchor } from '../src/core/freshness.mjs';
+import { formatGuideBlock } from '../src/cli/init-cli.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { registerLavatoryPrompts } from '../src/mcp/prompts-mcp.mjs';
+import { openStore } from '../src/core/store.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(REPO_ROOT, 'cli.mjs');

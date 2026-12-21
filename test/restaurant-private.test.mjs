@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { initLocalProject, resolveLocalProject } from '../local-project.mjs';
+import { initLocalProject, resolveLocalProject } from '../src/core/local-project.mjs';
 import {
   PRIVATE_DESCRIPTION_CONTENT,
   PRIVATE_DESCRIPTION_RELATIVE_PATH,

@@ -6,9 +6,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { initLocalProject } from '../local-project.mjs';
-import { resolveProject } from '../project.mjs';
-import { openResidueStore } from '../residue.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { resolveProject } from '../src/core/project.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const BUILD_SCRIPT = path.join(REPO_ROOT, 'build-codex.mjs');

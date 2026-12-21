@@ -9,8 +9,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { initLocalProject } from '../local-project.mjs';
-import { computeFileAnchor } from '../freshness.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { computeFileAnchor } from '../src/core/freshness.mjs';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const LAUNCHER_PATH = join(REPO_ROOT, 'launcher.mjs');

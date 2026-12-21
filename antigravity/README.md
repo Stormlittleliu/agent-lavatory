@@ -24,7 +24,7 @@ node build-antigravity.mjs <abs-project-dir> <abs-new-out-dir> [--enable-history
 - `<abs-project-dir>` must be an absolute path to an existing project directory.
 - `<abs-new-out-dir>` must be an absolute path to a new output directory outside this source repository.
 - `--enable-history` (optional): enables read-only `history_*` tools and `lavatory://` link validation in the generated `mcp_config.json` (`LAVATORY_HISTORY=1`).
-- `--enable-capture` (optional): generates `hooks.json` for automatic project-scoped session residue capture (`LAVATORY_CAPTURE_PROJECTS` scoped to the target project).
+- `--enable-capture` (optional): generates `hooks.json` for automatic project-scoped session residue capture (`LAVATORY_CAPTURE_PROJECTS` scoped to the target project). For an initialized local project the generated hook also sets `LAVATORY_ROOT` explicitly, so the local registry is not consulted and `lavatory capture disable` alone does not stop it; remove/disable the hook or clear its `LAVATORY_ROOT` / `LAVATORY_CAPTURE_PROJECTS` settings. Independently enabled local-registry capture (`lavatory capture enable` / `lavatory capture disable`) or the user-level `LAVATORY_CAPTURE_PROJECTS` fallback follows the gate described in [PRIVACY.md](../PRIVACY.md#optional-residue-capture-r1).
 
 The generator copies this template to `<abs-new-out-dir>` and writes the generated `mcp_config.json` (and `hooks.json` when `--enable-capture` is specified) using the local Node.js executable, this package's absolute script paths, and the resolved project ID for `<abs-project-dir>`.
 

@@ -1,6 +1,6 @@
 # Restaurant 公开对象规范与使用指南
 
-> **适用状态**：本文描述 `0.2.0` 版本（发布标签 `agent-lavatory-v0.2.0`）的实现与仓库随附的公开对象。
+> **适用状态**：本文描述 `0.2.1` 中的实现；仓库随附的公开对象为 revision 2 的 0.2.1 菜单（`applies_to.version: "0.2.1"`、`applies_to.commit: "target-version:0.2.1"`）。
 
 Agent Lavatory 现在同时处理两类**互相独立**的对象：
 
@@ -41,7 +41,7 @@ Agent Lavatory 现在同时处理两类**互相独立**的对象：
 - 公开对象由**作者直接维护并显式分发**（随 Git、npm 包或人工拷贝）。它不会被自动从 `.lavatory/` 复制；工具也不会从公开对象自动写回私库。
 - 公开对象**不是默认事实源**：`doc_list`/`doc_read` 的默认域始终是私有域；只有显式传入 `domain="published"`，或运行 `lavatory restaurant list|read|check|status`，才读取公开对象。
 - 公开对象有独立的 `project`、`revision` 与 `applies_to`，与同一工作区私有绑定的项目身份没有从属或相等关系。两者项目名可以不同。
-- 本仓库随附的 [`.restaurant/manifest.json`](../.restaurant/manifest.json) 是标准 `lavatory-public/1`、`revision: 1`、`applies_to.version: "0.2.0"`、`applies_to.commit` 指向发布标签 `agent-lavatory-v0.2.0`、文档 `source: "maintainer"` 的**维护者公开对象**；入口为 [`.restaurant/MENU.md`](../.restaurant/MENU.md)，随仓库与 npm 包分发。
+- 本仓库随附的 [`.restaurant/manifest.json`](../.restaurant/manifest.json) 是标准 `lavatory-public/1`、`revision: 2`、文档 version 2、`applies_to.version: "0.2.1"`、`applies_to.commit: "target-version:0.2.1"`、文档 `source: "maintainer"` 的**维护者公开对象**；入口为 [`.restaurant/MENU.md`](../.restaurant/MENU.md)，随仓库与 npm 包分发。0.2.0 的 revision 1 公开对象保留在发布标签 `agent-lavatory-v0.2.0`。公开菜单今后如再更新，应准备修订号递增的新候选，先只读预览、由人完整复核，再另行批准发布；不能手改已发布对象或跳过发布流程。
 
 ### 2.2 标准格式 `lavatory-public/1`
 
@@ -72,7 +72,7 @@ Agent Lavatory 现在同时处理两类**互相独立**的对象：
   ],
   "official_tool": {
     "name": "agent-lavatory",
-    "url": "https://github.com/Stormlittleliu/mcp-agent-lavatory"
+    "url": "https://github.com/Stormlittleliu/agent-lavatory"
   }
 }
 ```
@@ -343,6 +343,8 @@ lavatory restaurant init [--target <dir>] [--project <id>] [--version <v>] [--co
 ```bash
 lavatory restaurant init --target ./public-docs --project my-project --version 0.2.0 --commit agent-lavatory-v0.2.0 --json
 ```
+
+> 上面命令中的版本与标签只是格式示例；实际使用时替换成你要声明的版本与 commit/tag。
 
 ### 6.6 `publish`：预览、人工复核、显式应用
 

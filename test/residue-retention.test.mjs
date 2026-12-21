@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { initLocalProject } from '../local-project.mjs';
-import { openResidueStore } from '../residue.mjs';
-import { listRetentionLog, purgeResidue } from '../residue-retention.mjs';
-import { RESIDUE_DB_FILE } from '../residue-schema.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
+import { listRetentionLog, purgeResidue } from '../src/capture/residue-retention.mjs';
+import { RESIDUE_DB_FILE } from '../src/capture/residue-schema.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('../residue-cli.mjs', import.meta.url));
 

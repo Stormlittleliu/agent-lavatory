@@ -5,9 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openResidueStore } from '../residue.mjs';
-import { resolveProject } from '../project.mjs';
-import { initLocalProject } from '../local-project.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
+import { resolveProject } from '../src/core/project.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
 import {
   apply as applyDshPlugin,
   inject as dshPluginInject,
@@ -141,16 +141,16 @@ test('host manifests across Antigravity, Claude Code, Codex, and DSH are valid a
     assert.equal(allowedAgKeys.has(key), true, `Forbidden key in Antigravity plugin.json: ${key}`);
   }
   assert.deepEqual(agPlugin, agTemplate);
-  assert.equal(agPlugin.version, '0.2.0');
+  assert.equal(agPlugin.version, '0.2.1');
   assert.equal(fs.existsSync(path.join(REPO_ROOT, agPlugin.logo)), true);
 
   const claudePlugin = readRepoJson('.claude-plugin/plugin.json');
   assert.equal(claudePlugin.name, 'mcp-agent-lavatory');
-  assert.equal(claudePlugin.version, '0.2.0');
+  assert.equal(claudePlugin.version, '0.2.1');
   assert.equal(typeof claudePlugin.description, 'string');
   assert.equal(claudePlugin.author?.name, 'Stormlittleliu');
   assert.equal(claudePlugin.license, 'MIT');
-  assert.equal(claudePlugin.repository, 'https://github.com/Stormlittleliu/mcp-agent-lavatory');
+  assert.equal(claudePlugin.repository, 'https://github.com/Stormlittleliu/agent-lavatory');
 
   const claudeMarketplace = readRepoJson('.claude-plugin/marketplace.json');
   assert.equal(claudeMarketplace.name, 'mcp-agent-lavatory');
@@ -167,7 +167,7 @@ test('host manifests across Antigravity, Claude Code, Codex, and DSH are valid a
 
   const codexPlugin = readRepoJson('.codex-plugin/plugin.json');
   assert.equal(codexPlugin.name, 'mcp-agent-lavatory');
-  assert.equal(codexPlugin.version, '0.2.0');
+  assert.equal(codexPlugin.version, '0.2.1');
   assert.equal(codexPlugin.skills, './skills/');
   assert.equal(codexPlugin.mcpServers, './.mcp.json');
   assert.equal(fs.existsSync(path.join(REPO_ROOT, codexPlugin.skills)), true);
@@ -192,14 +192,20 @@ test('host manifests across Antigravity, Claude Code, Codex, and DSH are valid a
   const dshPatch = readRepoFile('dsh-bundle.patch.yml');
   assert.match(dshPatch, /name:\s*agent-lavatory\/dsh-plugin/);
   assert.match(dshPatch, /name:\s*'@deepseek-ai\/dsh-mcp-client'/);
-  assert.match(dshPatch, /command:\s*npx/);
-  assert.match(dshPatch, /-\s*'-y'/);
-  assert.match(dshPatch, /-\s*agent-lavatory/);
+  assert.match(dshPatch, /serverName:\s*mcp-agent-lavatory/);
+  assert.match(dshPatch, /transport:\s*stdio/);
+  assert.match(dshPatch, /process\.getBuiltinModule\('node:module'\)/);
+  assert.match(dshPatch, /createRequire\(baseUrl\)\.resolve\('agent-lavatory\/launcher\.mjs'\)/);
+  assert.match(dshPatch, /return process\.execPath/);
+  assert.match(dshPatch, /return 'npx'/);
+  assert.match(dshPatch, /return \['-y', 'agent-lavatory@0\.2\.1'\]/);
+  assert.match(dshPatch, /ELECTRON_RUN_AS_NODE:\s*'1'/);
   assert.match(dshPatch, /LAVATORY_HISTORY:\s*'1'/);
   assert.match(dshPatch, /failOnStartupError:\s*false/);
+  assert.match(dshPatch, /toolCallTimeoutMs:\s*60000/);
 });
 
-test('dsh-plugin.mjs registers bundled skill directly via ctx.skills and passes passive observer events', async (t) => {
+test('dsh-plugin.mjs registers the bundled skill through ctx.inject(["skills"], ...) and passes passive observer events', async (t) => {
   assert.equal(dshPluginName, 'mcp-agent-lavatory');
   assert.deepEqual(dshPluginInject, []);
 
@@ -211,6 +217,17 @@ test('dsh-plugin.mjs registers bundled skill directly via ctx.skills and passes 
   let skillDisposed = false;
   const listeners = new Map();
   let offCalls = 0;
+  let injectDeps = null;
+  let injectDisposed = false;
+
+  const skillsService = {
+    registerProvider(factory) {
+      registeredFactory = factory;
+      return () => {
+        skillDisposed = true;
+      };
+    },
+  };
 
   const ctx = {
     on(eventName, handler) {
@@ -221,18 +238,22 @@ test('dsh-plugin.mjs registers bundled skill directly via ctx.skills and passes 
         listeners.get(eventName).delete(handler);
       };
     },
-    skills: {
-      registerProvider(factory) {
-        registeredFactory = factory;
-        return () => {
-          skillDisposed = true;
-        };
-      },
+    inject(deps, callback) {
+      injectDeps = [...deps];
+      const cleanup = callback({ skills: skillsService });
+      return () => {
+        injectDisposed = true;
+        if (typeof cleanup === 'function') cleanup();
+      };
+    },
+    get skills() {
+      throw new Error('"skills" must only be read from the inject(["skills"], ...) child context');
     },
   };
 
   // First test fail-closed default when capture is not configured.
   const disposeDefault = applyDshPlugin(ctx, { dataDir, env: {} });
+  assert.deepEqual(injectDeps, ['skills']);
   assert.equal(typeof registeredFactory, 'function');
   const provider = registeredFactory();
   assert.equal(provider.name, 'mcp-agent-lavatory');
@@ -279,6 +300,7 @@ test('dsh-plugin.mjs registers bundled skill directly via ctx.skills and passes 
   disposeDefault();
   assert.equal(offCalls, 1);
   assert.equal(skillDisposed, true);
+  assert.equal(injectDisposed, true);
   assert.equal((listeners.get('session/event') ?? new Set()).size, 0);
 
   // Now test explicit opt-in capture and disposer isolation.

@@ -2,6 +2,8 @@
 
 `agent-lavatory` is designed to be local-first and private by default.
 
+This policy covers the `0.2.x` line, including `0.2.1`.
+
 ## Zero Telemetry, Zero External Upload
 
 - **No telemetry**: We do not collect analytics, usage metrics, crash reports, or
@@ -33,6 +35,65 @@ model's context and may be processed by the host or the model service it calls,
 according to their deployment and policies. Local plaintext storage is not a
 guarantee of confidentiality from models or host logs. Protect local files and
 review the host/model data boundaries before storing sensitive material.
+
+In DSH, enabling the native plugin registers Lavatory's bundled skills provider
+when DSH's optional `skills` service is available and wires the MCP server; the
+skill text, workflow prompts, and any document, history, or residue read through
+DSH can become part of the session/model context under DSH's and the model
+provider's policies. The plugin does not add host permissions or an upload
+path. Automatic residue capture remains opt-in: the passive `session/event`
+observer is fail-closed and capture is off by default; the opt-in gates,
+dual-write behavior, and revocation are described below.
+
+## Optional Residue Capture (R1)
+
+Residue capture is off by default and requires explicit authorization. The
+passive DSH observer and the host hooks first call `captureLocal`. Once that
+call accepts or denies an event, they do **not** continue to the user-level
+fallback; an explicit-root failure is a denial and never writes the user
+archive.
+
+1. **Initialized local project without an explicit `LAVATORY_ROOT`:** the
+   per-user local capture registry (`capture-roots.json` under `LAVATORY_HOME`
+   or its default) decides. In the project root run `lavatory capture enable` to
+   register it; inspect with `lavatory capture list`; revoke with
+   `lavatory capture disable`. The registry must match both the project ID and
+   its canonical root. `LAVATORY_CAPTURE_PROJECTS` is not consulted in this
+   mode: an empty or unset user-level allowlist does not turn off a registered
+   project, and the allowlist alone does not enable an unregistered local
+   project (it is denied and does not fall back to the user archive). Accepted
+   events are dual-written to the user archive and
+   `<project>/.lavatory/local/residue.sqlite`. For DSH Route A, the root npm
+   patch sets no `LAVATORY_CAPTURE_PROJECTS`, but that alone does not turn off
+   capture for a project already registered with `lavatory capture enable`
+   while the observer is running.
+2. **Explicit `LAVATORY_ROOT` (the property is present, even if empty or
+   invalid):** local capture requires a matching explicit root and a valid
+   `LAVATORY_CAPTURE_PROJECTS` allowlist that includes the project ID. The
+   local registry is not consulted, so `lavatory capture disable` does not
+   revoke this mode. Any mismatch, invalid or empty root, or missing/invalid
+   allowlist denies the event without writing the user archive. To stop it,
+   remove or unset the explicit root and allowlist wherever they are configured
+   (host environment/config, generated hook or observer config) or
+   disable/uninstall the observer, plugin, or hook.
+3. **No valid local binding (legacy/user-level fallback):** when no explicit
+   root is set and no initialized local `.lavatory/` binding resolves for the
+   event, the user-level archive is written only if
+   `LAVATORY_CAPTURE_PROJECTS` is a valid allowlist that includes the project.
+   To stop it, revoke that allowlist in its source and disable/uninstall the
+   corresponding observer or hook.
+
+`lavatory capture disable` only removes the project's entry from the local
+registry. It does not affect explicit-root mode or the user-level fallback, and
+it does not remove `LAVATORY_ROOT` / `LAVATORY_CAPTURE_PROJECTS` settings
+(including ones emitted by `--enable-capture` generators into hook or observer
+config). To stop every path, also remove those settings where they are defined
+or disable/uninstall the observer, plugin, and hooks. Disabling capture does not
+delete residue already stored in the user archive or
+`<project>/.lavatory/local/residue.sqlite`; clean up past captures separately
+according to your backup/deletion process. `LAVATORY_HISTORY=1` and the
+read-only `history_*` tools are independent of capture: they do not enable
+capture writes or grant write access.
 
 ## Public Restaurant Objects (`.restaurant/`)
 

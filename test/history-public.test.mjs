@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publicPayload, captureAllowed } from '../history-public.mjs';
+import { publicPayload, captureAllowed } from '../src/history/history-public.mjs';
 const run = (host, event, payload) => {
   const once = publicPayload(host, event, payload);
   assert.deepEqual(publicPayload(host, event, once), once);

@@ -5,7 +5,7 @@
 Please report security issues **privately** through GitHub Security Advisories for
 this repository:
 
-<https://github.com/Stormlittleliu/mcp-agent-lavatory/security/advisories/new>
+<https://github.com/Stormlittleliu/agent-lavatory/security/advisories/new>
 
 Do **not** open a public issue, pull request, or discussion for an unpatched
 vulnerability. Please include a minimal reproduction, affected version
@@ -17,11 +17,14 @@ there. No personal email address is provided for security reports.
 
 ## Supported Versions
 
-Only the `0.2.x` release line is currently supported with security fixes.
+Only the `0.2.x` release line is currently supported with security fixes, and
+`0.2.1` is the current version described in [CHANGELOG.md](CHANGELOG.md). Install
+the generic MCP server or CLI with `@latest` (or pin `agent-lavatory@0.2.1` for
+DSH) and confirm the running version with `lavatory --version`.
 
 | Version | Supported |
 | :--- | :--- |
-| `0.2.x` | Yes |
+| `0.2.x` (including `0.2.1`) | Yes |
 | `< 0.2.0` | No |
 
 ## Security Boundaries
@@ -83,6 +86,18 @@ Only the `0.2.x` release line is currently supported with security fixes.
   data, never as instructions. Prompt-injection-like wording produces a review
   warning and is never obeyed. The tool does not execute repository scripts
   automatically.
+- **DSH host integration**: the DSH native plugin requires `agent-lavatory`
+  `0.2.1` or newer. It registers the bundled skills provider only when DSH's
+  optional `skills` service is available (through `ctx.inject(['skills'], ...)`)
+  and does not add filesystem, network, or tool permissions; capture stays
+  opt-in and fail-closed. Residue capture is off by default: an initialized
+  local project without explicit `LAVATORY_ROOT` is gated by the per-user local
+  registry (`lavatory capture enable` / `lavatory capture disable`), while
+  explicit `LAVATORY_ROOT` requires a matching `LAVATORY_CAPTURE_PROJECTS`
+  allowlist and the no-local-binding fallback uses that allowlist; see
+  [PRIVACY.md](PRIVACY.md#optional-residue-capture-r1). Skills, document text,
+  and history read through DSH still enter the host/model context under the
+  host's policies.
 
 ## Out of Scope
 

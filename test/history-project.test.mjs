@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectSession } from '../history-project.mjs';
+import { projectSession } from '../src/history/history-project.mjs';
 const P = 'test-project', S = 'sess-1', PAR = 'parent-1';
 function row(seq, event_type, payload, extra = {}, host = 'dsh') {
   return { project: P, host, session_id: S, parent_session_id: PAR, seq, event_type, turn: null, step: seq, payload, ...extra };

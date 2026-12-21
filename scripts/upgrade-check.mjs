@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROUNDS = Number(process.env.LAVATORY_UPGRADE_ROUNDS || 10);
 const PACKAGE_NAME = 'agent-lavatory';
 const OLD_VERSION = '0.1.0';
-const CANDIDATE_VERSION = '0.2.0';
+const CANDIDATE_VERSION = '0.2.1';
 const OLD_REF = '5d14373';
 const FORBIDDEN_RE = /(^|\/)(\.lavatory|\.git|test|\.env)|\.sqlite/i;
 const REQUIRED_NPM_FLAGS = ['--offline', '--no-audit', '--no-fund'];
@@ -263,7 +263,7 @@ try {
   const oldCheck = verifyTarball(oldTgz, 'old');
   const oldSha = oldCheck.sha256;
 
-  // Build the candidate 0.2.0 tarball from the workspace allowlist.
+  // Build the candidate 0.2.1 tarball from the workspace allowlist.
   const candidateSource = path.join(tmp, 'cand-src');
   const candidateVersion = buildCandidateSource(candidateSource);
   assert(

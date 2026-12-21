@@ -6,9 +6,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { initLocalProject } from '../local-project.mjs';
-import { resolveProject } from '../project.mjs';
-import { openResidueStore } from '../residue.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { resolveProject } from '../src/core/project.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const BUILD_SCRIPT = path.join(REPO_ROOT, 'build-claude.mjs');
@@ -196,7 +196,7 @@ test('default pure-MCP generation copies template, writes .mcp.json, and omits h
     await readFile(path.join(outDir, '.claude-plugin', 'plugin.json'), 'utf8'),
   );
   assert.equal(pluginJson.name, 'mcp-agent-lavatory');
-  assert.equal(pluginJson.version, '0.2.0');
+  assert.equal(pluginJson.version, '0.2.1');
   for (const key of Object.keys(pluginJson)) {
     assert.equal(ALLOWED_PLUGIN_KEYS.has(key), true, `unexpected plugin.json key: ${key}`);
   }
@@ -272,7 +272,7 @@ test('full options bundle emits hooks and enforces strict multi-workspace captur
     await readFile(path.join(outDir, '.claude-plugin', 'plugin.json'), 'utf8'),
   );
   assert.equal(pluginJson.name, 'custom-lav');
-  assert.equal(pluginJson.version, '0.2.0');
+  assert.equal(pluginJson.version, '0.2.1');
   for (const key of Object.keys(pluginJson)) {
     assert.equal(ALLOWED_PLUGIN_KEYS.has(key), true, `unexpected plugin.json key: ${key}`);
   }

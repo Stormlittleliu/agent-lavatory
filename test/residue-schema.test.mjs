@@ -5,7 +5,7 @@ import {
   prepareResiduePayload,
   RESIDUE_HOSTS,
   RESIDUE_SCHEMA_VERSION,
-} from '../residue-schema.mjs';
+} from '../src/capture/residue-schema.mjs';
 
 test('normalizes a v1 envelope with mechanical defaults', () => {
   const event = normalizeResidueEvent(

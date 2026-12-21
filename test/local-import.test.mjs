@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { initLocalProject } from '../local-project.mjs';
-import { openStore } from '../store.mjs';
-import { openResidueStore } from '../residue.mjs';
-import { importLegacy } from '../local-import.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
+import { openStore } from '../src/core/store.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
+import { importLegacy } from '../src/capture/local-import.mjs';
 
 function readRows(dbPath, sql, ...params) {
   const db = new DatabaseSync(dbPath, { readOnly: true });

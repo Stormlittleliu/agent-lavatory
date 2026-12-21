@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-21
+
+### Fixed
+
+- **DSH 原生 Cordis 插件**：修复 0.2.0 在 DSH 0.3.0-rc.4 上由 `apply` 未声明注入就读取 `ctx.skills` 引发的 `cannot get property "skills" without inject` 与 `1 entry did not activate` 警告。插件顶层不再读取 `ctx.skills`，而是通过 `ctx.inject(['skills'], ...)` 在可选服务可用时于注入的子上下文中注册提供者 `mcp-agent-lavatory`，暴露随包 `lavatory-workflow` 技能（支持 `list`/`get`），并在卸载时释放提供者、事件监听与注入；被动 `session/event` 残差观察器仍保持默认关闭、未获授权时不落盘的 fail-closed 行为（本地注册表、显式 root + 白名单与用户级 fallback 的判定见隐私文档）。
+- **DSH 包内 MCP 行与技能文档**：MCP 行优先解析随 profile 安装的同包 `agent-lavatory/launcher.mjs`，用 `process.execPath` 与 `ELECTRON_RUN_AS_NODE: '1'` 启动，解析不到时才回退到 `npx -y agent-lavatory@0.2.1`；保留 `LAVATORY_HISTORY: '1'`、stdio 与原有超时/容错配置。同步 DSH bundle、原生插件与技能文档，明确 DSH MCP 客户端暴露工具与服务器说明但不展示 MCP prompt templates，技能由 `lavatory-workflow` / 提供者 `mcp-agent-lavatory` 承载。
+- **根转发模块清理与 exports 兼容**：删除 19 个仅做转发的根目录 `.mjs` 模块，保留根目录可执行入口（`launcher.mjs`、`server.mjs`、`cli.mjs`、`history-cli.mjs`、`residue-cli.mjs`、宿主 hook/生成器入口与 DSH 插件入口）；`package.json` 用精确 `exports` 把原有 19 个 `agent-lavatory/<module>.mjs` 旧根转发路径映射到 `src/core`、`src/history`、`src/capture`、`src/cli`、`src/mcp`、`src/hosts` 下的真实实现，保留原特殊入口，并继承 0.2.0 的 `"./*": "./*"` 通配以兼容其余有效包路径；无后缀旧路径和不存在路径仍不可解析。打包文件清单、离线构建与导入断言随新布局同步。
+
+### Changed
+
+- **首页与用户文档**：README 以仓库根目录残留的 `PLAN.md` / `TODO.md` / 交接报告和换会话场景说明 `.lavatory/` 的用途；DSH 入口优先并固定安装 `agent-lavatory@0.2.1`，通用 MCP 与全局 CLI 使用 `@latest` 并提示用 `lavatory --version` 核对；补充 `lavatory init` 落地项目私有记忆、自动采集默认关闭且需显式授权、不强制调用的边界，详细内容链接 docs。
+- **版本与文档**：版本升至 `0.2.1`；`docs/architecture.md`、`docs/reference.md`、`docs/hosts.md`、`docs/restaurant.md` 与安全/隐私文档同步 0.2.1 的 DSH 接入、真实 `src/...` 模块路径、命令与公开菜单边界。各公开文档与 locale 统一说明 R1 捕获的三种门禁（本地注册表、显式 `LAVATORY_ROOT` + 白名单、无本地绑定的用户级白名单 fallback）：`lavatory capture disable` 只撤销本地注册，彻底停用还需移除显式配置或停用 observer/hook，且不删除已捕获数据。仓库根 `.restaurant/` 更新为 revision 2 的 0.2.1 公开对象（文档 version 2、`applies_to.version: "0.2.1"`、`applies_to.commit: "target-version:0.2.1"`、`source: "maintainer"`）；0.2.0 的 revision 1 对象保留在发布标签 `agent-lavatory-v0.2.0`。版本升级与离线检查脚本同步至 `0.2.1`；DSH 文档与 locale 统一固定 0.2.1，不再给出旧固定 `@0.2.0` 安装命令。
+
 ## [0.2.0] - 2026-12-21
 
 > Release tag: `agent-lavatory-v0.2.0` (distinct from the historical `v0.8.x` tags).
@@ -56,7 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lavatory` CLI with `init`, `doctor`, `share`, `export`, `capture`, and `import-legacy` commands.
 - Host integrations and generated assets for Antigravity, Claude Code, Codex, and DSH.
 
-[Unreleased]: https://github.com/Stormlittleliu/mcp-agent-lavatory/compare/agent-lavatory-v0.2.0...main
-[0.2.0]: https://github.com/Stormlittleliu/mcp-agent-lavatory/compare/agent-lavatory-v0.1.0...agent-lavatory-v0.2.0
-[0.1.1]: https://github.com/Stormlittleliu/mcp-agent-lavatory/compare/agent-lavatory-v0.1.0...main
-[0.1.0]: https://github.com/Stormlittleliu/mcp-agent-lavatory/tree/agent-lavatory-v0.1.0
+[Unreleased]: https://github.com/Stormlittleliu/agent-lavatory/compare/agent-lavatory-v0.2.0...main
+[0.2.1]: https://github.com/Stormlittleliu/agent-lavatory/compare/agent-lavatory-v0.2.0...main
+[0.2.0]: https://github.com/Stormlittleliu/agent-lavatory/compare/agent-lavatory-v0.1.0...agent-lavatory-v0.2.0
+[0.1.1]: https://github.com/Stormlittleliu/agent-lavatory/compare/agent-lavatory-v0.1.0...main
+[0.1.0]: https://github.com/Stormlittleliu/agent-lavatory/tree/agent-lavatory-v0.1.0

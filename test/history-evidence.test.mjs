@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openStore } from '../store.mjs';
-import { openResidueStore } from '../residue.mjs';
-import { patchDocument } from '../patch.mjs';
-import { resolveEvidence } from '../history-evidence.mjs';
+import { openStore } from '../src/core/store.mjs';
+import { openResidueStore } from '../src/capture/residue.mjs';
+import { patchDocument } from '../src/core/patch.mjs';
+import { resolveEvidence } from '../src/history/history-evidence.mjs';
 
 const link = (host, id, seq) => `[e${seq}](lavatory://${host}/${encodeURIComponent(id)}/${seq})`;
 

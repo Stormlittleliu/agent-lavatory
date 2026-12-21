@@ -6,8 +6,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { computeFileAnchor, evaluateFreshness } from '../freshness.mjs';
-import { initLocalProject } from '../local-project.mjs';
+import { computeFileAnchor, evaluateFreshness } from '../src/core/freshness.mjs';
+import { initLocalProject } from '../src/core/local-project.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(REPO_ROOT, 'cli.mjs');
