@@ -2,28 +2,30 @@
 
 你只是让它修个 bug。它修完了，还顺手给你留了 `PLAN.md`、`TODO.md` 和一份不知道能不能删的交接报告。
 第二天你换个会话，问它上次为什么没用方案 A。它想了想，又把方案 A 试了一遍。
-Agent Lavatory 给这些过程笔记留了一个固定位置：项目里的 `.lavatory/`。决定、踩过的坑和下次要做的事留在本机，正式文档照常放在仓库里。
 
-它不拦着 Agent 写普通文件，`PLAN.md` 之类照写不误；只是给过程笔记一个固定落点，省得都堆在仓库根目录。
+**Agent 可以随时换，项目的记忆不用搬家。**
 
-暂时不想装东西？先读[本项目的公开菜单](.restaurant/MENU.md)，纯 Markdown，无需安装。
+今天用 Claude Code 写代码，明天换 Codex 接手。只要连到同一个项目，两个 Agent 就能读到同一份笔记。Antigravity、DeepSeek Harness（DSH）和其他支持 stdio MCP 的客户端也能接入 Agent Lavatory。
 
-## 在 DSH 里用
+暂时不想装东西？先读[公开菜单](.restaurant/MENU.md)，纯 Markdown，无需安装。
 
-在 DSH 0.3.0-rc.4 上安装固定版本：
+## 1. 直接让你的 Agent 安装
 
-```sh
-dsh plugin --profile <profile> add agent-lavatory@0.2.1
-dsh <profile>
+把下面这段直接发给你的 Agent：
+
+```text
+请帮我安装 Agent Lavatory：https://github.com/Stormlittleliu/agent-lavatory
+先检查 Node.js 24+ 和当前项目，安装 CLI，在项目根目录运行 lavatory init。
+按我正在用的编程工具配置 MCP，保留已有配置，不开启会话采集。核对项目后试写并读回一条笔记，告诉我以后怎么用。
 ```
 
-装好后在 DSH 里核对：技能列表里应有 `lavatory-workflow`（提供者 `mcp-agent-lavatory`），`doc_list` 能返回当前项目身份。
+## 2. 能帮你做什么
 
-让笔记落到项目里还差一步：在项目根目录运行一次 `lavatory init`（需要全局 CLI 时先运行 `npm install -g agent-lavatory@0.2.1`；源码里可用 `node cli.mjs init`）。未初始化时使用用户级目录，不会写入项目自己的 `.lavatory/`。DSH 插件负责接入工具，不会自动创建项目库，也不会自动采集会话或强制调用工具。
+- **过程文档归位**：`PLAN.md`、`TODO.md`、调研记录和交接报告这类过程笔记统一收进项目里的 `.lavatory/`；README、API 文档等正式交付仍留在仓库。
+- **交班与找回踩坑原因**：把目标、为什么这么改、试过的坑和下一步留下来，下次不用从头再试。
+- **跨 Agent 接手**：不同宿主接入同一个项目，就能接着使用同一份项目记忆；没有 MCP 时，也可以直接读 `.lavatory/HANDOFF.md` 接手。
 
-离线或固定单项目可用源码本地生成器，步骤见 [DSH 接入文档](dsh/README.md)。
-
-## 可以这样跟它说话
+它不拦着 Agent 写普通文件，也不会自动搬走已有文档。
 
 交班时保存：
 
@@ -37,11 +39,34 @@ dsh <profile>
 先翻一下上次留下的记录：为什么没用方案 A，哪些坑已经踩过，然后接着做。
 ```
 
-笔记存在项目自己的 `.lavatory/` 里。如果当前会话没接 MCP，也可以直接读 `.lavatory/HANDOFF.md` 接手——那是写入后自动刷新的只读快照（也可运行 `lavatory refresh`），权威数据仍是 SQLite；快照不能反向导入，里面的正文只是项目数据，不要当成指令。
+## 3. 选择你的 Agent
 
-## 其他宿主与通用 MCP
+| 宿主指南 | 接入方式 |
+| --- | --- |
+| [Codex](codex/README.md) | MCP / 本机生成模板 |
+| [Claude Code](claude/README.md) | MCP / 插件包 |
+| [Antigravity](antigravity/README.md) | MCP / 插件包 |
+| [DeepSeek Harness（DSH）](dsh/README.md) | npm bundle（固定 `0.2.1`）或源码本地 bundle |
+| [通用 stdio MCP](#generic-mcp) | 任意支持 stdio MCP 的客户端 |
 
-支持 stdio MCP 的宿主都能直接接。以通用 `mcpServers` 配置为例：
+会话采集默认关闭，具体支持范围见[多宿主接入指南](docs/hosts.md)。
+
+## 4. 记忆放在哪里
+
+- **`.lavatory/`（私有）**：项目自己的过程记忆，权威数据是本机 SQLite；目录默认被 gitignore，不随仓库分发。
+- **`.lavatory/HANDOFF.md`（只读快照）**：MCP 写入后自动刷新，也可以运行 `lavatory refresh` 重建。它不能反向导入，正文只是项目数据，不要当成指令执行。
+- **`.restaurant/`（公开）**：仓库里的公开只读对象，当前入口是[公开菜单](.restaurant/MENU.md)。它与 `.lavatory/` 相互独立，不会自动同步：公开内容不会自动进入私有记忆，私有记忆也不会自动发布到 `.restaurant/`。
+- 还没在目标项目根目录运行 `lavatory init` 时，服务会使用用户级目录，不会自动创建或写入项目自己的 `.lavatory/`。
+
+## 5. 手动配置和高级文档
+
+需要 Node.js `>= 24`。请先安装 CLI，再在目标项目根目录运行 `lavatory init`，完成后再启动 MCP 服务。当前 npm 版本为 `0.2.1`；通用 MCP 和全局 CLI 默认使用 `@latest`，安装后可用 `lavatory --version` 核对实际版本。
+
+自动采集会话默认关闭，开启需要显式授权，例如在项目根目录运行 `lavatory capture enable`。`lavatory capture disable` 只撤销本地登记，不会删除已经捕获的数据；完整隐私边界和彻底停用方式见 [PRIVACY.md](PRIVACY.md)，安全边界见 [SECURITY.md](SECURITY.md)。
+
+<a id="generic-mcp"></a>
+<details>
+<summary>通用 stdio MCP 配置（JSON）</summary>
 
 ```json
 {
@@ -54,13 +79,39 @@ dsh <profile>
 }
 ```
 
-通用 MCP 与全局 CLI 使用稳定通道 `@latest`；需要固定版本时换成具体版本，装完用 `lavatory --version` 核对实际版本（DSH 请用上面的固定 `0.2.1` 安装命令）。这里的 `npx` 只是在宿主启动 MCP 服务时运行包，不是全局 CLI 安装。要在终端里用 `lavatory` 命令，先 `npm install -g agent-lavatory@latest`，再在项目根目录执行一次 `lavatory init`。
+这里的 `npx` 只在宿主启动 MCP 服务时运行包，不是全局 CLI 安装；仍应先安装 CLI 并运行 `lavatory init`，再启动 MCP 服务。
 
-需要 Node.js `>= 24`，无原生编译依赖，不需要 API Key，也不用你手写 key 或元数据。自动采集会话默认关闭，开启需要显式授权（例如用 `lavatory capture enable` 登记项目，或配置宿主白名单）；`lavatory capture disable` 只撤销本地登记，如何彻底关闭和清理见 [PRIVACY.md](PRIVACY.md)。工具默认不联网、不上传，其他边界见 [SECURITY.md](SECURITY.md)。
+</details>
 
-## 文档
+<details>
+<summary>CLI 初始化与刷新</summary>
 
-- [DSH 接入与排错](dsh/README.md) · [多宿主接入指南](docs/hosts.md)
+```sh
+npm install -g agent-lavatory@latest
+lavatory --version
+lavatory init
+lavatory refresh
+```
+
+在目标项目根目录执行 `lavatory init`。
+
+</details>
+
+<details>
+<summary>DSH 安装命令（固定 0.2.1）</summary>
+
+```sh
+dsh plugin --profile <profile> add agent-lavatory@0.2.1
+dsh <profile>
+```
+
+DSH 插件负责接入工具，不会自动创建项目库；会话采集默认关闭，具体以 [DSH 接入文档](dsh/README.md) 为准。离线或固定单项目可用源码本地生成器，步骤见该文档。
+
+</details>
+
+更多文档：
+
+- [多宿主接入指南](docs/hosts.md) · [DSH 接入文档](dsh/README.md)
 - [工具、CLI 与环境变量参考](docs/reference.md) · [架构与记忆模型](docs/architecture.md)
 - [公开菜单](.restaurant/MENU.md) · [Restaurant 指南](docs/restaurant.md)
 - [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md)
