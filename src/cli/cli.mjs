@@ -40,10 +40,17 @@ import { createBackup, restoreBackup } from '../core/backup.mjs';
 import { emitDiagnosticEvent, readDiagnosticLogs } from '../core/diagnostics.mjs';
 import { buildSupportBundle } from '../core/support-bundle.mjs';
 import { inspectStorage } from '../core/storage-inspect.mjs';
+import { runRestaurantCommand } from './restaurant-cli.mjs';
 
 const NL = '\n';
 const SHARE_USAGE =
   'Usage: lavatory share [--keys k1,k2] [--kind handoff,decision] [--out <abs-file>] [--apply --confirm-sha256 <64-hex>] [--json]';
+const MISSING_DB_WITH_SNAPSHOT = 'DOCS_DB_MISSING_WITH_SNAPSHOT';
+const MISSING_DB_WITH_SNAPSHOT_MESSAGE =
+  'DOCS_DB_MISSING_WITH_SNAPSHOT: local .lavatory/local/docs.sqlite is missing while ' +
+  '.lavatory/HANDOFF.md references prior active documents. CLI did not create or open the ' +
+  'private document store. Run the read-only `lavatory doctor --json` first and verify backups ' +
+  'or exports before restoring or writing; do not continue against a new empty database.';
 
 function formatError(err) {
   if (err instanceof Error) {
@@ -872,6 +879,33 @@ function resolveCwdLocalSafe() {
   }
 }
 
+// Same read-only doctor diagnosis as MCP startup: a valid local binding, no
+// docs.sqlite, and a HANDOFF.md whose first bytes mechanically suggest prior
+// active documents. Never open the private store to make this decision.
+function isMissingDbWithSnapshot(local) {
+  if (!local || typeof local.root !== 'string' || local.root.length === 0) return false;
+  if (typeof local.dataDir !== 'string' || local.dataDir.length === 0) return false;
+  let report;
+  try {
+    report = diagnoseProject({ cwd: local.root, env: { LAVATORY_ROOT: local.root } });
+  } catch {
+    return false;
+  }
+  if (!report || report.mode !== 'local' || report.docsDbExists !== false) return false;
+  return (
+    report.reason_code === MISSING_DB_WITH_SNAPSHOT ||
+    (Array.isArray(report.warnings) &&
+      report.warnings.some((warning) => warning && warning.code === MISSING_DB_WITH_SNAPSHOT))
+  );
+}
+
+function assertSafePrivateStoreOpen(local) {
+  if (!isMissingDbWithSnapshot(local)) return;
+  const error = new Error(MISSING_DB_WITH_SNAPSHOT_MESSAGE);
+  error.code = MISSING_DB_WITH_SNAPSHOT;
+  throw error;
+}
+
 function formatCounts(counts) {
   const c = counts && typeof counts === 'object' ? counts : {};
   return `docs_total=${c.docs_total ?? 0}, docs_active=${c.docs_active ?? 0}, docs_archived=${c.docs_archived ?? 0}, residue_events=${c.residue_events ?? 0}`;
@@ -904,6 +938,9 @@ async function run() {
         : `${PACKAGE_VERSION}`;
       await writeStdout(Buffer.from(text + NL, 'utf8'));
       return 0;
+    }
+    if (cmd === 'restaurant') {
+      return await runRestaurantCommand(argv.slice(1));
     }
     if (cmd === 'init') {
       const initArgs = argv.slice(1);
@@ -968,6 +1005,7 @@ async function run() {
           message: 'Local .lavatory/ project not found; run "lavatory init" first',
         };
       }
+      assertSafePrivateStoreOpen(local);
       store = openStore({ project: local.project, dataDir: local.dataDir });
       let res;
       let closeError = null;
@@ -1173,6 +1211,9 @@ async function run() {
       }
       const { importLegacy } = await import('../capture/local-import.mjs');
       const local = resolveLocalProject();
+      if (argv[2] === '--apply') {
+        assertSafePrivateStoreOpen(local);
+      }
       const startedAt = Date.now();
       const result = importLegacy({
         local,
@@ -1486,7 +1527,7 @@ async function run() {
         ok: false,
         code: 'USAGE',
         message:
-          'Usage: lavatory <list [--query <text>] [--kind <kind>] [--scope <scope>] [--limit <n>] [--offset <n>] [--json]|read <key> [--version <n>] [--json]|export <absolute-new-dir>|refresh [--dir <path>] [--json]|anchor <path...>|status|doctor [--json]|capture <enable|disable|list> [--root <abs-dir>]|import-legacy <project> [--apply]|share [--keys k1,k2] [--kind handoff,decision] [--out <abs-file>] [--apply --confirm-sha256 <64-hex>] [--json]|backup <outDir> [--include-residue] [--json]|restore <backupDir> <targetDir> [--apply] [--expected-project <id>] [--include-residue] [--json]|logs [--last <N>] [--json]|support-bundle [--preview] [--apply] [--out <absPath>] [--confirm-sha256 <64-hex>] [--last <N>] [--json]|storage <status|inspect> [--json]> | lavatory --version | -v | lavatory init [project|generic|antigravity|claude|codex|dsh] [options] | lavatory init [project] [--write-guide [path] | --preview-guide [path] | --remove-guide [path]]',
+          'Usage: lavatory <list [--query <text>] [--kind <kind>] [--scope <scope>] [--limit <n>] [--offset <n>] [--json]|read <key> [--version <n>] [--json]|export <absolute-new-dir>|refresh [--dir <path>] [--json]|anchor <path...>|status|doctor [--json]|capture <enable|disable|list> [--root <abs-dir>]|import-legacy <project> [--apply]|share [--keys k1,k2] [--kind handoff,decision] [--out <abs-file>] [--apply --confirm-sha256 <64-hex>] [--json]|backup <outDir> [--include-residue] [--json]|restore <backupDir> <targetDir> [--apply] [--expected-project <id>] [--include-residue] [--json]|logs [--last <N>] [--json]|support-bundle [--preview] [--apply] [--out <absPath>] [--confirm-sha256 <64-hex>] [--last <N>] [--json]|storage <status|inspect> [--json]|restaurant <init|list|read|check|status|publish> [options] [--json]> | lavatory --version | -v | lavatory init [project|generic|antigravity|claude|codex|dsh] [options] | lavatory init [project] [--write-guide [path] | --preview-guide [path] | --remove-guide [path]]',
       };
     }
     const listOptions = cmd === 'list' ? parseListArgs(argv.slice(1)) : null;
@@ -1496,6 +1537,9 @@ async function run() {
     }
 
     const local = resolveLocalProject();
+    if (local) {
+      assertSafePrivateStoreOpen(local);
+    }
     const targetDir = cmd === 'export' ? prepareExportDir(key, local) : null;
     let project;
     if (local) {

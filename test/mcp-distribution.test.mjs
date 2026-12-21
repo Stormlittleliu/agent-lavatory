@@ -17,6 +17,7 @@ const EXPECTED_PROMPTS = [
   'lavatory_r3_curate',
   'lavatory_explore',
   'lavatory_onboard',
+  'lavatory_publish',
 ];
 
 async function makeTempDir(t, prefix = 'lavatory-dist-') {
@@ -156,7 +157,7 @@ test('roots/list auto-discovers repoA from unrelated cwd and switches cleanly to
     roots: [{ uri: pathToFileURL(repoA).href, name: 'repoA' }],
   });
   try {
-    assert.equal(session.client.getServerVersion()?.version, '0.1.1');
+    assert.equal(session.client.getServerVersion()?.version, '0.2.0');
 
     const initialList = await session.client.callTool(
       { name: 'doc_list', arguments: {} },
@@ -321,7 +322,7 @@ test('client without roots capability falls back seamlessly to launcher cwd name
   }
 });
 
-test('exposes and resolves all five universal MCP prompts with and without LAVATORY_HISTORY=1', async (t) => {
+test('exposes and resolves all six universal MCP prompts with and without LAVATORY_HISTORY=1', async (t) => {
   const tempRoot = await makeTempDir(t, 'lavatory-prompts-');
   const repoCwd = join(tempRoot, 'repo');
   const dataDir = join(tempRoot, 'data');

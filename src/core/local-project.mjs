@@ -1,6 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { ensurePrivateObjectDescription } from './private-description.mjs';
 
 const PROJECT_RE = /^lav-[0-9a-f]{32}$/;
 const DATA_FILES = ['docs.sqlite', 'docs.sqlite-wal', 'docs.sqlite-shm', 'docs.sqlite-journal',
@@ -38,7 +39,7 @@ function checkedRoot(value, code, requireAbsolute = false) {
   }
 }
 
-function readMarker(root) {
+export function readLocalProjectLayout(root) {
   const base = join(root, '.lavatory');
   const baseStat = lstatMaybe(base, 'LAVATORY_MARKER_INVALID');
   if (!baseStat) return null;
@@ -83,7 +84,7 @@ function readMarker(root) {
 function discoverLocal(cwd) {
   let dir = checkedRoot(cwd, 'LAVATORY_CWD_INVALID');
   for (;;) {
-    const found = readMarker(dir);
+    const found = readLocalProjectLayout(dir);
     if (found) return found;
     if (lstatMaybe(join(dir, '.git'), 'LAVATORY_CWD_INVALID')) return null;
     const parent = dirname(dir);
@@ -94,7 +95,7 @@ function discoverLocal(cwd) {
 
 function explicitLocal(value) {
   const root = checkedRoot(value, 'LAVATORY_ROOT_INVALID', true);
-  const found = readMarker(root);
+  const found = readLocalProjectLayout(root);
   if (!found) fail('LAVATORY_ROOT_INVALID');
   return found;
 }
@@ -123,8 +124,11 @@ export function resolveLocalProject({ cwd = process.cwd(), env = process.env } =
 
 export function initLocalProject(root) {
   const realRoot = checkedRoot(root, 'LAVATORY_ROOT_INVALID');
-  const existing = readMarker(realRoot);
-  if (existing) return existing;
+  const existing = readLocalProjectLayout(realRoot);
+  if (existing) {
+    ensurePrivateObjectDescription(realRoot);
+    return existing;
+  }
 
   const id = `lav-${randomUUID().replaceAll('-', '')}`;
   const target = join(realRoot, '.lavatory');
@@ -143,14 +147,20 @@ export function initLocalProject(root) {
     chmodSync(join(temp, 'project.json'), 0o600);
     renameSync(temp, target);
     temp = undefined;
-    return { root: realRoot, project: id, dataDir: join(target, 'local') };
   } catch (error) {
     if (temp) {
       try { rmSync(temp, { recursive: true, force: true }); } catch {}
     }
     if (typeof error?.code === 'string' && error.code.startsWith('LAVATORY_')) throw error;
-    const raced = readMarker(realRoot);
-    if (raced) return raced;
+    const raced = readLocalProjectLayout(realRoot);
+    if (raced) {
+      ensurePrivateObjectDescription(realRoot);
+      return raced;
+    }
     fail('LAVATORY_INIT_FAILED');
   }
+  // Keep the documented { root, project, dataDir } result shape; the
+  // description status is available from ensurePrivateObjectDescription.
+  ensurePrivateObjectDescription(realRoot);
+  return { root: realRoot, project: id, dataDir: join(target, 'local') };
 }

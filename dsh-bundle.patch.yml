@@ -10,7 +10,7 @@
         command: npx
         args:
           - '-y'
-          - agent-lavatory
+          - agent-lavatory@0.2.0
         env:
           LAVATORY_HISTORY: '1'
         failOnStartupError: false

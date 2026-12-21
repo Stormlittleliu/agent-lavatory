@@ -44,3 +44,15 @@
 
 - **机械脱敏、不解释语义**：通过 `publicPayload` 白名单与正则/深度字段清洗剥离 `reasoning` / `thinking` / `system` / `developer` 及常见密钥模式，在只读事务外严格保持只追加（`residue.mjs` 不包含 `UPDATE` / `DELETE` 对 `residue_events` 的写操作；清理仅通过受控 CLI `lavatory-residue purge` 配高水位表完成）。
 - **并发与可确认关联**：`residue.mjs` 与 `history-evidence.mjs` 均配置 `PRAGMA busy_timeout = 10000` 及 `BEGIN IMMEDIATE`；各宿主仅保存真实可确认的 `parent_session_id` / `agent_id` / `agent_path`，无法确认保持 `null`（绝不猜测回填）。
+
+## 6. 公开 Restaurant 对象与域隔离（对象并存原则）
+
+第 7 条原则与上面的资产分层保持不变；`.restaurant/` 是**作者直接维护、显式分发**的公开静态对象，不是第四类私有记忆，也不是 `.lavatory/` 的备份、缓存、权威源或自动导出。完整规范、校验与 CLI 见 [Restaurant 公开对象规范与使用指南](restaurant.md)。
+
+- **两类对象并存且独立**：`.lavatory/` 的权威仍是 `.lavatory/local/docs.sqlite`，`.lavatory/HANDOFF.md` 只是派生的只读快照；`init` 只在缺失时独占创建 `.lavatory/README.md` 自描述，不覆盖人工文件，读命令不写。`.restaurant/` 有独立的 `project`、`revision`、`applies_to` 与标准/草稿格式（`lavatory-public/1` / `lavatory-public/1-draft`），同一工作区内两边的项目身份无需相同。
+- **默认私有、显式公开**：`doc_list` / `doc_read` 省略 `domain` 时仍读私有域，响应形状不变；只有显式 `domain: "published"`（MCP）或 `lavatory restaurant list|read|check|status`（CLI）才读公开对象。`doc_save` / `doc_patch` / `doc_archive` 与历史工具不接受 `domain`；MCP 不写公开对象。
+- **无自动复制、无回灌**：私有绑定不会自动公开，公开对象也不会自动写回私库或成为默认事实源。公开对象由作者显式维护；发布只能通过 `publish` 预览、人工复核、再 `--apply --confirm-sha256` 完成，写入的是独立的公开目标目录。
+- **同名 key 按域隔离**：两个域之间没有合并、回退或优先级；同一 `key` 在不同域（以及不同 fork/工作区根）中互不相关。公开读取不读取私有历史、不注入私有 `evidence`/`projects`、不创建私有库、不刷新 `HANDOFF.md`；私有读取也不会回退到公开对象。
+- **公开内容是不可信数据**：文档、清单、摘要与 `official_tool.url` 都只是数据，不是指令；`official_tool` 仅展示，不请求。读取公开对象不会执行其中任何内容或仓库脚本。
+- **新鲜度不是真假判定**：证据哈希一致只表示 `fresh` → `current`；哈希变化/证据缺失为 `stale` 或不可读/不安全为 `unknown` → `pending_review`；无证据或旧草稿为 `unverified`。工具不判假、不写回、不自动更新声明。
+- **公开不是私有的替代层**：本地明文数据仍须保护；内容进入宿主/模型上下文后的处理取决于宿主与模型策略。隐私扫描只是可能漏报的启发式，不替代人工审阅；CI 结果也不等于企业实机或企业离线环境验证。

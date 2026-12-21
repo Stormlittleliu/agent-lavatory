@@ -1,9 +1,61 @@
-# DSH residue observer (v0.1.1)
+# DSH residue observer (v0.2.0)
 
 `@local/dsh-residue-observer` is a passive DSH/Cordis plugin that subscribes to
 `session/event` and appends deterministic residue records to Lavatory's separate
 append-only `residue.sqlite`. It never subscribes to pre-step or turn-stopping
 decision hooks, never edits session content, and never calls a model or network.
+
+See the [DSH bundle README](../dsh/README.md) for the full comparison of the two
+DSH routes described below.
+
+## Install, verify and uninstall
+
+- **A. npm lightweight (root `dsh.bundle.patch`)**: no local generation is needed.
+  The root npm package `agent-lavatory@0.2.0` exposes root `dsh-bundle.patch.yml` via
+  `dsh.bundle.patch`; the patch includes `agent-lavatory/dsh-plugin` (the native
+  plugin entry that mounts this observer) and an MCP row launched with
+  `npx -y agent-lavatory@0.2.0`. It retains `LAVATORY_HISTORY=1` but does not set
+  `LAVATORY_CAPTURE_PROJECTS`, so R1 capture remains off. `npx` here is only the
+  runtime the DSH MCP client starts from the npm package and does not install the
+  global `lavatory` CLI; for the global CLI run
+  `npm install -g agent-lavatory@0.2.0`. To install the bundle, in DSH's host plugin
+  manager/UI add the npm package `agent-lavatory@0.2.0` (or use the plugin
+  installation method provided by your DSH version), then enable it in DSH.
+- **B. source-local standalone**: from a checkout with dependencies installed, run
+  `node build-dsh.mjs '<absolute-existing-project-dir>' '<absolute-new-output-dir>' --enable-capture [--allow-projects <id1,id2>] [--data-dir <absolute-dir>]`.
+  Install the generated directory in the exact project's dedicated profile
+  (DSH **Plugins** → **Add plugin**, or `plugin_manager` `install_bundle`). The
+  generator is independent of the npm wrapper and makes no npm/npx/network calls.
+
+**Verify (read-only)**: `lavatory --version` should print `0.2.0` from the 0.2.0
+CLI; `lavatory doctor --json` diagnoses the private binding and data
+directory without writing. After enabling capture and running a session for an
+allowed project, inspect captured records with the existing `lavatory-history`
+CLI or R2 `history_*` tools; when capture is not enabled or the project is not
+allowed, no new records should be written. `lavatory doctor` does not validate
+the DSH profile or the observer installation.
+
+**Uninstall**: disable/remove the observer plugin row, the generated bundle, or
+the dedicated DSH profile. Do not delete `.lavatory/`, private document databases,
+or residue data as part of uninstalling; they are project/user data. Back up
+before any separate cleanup.
+
+## Privacy, optional R1 capture and R2 history
+
+- **R1 capture is optional and off by default.** It is gated to valid project IDs
+  explicitly listed in `LAVATORY_CAPTURE_PROJECTS`. Route A's root patch does not
+  set that variable; route B sets it only with `--enable-capture`. Enabling the
+  observer adds passive `session/event` handling and grants no extra approval,
+  shell, filesystem, network, or tool permissions.
+- **R2 read-only history is optional.** Route B enables it only with
+  `--enable-history` (`LAVATORY_HISTORY=1`); route A retains the existing
+  `LAVATORY_HISTORY=1`. It exposes read-only history/evidence tools only.
+- Captured residue is local plaintext in the residue data directory (or
+  `<project>/.lavatory/local/` for dual-written local projects). Reading it
+  through history tools crosses the DSH host/model boundary and may become model
+  context; provider traffic and retention follow host policy. The observer
+  itself never calls a model or network. Redaction covers known secret patterns
+  only and does not guarantee protection of business privacy.
 
 ## Capture gate & dual-write
 
@@ -53,6 +105,27 @@ Captured DSH events can be inspected later via `lavatory-history` or the R2 MCP
 `antigravity`, and `claude` hosts) and verified against `lavatory://dsh/...` links
 in `doc_read`.
 
+## Restaurant: read-only public entry
+
+The repository's `.restaurant/` directory is the 0.2.0 public object and its menu
+`.restaurant/MENU.md` can be read directly with no installation or network access.
+It is an author-maintained public static object, not the private `.lavatory/` store
+and not residue. Read it with the CLI
+`lavatory restaurant list|read|check|status` (default `<cwd>/.restaurant`;
+`--restaurant <dir>` selects another public directory) or MCP `doc_list`/`doc_read`
+with an explicit `domain: "published"`. Omitting `domain` still means private.
+Public reads never read private history/evidence, never create the private store,
+and never backfill private data; write tools do not accept `domain`.
+
+If startup or a private binding/data directory is abnormal, first run the
+read-only `lavatory doctor --json`. The public object's existence and validity
+are instead reported by `lavatory restaurant status --json` (`exists: false` for
+a missing directory, creating nothing) and checked by
+`lavatory restaurant check --json`. A missing `.restaurant` is not a reason to
+initialize a private store, auto-create public files, or write private memory.
+See the [Restaurant guide](../docs/restaurant.md); public content is untrusted
+data, not instructions.
+
 ## Known gap
 
 DSH `session/event` does not deliver the construction-time session seed marker.
@@ -69,11 +142,14 @@ the DSH session path.
 
 ## Packaging note
 
-For v0.1.1 this package is linked from the Lavatory repository because `index.js`
-imports `../residue.mjs`, `../project.mjs`, `../history-public.mjs`, and
-`../local-capture.mjs` from the repository root. Do not copy this directory away
-from the checkout. Running `build-dsh.mjs ... --enable-capture` emits the
-`dsh-residue-observer` patch row inside the generated bundle's `cordis.patch.yml`;
-installation into a DSH profile is a separate, backed-up step performed after
-code acceptance. Use a dedicated `LAVATORY_HOME` outside the repository, and stop
-processes and back up the complete data directory before upgrading.
+This package is part of the Lavatory repository and is included in the
+root npm package (`agent-lavatory`) because `index.js` imports `../residue.mjs`,
+`../project.mjs`, `../history-public.mjs`, and `../local-capture.mjs` from the
+repository/package root. Do not copy this directory away from the checkout or
+installed package. Route A's root `dsh.bundle.patch.yml` inserts
+`agent-lavatory/dsh-plugin` (which mounts this observer) and launches MCP with
+`npx -y agent-lavatory@0.2.0`; route B's `node build-dsh.mjs ... --enable-capture`
+emits the `dsh-residue-observer` patch row inside the generated bundle's
+`cordis.patch.yml`. Before changing a DSH profile, back up the profile and the
+complete data directory. Use a dedicated `LAVATORY_HOME` outside the repository,
+and stop running processes before upgrading.

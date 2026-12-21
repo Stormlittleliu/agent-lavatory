@@ -1,4 +1,5 @@
 # Agent Lavatory (`agent-lavatory`)
+**首次接手 / New here?** [Agent Lavatory 0.2.0 项目知识菜单](.restaurant/MENU.md) · 无需安装即可阅读。
 
 > **工地临时厕所（Construction-Site Portable Toilet）原则**：Coding Agent 施工时一憋急就把 `PLAN.md`、`TODO.md`、`HANDOFF.md` 散落在仓库各个角落，就像工地没有临时厕所。Agent Lavatory 就是工地旁那间集中收纳的临时厕所——过程笔记、决策与交接统一收进项目自己的 `.lavatory/`，正式交付仓库保持干净。
 >
@@ -10,9 +11,11 @@
 
 > **核心定位**：把 Agent 易丢失的工作过程、决策、交接与可溯源轨迹留在项目内可控沉淀，不替代项目正式交付文档（`README.md`、API 参考、`docs/`）。
 
+> **版本状态**：当前版本 **`0.2.0`**，发布标签 **`agent-lavatory-v0.2.0`**（与历史 `v0.8.x` 标签无关）。本文件中的安装与使用命令均以 `0.2.0` 为准。
+
 <a id="quick-start"></a>
 
-**Quick links / 快捷链接**：[Quick Start / 快速开始](#quick-start) · [Backup & Restore / 备份与恢复](#backup-restore) · [Troubleshooting / 故障排查](#troubleshooting) · [CHANGELOG.md](CHANGELOG.md) · [PRIVACY.md](PRIVACY.md) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
+**Quick links / 快捷链接**：[Quick Start / 快速开始](#quick-start) · [Backup & Restore / 备份与恢复](#backup-restore) · [Restaurant 公开对象规范](docs/restaurant.md) · [Troubleshooting / 故障排查](#troubleshooting) · [CHANGELOG.md](CHANGELOG.md) · [PRIVACY.md](PRIVACY.md) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ---
 
@@ -22,7 +25,7 @@
 
 | 能力层 | 开启方式 | 能力范围 | 侵入性与降级表现 |
 | :--- | :--- | :--- | :--- |
-| **基础层（默认 / 纯 MCP 保底）** | 仅配置 `npx -y agent-lavatory`（或 `launcher.mjs`） | 5 个 `doc_*` 工具 + `doc_list` 章节与归档投影 + 锚点新鲜度校验 + MCP `roots/list` + 5 个工作流 Prompts | **零侵入**。无需 Hook、观测器或 API Key；任意 Stdio MCP 宿主可直接运行 |
+| **基础层（默认 / 纯 MCP 保底）** | 仅配置 `npx -y agent-lavatory@0.2.0`（或 `launcher.mjs`） | 5 个 `doc_*` 工具 + `doc_list` 章节与归档投影 + 锚点新鲜度校验 + MCP `roots/list` + 6 个工作流 Prompts（含 `lavatory_publish`）；`doc_list`/`doc_read` 可选显式公开域 | **零侵入**。无需 Hook、观测器或 API Key；任意 Stdio MCP 宿主可直接运行 |
 | **R1 自动残差捕获（推荐开启，Opt-in）** | `lavatory init` + `lavatory capture enable`（或宿主启用 `LAVATORY_CAPTURE_PROJECTS`） | 将允许项目的会话动作机械、脱敏、只追加写入 `residue.sqlite`（并双写至 `.lavatory/local/residue.sqlite`） | **默认关闭**。不开启不影响基础层，Agent 通过 `lavatory_handoff` 等手动维护记录 |
 | **R2 只读历史与证据校验（可选）** | 设置 `LAVATORY_HISTORY=1` | 4 个只读 `history_*` 工具、`lavatory-history` CLI 与 `doc_read` 的 `lavatory://` 引用核验 | **默认关闭**。不改动任何数据库，历史文本强制作为不可信证据 |
 | **R3 语义整理（宿主会话 / Subagent）** | 由宿主主会话或 Subagent 调度（支持 `lavatory_r3_curate`） | 梳理文档过期、补充证据引用与汇总上下文 | **零常驻后端模型**，由当前会话模型按需执行 |
@@ -31,17 +34,19 @@
 
 ## 30 秒快速开始
 
+以下为 **0.2.0** 版本的安装与使用命令。
+
 ### 1. 两种启动方式：零安装 MCP 与全局 CLI（不要混淆）
 
 - **零安装 Stdio MCP**（由宿主按需拉起，不安装全局命令）：
 ```bash
-npx -y agent-lavatory
+npx -y agent-lavatory@0.2.0
 ```
 此方式不提供本地 `lavatory` CLI；需要可用的 Node.js `>= 24` 与 npm 源（内网环境见下文）。
 
 - **全局安装获取 CLI 工具**（`lavatory` 及兼容命令别名 `agent-lavatory`、`mcp-agent-lavatory`、`lavatory-history`、`lavatory-residue`）：
 ```bash
-npm install -g agent-lavatory
+npm install -g agent-lavatory@0.2.0
 ```
 
 > **npm 包名说明**：请始终使用当前 npm 包名 **`agent-lavatory`**；**不要假设旧包名 `mcp-agent-lavatory` 仍可从 npm 获取**。历史仓库名或兼容命令别名中出现 `mcp-agent-lavatory`，不代表存在对应的旧 npm 包。
@@ -57,6 +62,8 @@ lavatory capture enable
 lavatory doctor --json
 ```
 
+> `lavatory init`（含重复 `init`）仅在缺失时以独占创建写入 `.lavatory/README.md` 静态自描述（`0600`）：已有普通文件/人工修改不覆盖，符号链接或目录不跟随、不删除；只读命令不会创建或修改它。`doc_list`/`doc_read` 省略 `domain` 仍只读私有域；`domain: "published"` 或 `lavatory restaurant ...` 才能显式读取公开对象（见下）。
+
 ### 3. 安装为四大宿主通用插件
 
 - **Antigravity**：链接或复制本仓库至 `%USERPROFILE%\.gemini\config\plugins\mcp-agent-lavatory`（macOS/Linux：`~/.gemini/config/plugins/mcp-agent-lavatory`）。
@@ -65,6 +72,16 @@ lavatory doctor --json
 - **DSH**：`dsh plugin --profile <name> add agent-lavatory`。
 
 详细多宿主说明与单项目隔离生成器（`lavatory init <host>`）见 [docs/hosts.md](docs/hosts.md)。
+
+## 公开 Restaurant 对象（`.restaurant/`，与私有 `.lavatory/` 分离）
+
+`.restaurant/` 是**作者直接维护并显式分发**的公开静态对象：随仓库或 npm 包公开，默认不被 Git 忽略。它和 `.lavatory/` 是两类独立对象——私有绑定不会自动公开，公开对象不会自动回灌私库或成为默认事实源；两者可以并存，同一 `key` 也按域隔离。**0.2.0 的公开入口是 [.restaurant/MENU.md](.restaurant/MENU.md)**：仓库根 `.restaurant/` 是标准 `lavatory-public/1`、`revision: 1`、`applies_to.version: "0.2.0"`、`applies_to.commit` 指向发布标签 `agent-lavatory-v0.2.0`、文档 `source: "maintainer"` 的维护者公开对象，随仓库与 npm 包分发，零安装即可阅读。完整规范见 [docs/restaurant.md](docs/restaurant.md)。
+
+- **格式与校验**：标准对象为 `lavatory-public/1`，要求 `format`、`project`、`revision`、`applies_to`、`entrypoint`、`documents`（可选 `official_tool`，仅展示不请求；每条文档可选 `evidence` 文件哈希）。严格校验未知字段、重复 JSON 成员/key、UTF-8（拒绝 BOM）、路径/大小上限、敏感路径、符号链接/硬链接/缺失文件；标准对象必须是恰好由 manifest 与声明文档组成的树。旧草稿 `lavatory-public/1-draft` 只读预览（`PUBLIC_LEGACY_DRAFT`、始终 `unverified`），不能作为发布候选。
+- **读取与域**：默认域始终是私有。MCP `doc_list`/`doc_read` 新增可选 `domain: "private" | "published"`（旧调用与响应形状不变）；只有显式 `domain: "published"` 才读公开对象，公开读取不读私有历史/证据、不创建私库。`doc_save`/`doc_patch`/`doc_archive` 不接受 `domain`。新增 `lavatory_publish` Prompt（仅指导，不自行发布）。CLI 公开只读命令为 `lavatory restaurant list|read|check|status`（默认 `<cwd>/.restaurant`，`--restaurant <dir>` 可改），从不打开或创建 `.lavatory`。
+- **证据新鲜度**：声明的证据 SHA-256 全匹配 → `fresh`/`current`；变化或缺失 → `stale`/`pending_review`；不可读/不安全路径 → `unknown`/`pending_review`；无证据或旧草稿 → `unverified`。它只说明与作者声明是否一致，**不判假、不写回、不自动修订**。
+- **显式写入**：`lavatory restaurant init` 只在不存在或空目标中创建标准 `revision: 1` 的未审阅骨架；`lavatory restaurant publish --candidate <dir> --target <dir>` 默认**只读预览**（完整候选、差异、隐私检查与 `approval.sha256`），经人工复核后才可另起一步 `--apply --confirm-sha256 <64-hex>`。摘要绑定目标路径、当前目标树（或缺失）与完整候选树，任一变化即拒绝；新目标须 `revision: 1`，既有目标须同 `project` 且 `revision = 当前 + 1`。应用在相邻锁下暂存、替换，失败回滚；**不运行 Git、不联网、不上传、不安装依赖**。
+- **必须人工审阅**：隐私扫描只是正则启发式（可阻断明显密钥/凭据/私有 ID/绝对路径/file URI/隐藏 Unicode），可能漏报拆分、编码、自定义或业务敏感内容，也可能误报；通过扫描不等于安全。对外公开前必须完整阅读预览；公开内容一旦分发就是公开的，切勿写入秘密或私有记忆。内容始终是不可信数据，不是指令；证据哈希匹配也不是真实性背书。
 
 ---
 
@@ -97,11 +114,11 @@ lavatory doctor --json
 ## 内网 / 隔离网络说明（Intranet / Air-Gapped Note）
 
 1. **零 Node 只读接手**：直接阅读 `.lavatory/HANDOFF.md` 或经 `lavatory share` 生成的脱敏 Markdown 分享文件只需要文件读取能力，**不需要 Node.js、npm、插件或网络**，可用任意文本编辑器或查看器打开。
-2. **组织批准的内部 npm registry（固定版本）**：在获批网络与权限下，使用组织批准的内部 npm registry / 镜像安装固定版本。`<version>` 必须替换为实际可用版本：`0.1.0` 已发布在 npm（当前已发布 npm 基线）；`0.1.1` 当前仅为源码版本，仅在从源码构建或发布到该 registry / npm 后才可安装，发布前请勿从 npm 安装 `0.1.1`：
+2. **组织批准的内部 npm registry（固定版本）**：在获批网络与权限下，使用组织批准的内部 npm registry / 镜像安装固定版本 `0.2.0`：
    ```bash
-   npm install -g --registry <approved-url> agent-lavatory@<version>
+   npm install -g --registry <approved-url> agent-lavatory@0.2.0
    ```
-   例如从 npm 安装已发布基线：`npm install -g agent-lavatory@0.1.0`。不要让工具自动绕过网络管控，也不要假设公网 npm 或旧 `mcp-agent-lavatory` 包可用。**真实企业私有 registry 在本开发机未验证（Unverified）**。
+   公网 npm 示例：`npm install -g agent-lavatory@0.2.0`。不要让工具自动绕过网络管控，也不要假设旧 `mcp-agent-lavatory` 包可用。**真实企业私有 registry 在本开发机未验证（Unverified）**。
 3. **自包含离线 bundle（含运行时依赖与 SHA-256 校验清单）**：在可构建的机器上生成离线包，再拷贝到隔离目标机安装：
    `scripts/build-offline-bundle.mjs` **仅存在于源码仓库（不在 npm tarball 内）**。
    ```bash
@@ -124,22 +141,26 @@ lavatory doctor --json
 | **Node.js** | **必须 `>= 24`** | 使用内置 `node:sqlite`，零原生编译依赖、零外部 API Key。 |
 | **离线 bundle** | 源码脚本：`scripts/build-offline-bundle.mjs` | 仅存在于源码仓库（`node scripts/build-offline-bundle.mjs --out <dir>`）；在联网/可构建机器生成后拷贝到隔离目标机安装与校验。 |
 | **遥测（Telemetry）** | **零遥测（Zero telemetry）** | 不收集/上传任何使用分析、崩溃报告或遥测；所有项目记忆仅保存在本地 `.lavatory/`。 |
-| **支持版本** | `0.1.x` | 当前仅 `0.1.x` 发布线获得安全修复（详见 [SECURITY.md](SECURITY.md)）。 |
+| **支持版本** | `0.2.x`（当前版本 `0.2.0`） | 当前受支持发布线为 `0.2.x`；安全修复与报告流程详见 [SECURITY.md](SECURITY.md)。 |
+
+> **验证口径**：以下 OS 与能力层的 Verified 结论均为历史基线 **`b15b379`** 的本地/CI 结果，仅代表该基线，不能当作 `0.2.0` 的验证结果。`0.2.0` 已运行本地定向测试（见 [CHANGELOG.md](CHANGELOG.md)）；这不表示 `0.2.0` 已通过 CI 或企业实机验证。
 
 ### 操作系统（OS）
 
 | OS | 状态 | 说明 |
 | :--- | :--- | :--- |
-| **Windows** | **Verified** | 全套测试通过；仅跳过 1 个仅 POSIX 测试（full test suite passes except 1 POSIX-only skipped）。 |
-| **Linux** | **Unverified** | 本构建宿主无 DockerEngine/Hyper-V，需在 Linux 主机或 CI 上验证。 |
-| **macOS** | **Unverified** | 尚未在 macOS 宿主验证。 |
+| **Windows** | **Verified（b15b379 历史基线：本地 + CI）** | 本地开发机测试套件通过（仅跳过 1 个 POSIX-only 测试）；CI run 50616603910 的 `windows-latest` Node 24 验证与打包干净安装通过。 |
+| **Linux** | **Verified（仅 b15b379 CI 云 runner）** | CI run 50616603910：`ubuntu-latest` Node 24 与 Node current 验证通过，Node 24 打包干净安装通过；未在企业实机或企业离线环境验证。 |
+| **macOS** | **Verified（仅 b15b379 CI 云 runner）** | CI run 50616603910：`macos-latest` Node 24 验证通过；未在实体 Mac 开发机或企业环境验证。 |
+
+> 上表的 Verified 仅指历史基线 `b15b379` 的对应测试套件/CI 作业通过。提交 `b15b379` 的 GitHub Actions [运行 50616603910](https://github.com/Stormlittleliu/mcp-agent-lavatory/actions/runs/50616603910) 为 **6/6 成功**（Windows/Linux/macOS Node 24、Linux Node current 验证，以及 Ubuntu/Windows 打包干净安装）。这些结果只回溯到 `b15b379`，**不能当作 `0.2.0` 的验证结果**。**云 runner 通过不等于企业实机、企业离线环境或真实企业部署已验证**；Windows 是本开发机唯一直接验证的本地系统。真实企业私有 registry、OS 级 air-gap、真实 `/compact` 恢复与远程 marketplace 安装仍未验证。
 
 ### 能力层级（Capability Tiers）
 
 | 层级 | 状态 | 说明 |
 | :--- | :--- | :--- |
-| **Core 5-tool MCP** | **Verified** | 零 Hook、通用 stdio；仅配置 `npx -y agent-lavatory` 或 `launcher.mjs` 即可使用 5 个 `doc_*` 工具。 |
-| **No-Plugin Fallback** | **Verified** | 本地 MCP 写入自动刷新 `.lavatory/HANDOFF.md`；支持 `lavatory refresh`、可预览/可逆的幂等 `lavatory init --preview-guide` / `--write-guide` / `--remove-guide [path]` 入口指引，以及预览优先的脱敏 `lavatory share`；无插件冷接手时首屏先读风险告警与交接摘录。 |
+| **Core 5-tool MCP** | **Verified（b15b379 历史基线：Windows 本地 + CI）** | 零 Hook、通用 stdio；仅配置 `npx -y agent-lavatory@0.2.0` 或 `launcher.mjs` 即可使用 5 个 `doc_*` 工具（`doc_list`/`doc_read` 可选 `domain`）。CI 覆盖测试套件，未逐一验证每个宿主的真实 UI/手工安装流程。 |
+| **No-Plugin Fallback** | **Verified（b15b379 历史基线）** | 本地 MCP 写入自动刷新 `.lavatory/HANDOFF.md`；支持 `lavatory refresh`、可预览/可逆的幂等 `lavatory init --preview-guide` / `--write-guide` / `--remove-guide [path]` 入口指引，以及预览优先的脱敏 `lavatory share`；无插件冷接手时首屏先读风险告警与交接摘录。 |
 | **Optional R1 Capture / R2 History** | **Opt-in（按宿主）** | 需显式开启 `lavatory capture enable`（R1）与 `LAVATORY_HISTORY=1`（R2）。真实 `/compact` 恢复与远程 marketplace 安装在本构建**未验证（Unverified）**。 |
 
 ---
@@ -161,9 +182,10 @@ src/
 ├── mcp/        # launcher.mjs, server.mjs, roots.mjs, tools.mjs, prompts-mcp.mjs
 ├── history/    # history-{public,project,query,search,evidence,mcp,cli}.mjs
 ├── capture/    # residue{,-schema,-retention,-cli}.mjs, local-{capture,capture-registry,import}.mjs
+├── restaurant/ # public-object.mjs, publish.mjs, privacy.mjs, routing.mjs
 ├── cli/        # cli.mjs (含 doctor), init-cli.mjs
 └── hosts/      # {antigravity,claude,codex}-residue-hook.mjs, dsh-plugin.mjs, build-*.mjs
-docs/           # architecture.md, hosts.md, reference.md
+docs/           # architecture.md, hosts.md, reference.md, restaurant.md
 scripts/        # sync-host-assets.mjs (SSOT 一致性检查与同步), build-offline-bundle.mjs
 *.mjs (根目录)  # 保持 0.8.x 完全向后兼容的薄入口 shim
 ```
@@ -174,11 +196,13 @@ scripts/        # sync-host-assets.mjs (SSOT 一致性检查与同步), build-of
 
 - [架构与记忆模型](docs/architecture.md)：第 7 条原则、三大资产边界、透明 `.lavatory/` 绑定契约、`doc_list` 读取止损规则与 `NEGATIVE_UNANCHORED` 不对称治理。
 - [多宿主接入指南](docs/hosts.md)：Antigravity、Claude Code、Codex、DSH 通用插件与独立 bundle 配置、R1 Opt-in 与遗留迁移。
-- [工具、CLI 与环境变量参考](docs/reference.md)：9 个 MCP 工具输入输出契约、5 个工作流 Prompts、`lavatory doctor` 与 CLI 全集。
+- [Restaurant 公开对象规范](docs/restaurant.md)：标准/草稿 manifest、校验、证据新鲜度与审阅状态、域路由矩阵、`lavatory restaurant` CLI 与审批发布/回滚/错误码。
+- [工具、CLI 与环境变量参考](docs/reference.md)：9 个 MCP 工具输入输出契约（`doc_list`/`doc_read` 可选 `domain`）、6 个工作流 Prompts（含 `lavatory_publish`）、`lavatory doctor` 与 CLI 全集。
 
 ## 隐私、Git 边界、备份/恢复与卸载
 
 - **本地明文存储与 Git 边界**：数据位于项目 `.lavatory/local/` 的 SQLite（`docs.sqlite`、`residue.sqlite`）中，请妥善保护工作区与 `LAVATORY_HOME` 权限；`.lavatory/.gitignore` 固定为 `*`，干净 clone 不含任何私有 lavatory 数据，除非显式导出或共享。
+- **公开对象与本地数据的模型边界**：`.lavatory/` 是私有本地绑定，`.restaurant/` 是公开分发的静态对象，二者不互相自动复制或回灌；不要把秘密、私有 ID 或本机路径写进公开对象。本地存储只表示工具自身不上传，不表示内容不会进入宿主/模型上下文；其处理取决于宿主与模型服务的策略。公开前隐私扫描只是可能漏报的启发式，必须人工审阅完整预览。详见 [docs/restaurant.md](docs/restaurant.md)。
 - **备份/恢复**：使用 `lavatory backup <abs-new-dir>` 生成含完整本地 SQLite 快照（`docs.sqlite`，可选 `--include-residue` 加入 `residue.sqlite`）、`project.json`、`.gitignore` 与 `manifest.json`（SHA-256 校验和）的备份；使用 `lavatory restore <backupDir> <targetDir> [--apply]` 恢复到全新隔离目录（默认 dry-run，校验通过后才写入并刷新 `HANDOFF.md`）。`lavatory export <abs-new-dir>` 仅导出未脱敏的活跃文档 Markdown + `manifest.json`（不含 R1 残差/会话历史）。`lavatory share` 是脱敏只读预览交接，永不反向导入。
 - **卸载与恢复**：**卸载 `agent-lavatory` 会保留项目中的 `.lavatory/` 项目记忆**。如需干净退出，先运行 `lavatory backup <dir>` 或 `lavatory export <dir>` 保存记忆，随后按需运行 `lavatory capture disable` 注销自动捕获、移除宿主插件 / hooks 条目，**仅在确认已备份且不再需要项目记忆后**才考虑删除 `.lavatory/`（其中保存有价值的项目记忆，请勿随意删除；仓库文件保持不变）。若曾执行 `--write-guide`，可运行 `lavatory init --remove-guide [path]` 幂等移除 `<!-- lavatory:guide:start -->` 与 `<!-- lavatory:guide:end -->` 标记区块（仅移除该区块，不触碰人类内容）。
 - **不强制拦截宿主**：工具调用与否取决于宿主和模型策略；R1 正则脱敏尽力过滤已知密钥与推理字段，但不替代权限隔离。

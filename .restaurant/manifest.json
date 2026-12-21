@@ -1,0 +1,34 @@
+{
+  "format": "lavatory-public/1",
+  "project": "agent-lavatory",
+  "revision": 1,
+  "applies_to": {
+    "version": "0.2.0",
+    "commit": "tag:agent-lavatory-v0.2.0"
+  },
+  "entrypoint": "MENU.md",
+  "documents": [
+    {
+      "key": "project-menu",
+      "kind": "note",
+      "title": "Agent Lavatory 项目知识菜单",
+      "version": 1,
+      "status": "active",
+      "scopes": ["overview", "architecture"],
+      "source": "maintainer",
+      "path": "MENU.md",
+      "summary": "Agent Lavatory 0.2.0 发布知识菜单：说明私有与公开双域、缺库诊断、架构理由、DSH 入口、限制与验证边界。",
+      "evidence": [
+        {
+          "type": "file",
+          "path": "src/core/doctor.mjs",
+          "sha256": "6cc5dbae6cc62bf21736c83f234d885be90980f8fb76b26c62ab6a30f58ec457"
+        }
+      ]
+    }
+  ],
+  "official_tool": {
+    "name": "agent-lavatory",
+    "url": "https://github.com/Stormlittleliu/mcp-agent-lavatory"
+  }
+}

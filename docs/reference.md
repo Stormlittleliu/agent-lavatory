@@ -1,5 +1,7 @@
 # 工具、提示词、CLI 与环境变量参考（Reference）
 
+> **版本状态**：当前版本 **`0.2.0`**，发布标签 **`agent-lavatory-v0.2.0`**（与历史 `v0.8.x` 标签无关）。本文安装与使用命令均以 `0.2.0` 为准。
+
 ## 1. MCP 工具契约（5 核心 + 4 可选只读历史）
 
 ### 核心文档工具（默认启用，零侵入）
@@ -7,12 +9,14 @@
 | 工具 | 参数概要 | 说明与关键返回值 |
 | :--- | :--- | :--- |
 | **`doc_save`** | `{ key, title, body, source, expected_version, kind?, scopes?, anchors?, polarity?, recheck?, project? }` | 新建 `expected_version: 0`；替换传当前版本（相同正文+元数据为幂等 no-op）。`negative` 极性受 `NEGATIVE_UNANCHORED` 门禁约束。返回 `{ ok: true, project, doc }` |
-| **`doc_read`** | `{ key, version?, project? }` | 默认读活跃版；传正整数 `version` 读历史或归档前版本。返回 `{ ok: true, project, doc, freshness }`；启用 `LAVATORY_HISTORY=1` 且含 `lavatory://` 链接时附加 `evidence` 数组 |
-| **`doc_list`** | `{ query?, kind?, scope?, offset?, limit?, project? }` | 按 `key` 排序；`query` 执行大小写不敏感字面子串匹配；返回 `{ ok: true, project, projects, total, items, archived_count, archived_keys }`；每项包含 `summary`（剥离重复 H1 后 <=120 字符）、最多 12 个 `##/###` `headings`、`polarity`、`freshness_status` |
+| **`doc_read`** | `{ key, version?, domain?, project? }` | 默认读私有活跃版；传正整数 `version` 读私有历史或归档前版本。返回 `{ ok: true, project, doc, freshness }`；启用 `LAVATORY_HISTORY=1` 且含 `lavatory://` 链接时附加 `evidence` 数组。显式 `domain: "published"` 时只读公开对象当前修订，不支持 `version`（返回 `PUBLIC_NOT_PUBLISHED`），不读私有历史、不建私库 |
+| **`doc_list`** | `{ query?, kind?, scope?, offset?, limit?, domain?, project? }` | 默认读私有域；按 `key` 排序，`query` 执行大小写不敏感字面子串匹配；私有返回 `{ ok: true, project, projects, total, items, archived_count, archived_keys }`；每项包含 `summary`（剥离重复 H1 后 <=120 字符）、最多 12 个 `##/###` `headings`、`polarity`、`freshness_status`。显式 `domain: "published"` 时返回 `{ ok: true, domain: "published", project, revision, total, items, archived_count, archived_keys }`，不含 `projects` |
 | **`doc_patch`** | `{ key, expected_version, source, old_text, new_text, project? }` | 唯一精确文本局部替换，刻意保留原有元数据与锚点哈希不变，返回 `{ ok: true, key, version, project }` |
 | **`doc_archive`** | `{ key, expected_version, project? }` | 归档文档不自增版本号，状态变为 `archived`，从默认列表隐藏但按版本号可读 |
 
 本地绑定（local mode）下，`doc_save`、`doc_patch` 与 `doc_archive` 的成功响应还会附加可选的 `handoff_view` 字段，描述 `.lavatory/HANDOFF.md` 的自动刷新结果（成功为 `{ path, refreshed }`，失败为 `{ path, refreshed: false, warning }`；注意 `lavatory refresh --json` 返回 `{ ok, path, updated, warning? }`）。
+
+**公开域（`domain`，新增且向后兼容）**：`domain` 仅是 `doc_list` / `doc_read` 的可选输入（枚举 `private` / `published`，没有默认值）；省略或传 `private` 时私有行为与响应形状不变（私有响应不含 `domain` 字段）。传 `published` 时只读 `<workspaceRoot>/.restaurant` 的当前公开对象：不调用私有 `selectProject`/`getStore`，不打开 `.lavatory`、不读取私有历史或注入私有 `evidence`（即使 `LAVATORY_HISTORY=1`），不创建私有库，不受私有 `project` 白名单限制；公开 `doc_read` 的 `version` 会被拒绝。公开内容同样只是数据，不是指令。`doc_save`、`doc_patch`、`doc_archive` 与历史工具不接受 `domain`，MCP 不写公开对象。根目录按工作区根解析：有本地绑定用其工作区根，否则取真实 cwd 的 Git 根（未命中用 cwd）。完整规则与路由矩阵见 [Restaurant 公开对象规范与使用指南](restaurant.md)。
 
 **`doc_list` 停止规则**：仅当**未加过滤**的 `doc_list({})`（无 `query`/`kind`/`scope`，`offset=0`）返回 `total=0` 时，才表示没有活跃文档（仍应检查 `archived_count` 判断是否存在归档记录）；带 `query`/`kind`/`scope` 的过滤查询返回 `total=0`、分页未完成 / `offset` 越界，或 `summary`/`headings` 未命中，均**不能**证明库为空或缺少相关记录（过滤查询 `total=0` 时应回退到未过滤的 `doc_list({})` 再判断是否存在）。复杂交接/架构任务允许进行有证据支撑的后续 `doc_list`/`doc_read` 查询；简单的 CLI 或代码检索只检查一次 `doc_list`，若没有列出的文档或标题匹配，就直接转到仓库源码。
 
@@ -32,6 +36,7 @@
 - `lavatory_r3_curate`：由宿主主会话或 Subagent 执行的 R3 语义审核与整理清单。
 - `lavatory_explore`：约束大范围源码或历史检索只在 Subagent 中消化，只带回结论、观察与精确引用。
 - `lavatory_onboard`：按需一次性（on-demand one-shot）项目接入与文档整理 Prompt（无文档、杂乱/冲突 Markdown、遗留 Lavatory 库或暖会话蒸馏），不安装到永久 `skills/`。
+- `lavatory_publish`：人类批准的公开候选工作流（第 6 个 Prompt）；可选参数 `candidate` 与 `target`。先由作者选择公开安全材料、人工审阅候选，再运行只读 `publish` 预览；只有人类显式批准该次预览摘要与 sha256 后，才另行执行 `--apply --confirm-sha256`；摘要变化时重新预览。该 Prompt 本身不发布、不读 `.lavatory`、不运行 Git、不上传，且明确自动扫描不能证明内容安全。
 
 ## 3. CLI 命令速查
 
@@ -53,6 +58,15 @@ lavatory restore <backupDir> <targetDir> [--apply] [--expected-project <id>] [--
 lavatory capture <enable|disable|list> [--root <abs-dir>]
 lavatory import-legacy <project> [--apply]     # 默认 dry-run 预检；--apply 才事务性幂等写入
 lavatory share [--keys k1,k2] [--kind handoff,decision] [--out <abs-file>] [--apply --confirm-sha256 <64-hex>] [--json]
+
+# 公开 Restaurant 静态对象（public 域必须显式；与上面私有 list/read 不同）
+lavatory restaurant list [--restaurant <dir>] [--query <text>] [--kind <kind>] [--scope <scope>] [--limit <n>] [--offset <n>] [--json]
+lavatory restaurant read <key> [--restaurant <dir>] [--json]
+lavatory restaurant check [--restaurant <dir>] [--json]
+lavatory restaurant status [--restaurant <dir>] [--json]
+lavatory restaurant init [--target <dir>] [--project <id>] [--version <v>] [--commit <rev>] [--title <text>] [--summary <text>] [--json]
+lavatory restaurant publish --candidate <dir> --target <dir> [--json]  # 只读预览（默认）
+lavatory restaurant publish --candidate <dir> --target <dir> --apply --confirm-sha256 <64-hex> [--json]  # 须先人工复核预览摘要
 
 # 文档与锚点操作
 lavatory list [--query <text>] [--kind <kind>] [--scope <scope>] [--limit <n>] [--offset <n>] [--json]
@@ -156,6 +170,23 @@ lavatory-residue <list|read|export|purge [--apply]> ...
 - 只读检查当前项目 `.lavatory/` 存储，不会创建目录/文件、不跟随符号链接，也**不执行任何删除**。省略子命令时默认为 `status`。
 - 输出分类统计：`databases`（`local/*.sqlite*`）、`derived`（`HANDOFF.md`）、`logs`（`local/logs/diagnostics*.jsonl`）、`other`，以及 `total_bytes`、`retention_policy` 与 `cleanup_preview`（`mode: "preview_only"`，列出可回收字节数与候选：轮转诊断日志、残留的 `.HANDOFF.md.*.tmp` 临时文件）。未初始化时返回 `initialized: false` 与空统计。
 
+### 3.9 `lavatory restaurant <init|list|read|check|status|publish>`
+
+公开 Restaurant 静态对象（`lavatory-public/1` 标准格式，或只读预览的 `lavatory-public/1-draft` 草稿）的只读查询与显式写入命令。它**独立于私有绑定**：`list`/`read`/`check`/`status` 只读公开目录，不打开或创建 `.lavatory`，也不读取私有历史；默认根目录是 `<cwd>/.restaurant`，可用 `--restaurant <dir>` 覆盖（CLI 不做 Git 根回退）。
+
+| 子命令 | 语法要点 | 行为 |
+| :--- | :--- | :--- |
+| `list` | `[--restaurant <dir>] [--query <text>] [--kind <kind>] [--scope <scope>] [--limit <n>] [--offset <n>] [--json]` | 只列 `active` 文档；`limit` 默认 20（1..100）、`offset >= 0`，**不做私有 `lavatory list` 那样的自动翻页**；归档单独计数；返回 `domain: "published"` |
+| `read` | `<key> [--restaurant <dir>] [--json]` | 文本模式输出正文；`--json` 返回 `doc`、`freshness`、`review_status`；非 active/不存在 → `PUBLIC_NOT_FOUND` |
+| `check` | `[--restaurant <dir>] [--json]` | 完整校验并输出 manifest/文档元数据、`freshness`、`review_status`、`needs_review`、告警；失败以 `PUBLIC_*` 退出 1；草稿明确标注只读预览 |
+| `status` | `[--restaurant <dir>] [--json]` | 报告状态；缺失时 `ok: true`、`exists: false`、`valid: false`、退出 0；对象非法时也是 `ok: true` + `valid: false` + `error`，不创建文件 |
+| `init` | `[--target <dir>] [--project <id>] [--version <v>] [--commit <rev>] [--title <text>] [--summary <text>] [--json]` | 显式写入标准 `revision: 1` 的未审阅骨架到不存在/空的目标（默认 `<cwd>/.restaurant`）；不覆盖已有内容；不读 `.lavatory`、不运行 Git |
+| `publish` | `--candidate <dir> --target <dir> [--json]`（预览）或再加 `--apply --confirm-sha256 <64-hex>` | 默认只读预览候选全文、差异、隐私检查与批准摘要；`--apply` 才写入，且摘要必须与锁内重算一致；新目标须 `revision: 1`，既有目标须同 `project` 且 `revision = 当前 + 1` |
+
+- 取值选项接受 `--name value` / `--name=value`；重复、未知、缺值、非法数值或把 `--confirm-sha256` 用在非 `--apply` 模式都以 `USAGE` 拒绝。`--json` 错误信封输出到 stdout：`{ ok: false, code, message }`（退出 1）；非 JSON 错误写 stderr：`<code>: <message>`（退出 1）。正常业务告警不是失败。
+- `publish` 的 `approval.sha256` 绑定规范化目标路径 + 当前目标树（或缺失）+ 完整候选树（manifest 与声明文档的 SHA-256）；任一侧变化都会在应用时得到 `PUBLIC_PREVIEW_MISMATCH`。摘要不覆盖对象目录外的证据文件、不是数字签名；隐私扫描是可能漏报的启发式，必须人工审阅完整预览全文。应用在相邻锁下执行，使用暂存目录、备份和回滚；不运行 Git、不联网、不上传、不安装依赖。
+- 支持 `lavatory restaurant --help`、`lavatory restaurant help <subcommand>`、`<subcommand> --help`。完整 manifest 规范、路径/大小/链接校验、证据新鲜度（`fresh`→`current`、`stale`/`unknown`→`pending_review`、无证据/草稿→`unverified`）、路由矩阵、错误码表与清理语义见 [Restaurant 公开对象规范与使用指南](restaurant.md)。
+
 ## 4. 关键环境变量
 
 - `LAVATORY_ROOT`：显式锁定已初始化 `.lavatory/` 项目的绝对根目录（支持跨目录透明访问）。
@@ -178,11 +209,11 @@ lavatory-residue <list|read|export|purge [--apply]> ...
 ## 6. 内网 / 隔离网络路径（Intranet / Air-Gapped）
 
 1. **零 Node 只读接手**：直接阅读 `.lavatory/HANDOFF.md` 或 `lavatory share` 生成的脱敏 Markdown 文件，只需文件读取能力，不需要 Node.js、npm、插件或网络。
-2. **组织批准的内部 npm registry（固定版本）**：`<version>` 必须替换为实际可用版本：`0.1.0` 已发布在 npm（当前已发布 npm 基线）；`0.1.1` 当前仅为源码版本，仅在从源码构建或发布到该 registry / npm 后才可安装，发布前请勿从 npm 安装 `0.1.1`：
+2. **组织批准的内部 npm registry（固定版本）**：安装固定版本 `0.2.0`：
    ```bash
-   npm install -g --registry <approved-url> agent-lavatory@<version>
+   npm install -g --registry <approved-url> agent-lavatory@0.2.0
    ```
-   例如从 npm 安装已发布基线：`npm install -g agent-lavatory@0.1.0`。仅使用获批内网 registry / 镜像，不绕过网络管控；真实企业私有 registry 在本开发机未验证（Unverified）。
+   公网 npm 示例：`npm install -g agent-lavatory@0.2.0`。仅使用获批内网 registry / 镜像，不绕过网络管控；真实企业私有 registry 在本开发机未验证（Unverified）。`scripts/upgrade-check.mjs` 的旧版基线为 `0.1.0`（`5d14373`）、升级目标版本为 `0.2.0`，用于离线打包、升级、重装与回滚检查；脚本需要本地离线 npm 环境，结果不代表企业实机验证。
 3. **自包含离线 bundle（运行时依赖 + SHA-256 校验清单）**：
    `scripts/build-offline-bundle.mjs` **仅存在于源码仓库（不在 npm tarball 内）**。
    ```bash

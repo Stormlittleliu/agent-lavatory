@@ -3,7 +3,7 @@
 import { appendFileSync, realpathSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { openStore } from '../core/store.mjs';
 import { patchDocument } from '../core/patch.mjs';
 import { refreshHandoffView } from '../core/handoff-view.mjs';
@@ -13,10 +13,18 @@ import { computeFileAnchor } from '../core/freshness.mjs';
 import { listDocsWithFreshness, readDocWithFreshness } from '../core/queries.mjs';
 import { PACKAGE_VERSION } from '../core/version.mjs';
 import { emitDiagnosticEvent } from '../core/diagnostics.mjs';
+import { diagnoseProject } from '../core/doctor.mjs';
 import { resolveEvidence } from '../history/history-evidence.mjs';
+import { listPublicDocuments, readPublicDocument } from '../restaurant/public-object.mjs';
 import { registerLavatoryPrompts } from './prompts-mcp.mjs';
 import { buildServerInstructions, IDENTIFIER_PATTERN, registerDocumentTools } from './tools.mjs';
-import { createRootsController, findProjectRoot, isInside, realpathAllowMissing } from './roots.mjs';
+import {
+  createRootsController,
+  findProjectRoot,
+  isInside,
+  pathFromFileRootUri,
+  realpathAllowMissing,
+} from './roots.mjs';
 
 const DIAGNOSTIC_METHODS = new Set(['doc_save', 'doc_patch', 'doc_archive', 'doc_read', 'doc_list']);
 
@@ -30,6 +38,26 @@ const BUSINESS_ERROR_CODES = new Set([
   'AMBIGUOUS_MATCH',
   'NEGATIVE_UNANCHORED',
   'ANCHOR_PATH_INVALID',
+  'PUBLIC_MANIFEST_INVALID',
+  'PUBLIC_FORMAT_UNSUPPORTED',
+  'PUBLIC_PATH_INVALID',
+  'PUBLIC_SYMLINK_REJECTED',
+  'PUBLIC_SIZE_EXCEEDED',
+  'PUBLIC_DUPLICATE_KEY',
+  'PUBLIC_FILE_MISSING',
+  'PUBLIC_NOT_FOUND',
+  'PUBLIC_NOT_PUBLISHED',
+]);
+const PUBLIC_ERROR_CODES = new Set([
+  'PUBLIC_MANIFEST_INVALID',
+  'PUBLIC_FORMAT_UNSUPPORTED',
+  'PUBLIC_PATH_INVALID',
+  'PUBLIC_SYMLINK_REJECTED',
+  'PUBLIC_SIZE_EXCEEDED',
+  'PUBLIC_DUPLICATE_KEY',
+  'PUBLIC_FILE_MISSING',
+  'PUBLIC_NOT_FOUND',
+  'PUBLIC_NOT_PUBLISHED',
 ]);
 const HISTORY_ENABLED = process.env.LAVATORY_HISTORY === '1';
 const SERVER_VERSION = PACKAGE_VERSION;
@@ -38,6 +66,13 @@ function failStartup(message) {
   console.error('mcp-agent-lavatory: ' + message);
   process.exit(1);
 }
+
+const MISSING_DB_WITH_SNAPSHOT = 'DOCS_DB_MISSING_WITH_SNAPSHOT';
+const MISSING_DB_WITH_SNAPSHOT_MESSAGE =
+  'DOCS_DB_MISSING_WITH_SNAPSHOT: local .lavatory/local/docs.sqlite is missing while ' +
+  '.lavatory/HANDOFF.md references prior active documents. MCP did not create or open the ' +
+  'private document store. Run the read-only `lavatory doctor --json` first and verify backups ' +
+  'or exports before restoring or writing; do not continue against a new empty database.';
 
 const localEnv = { ...process.env };
 if (localEnv.LAVATORY_PROJECT_SOURCE === 'cwd') {
@@ -209,11 +244,56 @@ function shutdownStores() {
   closeStores();
 }
 
-function getStore(projectId, activeDataDir) {
+function samePathAllowMissing(left, right) {
+  try {
+    const a = realpathAllowMissing(left);
+    const b = realpathAllowMissing(right);
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    return false;
+  }
+}
+
+// Uses the same read-only doctor diagnosis as `lavatory doctor --json`: a valid
+// local binding, no docs.sqlite, and a HANDOFF.md whose first bytes mechanically
+// suggest active documents. Never open the private store to make this decision.
+function isMissingDbWithSnapshot(workspaceRoot, activeDataDir) {
+  if (typeof workspaceRoot !== 'string' || workspaceRoot.length === 0) return false;
+  if (typeof activeDataDir !== 'string' || activeDataDir.length === 0) return false;
+  let local;
+  try {
+    local = resolveLocalProject({ cwd: workspaceRoot, env: { LAVATORY_ROOT: workspaceRoot } });
+  } catch {
+    return false;
+  }
+  if (!local || !samePathAllowMissing(local.dataDir, activeDataDir)) return false;
+  let report;
+  try {
+    report = diagnoseProject({ cwd: local.root, env: { LAVATORY_ROOT: local.root } });
+  } catch {
+    return false;
+  }
+  if (!report || report.mode !== 'local' || report.docsDbExists !== false) return false;
+  return (
+    report.reason_code === MISSING_DB_WITH_SNAPSHOT ||
+    (Array.isArray(report.warnings) &&
+      report.warnings.some((warning) => warning && warning.code === MISSING_DB_WITH_SNAPSHOT))
+  );
+}
+
+function assertSafePrivateStoreOpen(workspaceRoot, activeDataDir) {
+  if (!isMissingDbWithSnapshot(workspaceRoot, activeDataDir)) return;
+  const error = new Error(MISSING_DB_WITH_SNAPSHOT_MESSAGE);
+  error.code = MISSING_DB_WITH_SNAPSHOT;
+  throw error;
+}
+
+function getStore(projectId, activeDataDir, workspaceRoot = null) {
   const existing = stores.get(projectId);
   if (existing) {
     return existing;
   }
+  assertSafePrivateStoreOpen(workspaceRoot, activeDataDir);
   const opened = openStore({ project: projectId, dataDir: activeDataDir });
   if (!opened || typeof opened !== 'object') {
     throw new Error('the document store could not be initialized.');
@@ -223,8 +303,11 @@ function getStore(projectId, activeDataDir) {
 }
 
 try {
-  getStore(project, initialDataDir);
-} catch {
+  getStore(project, initialDataDir, initialLocalBinding ? initialLocalBinding.root : null);
+} catch (error) {
+  if (error && error.code === MISSING_DB_WITH_SNAPSHOT) {
+    failStartup(MISSING_DB_WITH_SNAPSHOT_MESSAGE);
+  }
   failStartup('unable to initialize the document store.');
 }
 
@@ -418,6 +501,77 @@ function emitAllowlistDiagnostic(method, status, code, durationMs, dataDir) {
   }
 }
 
+function resolvePublishedWorkspaceRoot() {
+  if (roots.isLocalBound()) {
+    const localRoot = roots.resolveWorkspaceRoot(project);
+    if (typeof localRoot === 'string' && localRoot.length > 0) {
+      return localRoot;
+    }
+  }
+  try {
+    const realCwd = realpathSync.native(process.cwd());
+    return findProjectRoot(realCwd) ?? realCwd;
+  } catch {
+    return null;
+  }
+}
+
+function resolvePublishedRestaurantRoot() {
+  const workspaceRoot = resolvePublishedWorkspaceRoot();
+  return typeof workspaceRoot === 'string' && workspaceRoot.length > 0
+    ? join(workspaceRoot, '.restaurant')
+    : null;
+}
+
+// Published reads are read-only and deliberately bypass the private project
+// lifecycle: no selectProject, no getStore, no handoff refresh, no evidence
+// injection, and no `projects`/private-history fields.
+function invokePublished(method, callArgs) {
+  if (method !== 'doc_list' && method !== 'doc_read') {
+    return { ok: false, code: 'INVALID_INPUT' };
+  }
+  let root;
+  try {
+    // `root` here is the `.restaurant` directory (public-object contract).
+    root = resolvePublishedRestaurantRoot();
+  } catch {
+    root = null;
+  }
+  if (typeof root !== 'string' || root.length === 0) {
+    return { ok: false, code: 'PUBLIC_PATH_INVALID' };
+  }
+  try {
+    if (method === 'doc_list') {
+      return listPublicDocuments({
+        root,
+        query: callArgs.query,
+        kind: callArgs.kind,
+        scope: callArgs.scope,
+        limit: callArgs.limit,
+        offset: callArgs.offset,
+      });
+    }
+    if (callArgs.version !== undefined) {
+      return {
+        ok: false,
+        code: 'PUBLIC_NOT_PUBLISHED',
+        message:
+          'Published reads expose only the current published revision; historical version reads are not supported. Omit version.',
+      };
+    }
+    return readPublicDocument({ root, key: callArgs.key });
+  } catch (error) {
+    if (error && typeof error === 'object' && PUBLIC_ERROR_CODES.has(error.code)) {
+      const failure = { ok: false, code: error.code };
+      if (typeof error.message === 'string' && error.message.length > 0) {
+        failure.message = error.message;
+      }
+      return failure;
+    }
+    return { ok: false, code: 'INVALID_INPUT' };
+  }
+}
+
 async function invoke(method, args) {
   await roots.waitForRoots();
   roots.markDynamicRootsSynced();
@@ -431,8 +585,57 @@ async function invoke(method, args) {
   const startedAt = process.hrtime.bigint();
   const inputBytes = byteLengthOfJson(args);
   let result;
+  let publishedRead = false;
   try {
     const callArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+    if (method === 'doc_list' || method === 'doc_read') {
+      if (callArgs.domain === 'published') {
+        publishedRead = true;
+        result = toToolResult(invokePublished(method, callArgs));
+      } else {
+        // Keep the private path byte-for-byte compatible: `domain` is an MCP
+        // routing hint only and must never reach the private store.
+        delete callArgs.domain;
+        result = invokePrivate(method, callArgs);
+      }
+    } else {
+      result = invokePrivate(method, callArgs);
+    }
+  } catch {
+    recordTrace(method, 'error', startedAt, inputBytes, 0);
+    if (!publishedRead) {
+      emitAllowlistDiagnostic(method, 'error', 'INTERNAL_ERROR', Date.now() - diagStart, currentDataDir);
+    }
+    throw new Error('Unexpected internal error');
+  }
+
+  const outputText = result?.content?.[0]?.text;
+  const outputBytes = typeof outputText === 'string' ? Buffer.byteLength(outputText, 'utf8') : 0;
+  let status = 'error';
+  let code = 'INTERNAL_ERROR';
+  try {
+    const payload = JSON.parse(outputText);
+    if (payload && payload.ok === true) {
+      status = 'ok';
+      code = 'OK';
+    } else if (payload && typeof payload.code === 'string' && payload.code.length > 0) {
+      code = payload.code;
+    }
+  } catch {
+    // Keep error status for malformed output.
+  }
+  recordTrace(method, status, startedAt, inputBytes, outputBytes);
+  // Published reads are not private project operations: do not write private
+  // diagnostics into the local store just because a private binding exists.
+  if (!publishedRead) {
+    emitAllowlistDiagnostic(method, status, code, Date.now() - diagStart, currentDataDir);
+  }
+  return result;
+}
+
+function invokePrivate(method, callArgs) {
+  let result;
+  try {
     const selection = roots.selectProject(callArgs.project);
     if (!selection.ok) {
       const failure = normalizeOutcome(selection);
@@ -445,7 +648,11 @@ async function invoke(method, args) {
       if (method === 'doc_save' && hasDuplicateScopes(callArgs.scopes)) {
         result = toToolResult({ ok: false, code: 'INVALID_INPUT' });
       } else {
-        const selectedStore = getStore(selectedProject, roots.getDataDir());
+        const selectedStore = getStore(
+          selectedProject,
+          roots.getDataDir(),
+          roots.resolveWorkspaceRoot(selectedProject)
+        );
         const storeArgs = { ...callArgs };
         delete storeArgs.project;
         if (method === 'doc_patch') {
@@ -512,32 +719,48 @@ async function invoke(method, args) {
         }
       }
     }
-  } catch {
-    recordTrace(method, 'error', startedAt, inputBytes, 0);
-    emitAllowlistDiagnostic(method, 'error', 'INTERNAL_ERROR', Date.now() - diagStart, currentDataDir);
-    throw new Error('Unexpected internal error');
+  } catch (error) {
+    // Preserve the existing generic internal-error behavior for private tools.
+    throw error;
   }
-
-  const outputText = result?.content?.[0]?.text;
-  const outputBytes = typeof outputText === 'string' ? Buffer.byteLength(outputText, 'utf8') : 0;
-  let status = 'error';
-  let code = 'INTERNAL_ERROR';
-  try {
-    const payload = JSON.parse(outputText);
-    if (payload && payload.ok === true) {
-      status = 'ok';
-      code = 'OK';
-    } else if (payload && typeof payload.code === 'string' && payload.code.length > 0) {
-      code = payload.code;
-    }
-  } catch {
-    // Keep error status for malformed output.
-  }
-  recordTrace(method, status, startedAt, inputBytes, outputBytes);
-  emitAllowlistDiagnostic(method, status, code, Date.now() - diagStart, currentDataDir);
   return result;
 }
 
+// In dynamic-roots mode the roots controller can auto-bind to a local project.
+// Its first sync opens the store directly, so inspect the roots result (read-only)
+// before returning it to that sync. This is only needed while still unbound.
+function guardDynamicRootsResult(result) {
+  if (!allowDynamicRootsInitially || roots.isLocalBound()) return;
+  const rawRoots = Array.isArray(result?.roots) ? result.roots : [];
+  const detectEnv = { ...process.env };
+  delete detectEnv.LAVATORY_ROOT;
+  delete detectEnv.LAVATORY_PROJECT;
+  delete detectEnv.PROJECT_DOCS_PROJECT;
+  delete detectEnv.LAVATORY_PROJECT_SOURCE;
+  for (const root of rawRoots) {
+    if (!root || typeof root.uri !== 'string') continue;
+    const targetPath = pathFromFileRootUri(root.uri);
+    if (targetPath === null) continue;
+    let local;
+    try {
+      local = resolveLocalProject({ cwd: targetPath, env: detectEnv });
+    } catch {
+      continue;
+    }
+    if (local && isMissingDbWithSnapshot(local.root, local.dataDir)) {
+      failStartup(MISSING_DB_WITH_SNAPSHOT_MESSAGE);
+    }
+  }
+}
+
+if (allowDynamicRootsInitially && server.server) {
+  const originalListRoots = server.server.listRoots;
+  server.server.listRoots = async function (...args) {
+    const result = await originalListRoots.apply(this, args);
+    guardDynamicRootsResult(result);
+    return result;
+  };
+}
 roots.attachRootHandlers();
 registerLavatoryPrompts({ server, historyEnabled: HISTORY_ENABLED });
 registerDocumentTools({ server, invoke });

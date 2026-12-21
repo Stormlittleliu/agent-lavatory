@@ -63,10 +63,10 @@ function collectPackagedFiles(entries) {
   return files;
 }
 
-test('package metadata and lockfile are synchronized for 0.8.1', () => {
-  assert.equal(pkg.version, '0.1.1');
-  assert.equal(lock.version, '0.1.1');
-  assert.equal(lock.packages?.['']?.version, '0.1.1');
+test('package metadata and lockfile are synchronized for 0.2.0', () => {
+  assert.equal(pkg.version, '0.2.0');
+  assert.equal(lock.version, '0.2.0');
+  assert.equal(lock.packages?.['']?.version, '0.2.0');
   const dshPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'dsh', 'package.json'), 'utf8'));
   const agyPlugin = JSON.parse(fs.readFileSync(path.join(ROOT, 'antigravity', 'plugin.json'), 'utf8'));
   const claudePlugin = JSON.parse(
@@ -82,13 +82,13 @@ test('package metadata and lockfile are synchronized for 0.8.1', () => {
   const rootCodexPlugin = JSON.parse(
     fs.readFileSync(path.join(ROOT, '.codex-plugin', 'plugin.json'), 'utf8'),
   );
-  assert.equal(dshPkg.version, '0.1.1');
-  assert.equal(agyPlugin.version, '0.1.1');
-  assert.equal(claudePlugin.version, '0.1.1');
-  assert.equal(dshObserverPkg.version, '0.1.1');
-  assert.equal(rootPlugin.version, '0.1.1');
-  assert.equal(rootClaudePlugin.version, '0.1.1');
-  assert.equal(rootCodexPlugin.version, '0.1.1');
+  assert.equal(dshPkg.version, '0.2.0');
+  assert.equal(agyPlugin.version, '0.2.0');
+  assert.equal(claudePlugin.version, '0.2.0');
+  assert.equal(dshObserverPkg.version, '0.2.0');
+  assert.equal(rootPlugin.version, '0.2.0');
+  assert.equal(rootClaudePlugin.version, '0.2.0');
+  assert.equal(rootCodexPlugin.version, '0.2.0');
   assert.equal(pkg.bin?.['lavatory-history'], 'history-cli.mjs');
   assert.deepEqual(lock.packages?.['']?.bin, pkg.bin);
   assert.deepEqual(lock.packages?.['']?.dependencies, pkg.dependencies);
@@ -145,4 +145,46 @@ test('packaged file list is closed over local imports and bin targets', () => {
     false,
     'packaged files must not include databases, archives, or logs',
   );
+});
+
+test('0.2.0 release docs use the final version, tag and repository-root public entry', () => {
+  const readDoc = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const readme = readDoc('README.md');
+  const firstScreen = readme.split(/\r?\n/).slice(0, 3).join('\n');
+  assert.match(
+    firstScreen,
+    /\]\(\.restaurant\/MENU\.md\)/,
+    'README first screen must link directly to the repository-root .restaurant/MENU.md',
+  );
+  assert.match(readme, /npm install -g agent-lavatory@0\.2\.0/);
+  assert.match(readme, /npx -y agent-lavatory@0\.2\.0/);
+
+  const changelog = readDoc('CHANGELOG.md');
+  assert.match(changelog, /^## \[0\.2\.0\] - 2026-12-21$/m);
+  assert.match(changelog, /^\[0\.2\.0\]: .*agent-lavatory-v0\.2\.0$/m);
+
+  for (const doc of [
+    'README.md',
+    'docs/hosts.md',
+    'docs/reference.md',
+    'docs/restaurant.md',
+    'CHANGELOG.md',
+  ]) {
+    assert.doesNotMatch(readDoc(doc), /release-preview/i, `${doc} must not reference release-preview`);
+  }
+  for (const doc of ['README.md', 'docs/hosts.md', 'docs/reference.md']) {
+    assert.match(readDoc(doc), /agent-lavatory@0\.2\.0/, `${doc} must use fixed 0.2.0 install commands`);
+  }
+
+  const line44 = readDoc('docs/restaurant.md').split(/\r?\n/)[43];
+  assert.match(line44, /lavatory-public\/1/);
+  assert.doesNotMatch(line44, /lavatory-public\/1-draft/);
+  assert.match(line44, /revision: 1/);
+  assert.match(line44, /applies_to\.version: "0\.2\.0"/);
+  assert.match(line44, /applies_to\.commit.*agent-lavatory-v0\.2\.0/);
+  assert.match(line44, /source: "maintainer"/);
+
+  for (const entry of ['.restaurant/MENU.md', '.restaurant/manifest.json']) {
+    assert.ok(pkg.files.includes(entry), `${entry} must be listed in package.json files`);
+  }
 });

@@ -266,7 +266,7 @@ test('lavatory init claude generates a complete valid Claude Code plugin bundle'
     await readFile(path.join(tempOut, '.claude-plugin', 'plugin.json'), 'utf8'),
   );
   assert.equal(pluginJson.name, 'mcp-agent-lavatory');
-  assert.equal(pluginJson.version, '0.1.1');
+  assert.equal(pluginJson.version, '0.2.0');
 
   const mcpJson = JSON.parse(await readFile(path.join(tempOut, '.mcp.json'), 'utf8'));
   const server = mcpJson.mcpServers['mcp-agent-lavatory'];
