@@ -5,6 +5,8 @@
 [![Node](https://img.shields.io/badge/node-%3E%3D22.13-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](https://github.com/Stormlittleliu/agent-lavatory/blob/main/LICENSE)
 
+![Agent Lavatory](assets/hero.jpg)
+
 修个 bug，它顺手留下 `PLAN.md`、`TODO.md`；第二天上下文压缩，它又把旧文档重读一遍，把踩过的坑再踩一遍。
 
 **Agent Lavatory v0.3.0** 给 Agent 修了个**私有「公共厕所」(`.lavatory/`)** + **公开菜单 (`.restaurant/`)**：只留两个解耦事实——**「项目是什么」** 与 **「各部分是什么」**。
