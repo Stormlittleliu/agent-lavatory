@@ -1,19 +1,21 @@
 {
   "name": "agent-lavatory",
-  "version": "0.2.1",
-  "description": "Local project companion document MCP server with optional deterministic session residue capture and read-only history evidence for Coding Agents.",
+  "version": "0.3.0",
+  "description": "Stop your coding agent from scattering PLAN.md/TODO.md everywhere — zero-tax project read funnel, sunk single-file .lavatory, and pure-static .restaurant.",
   "license": "MIT",
   "keywords": [
     "mcp",
     "model-context-protocol",
     "coding-agent",
+    "dsh-plugin",
     "antigravity",
     "claude-code",
     "codex",
     "dsh",
     "sqlite",
     "handoff",
-    "project-memory"
+    "project-memory",
+    "repo-hygiene"
   ],
   "repository": {
     "type": "git",
@@ -25,92 +27,49 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=22.13",
+    "dsh": ">=0.1.5"
   },
   "bin": {
-    "agent-lavatory": "launcher.mjs",
-    "mcp-agent-lavatory": "launcher.mjs",
-    "lavatory": "cli.mjs",
-    "lavatory-residue": "residue-cli.mjs",
-    "lavatory-history": "history-cli.mjs"
+    "agent-lavatory": "src/mcp/launcher.mjs",
+    "lavatory": "src/cli/cli.mjs"
   },
   "exports": {
-    ".": "./launcher.mjs",
-    "./dsh-plugin": "./dsh-plugin.mjs",
-    "./dsh-plugin.mjs": "./dsh-plugin.mjs",
-    "./launcher.mjs": "./launcher.mjs",
-    "./dsh-bundle.patch.yml": "./dsh-bundle.patch.yml",
+    ".": "./src/mcp/launcher.mjs",
+    "./cli": "./src/cli/cli.mjs",
+    "./engine": "./src/core/lav-engine.mjs",
+    "./launcher.mjs": "./src/mcp/launcher.mjs",
+    "./dsh-plugin": "./src/hosts/dsh-plugin.mjs",
+    "./dsh-plugin.mjs": "./src/hosts/dsh-plugin.mjs",
+    "./dsh-bundle.patch.yml": "./plugin/dsh-bundle.patch.yml",
     "./package.json": "./package.json",
-    "./freshness.mjs": "./src/core/freshness.mjs",
-    "./history-evidence.mjs": "./src/history/history-evidence.mjs",
-    "./history-mcp.mjs": "./src/history/history-mcp.mjs",
-    "./history-project.mjs": "./src/history/history-project.mjs",
-    "./history-public.mjs": "./src/history/history-public.mjs",
-    "./history-query.mjs": "./src/history/history-query.mjs",
-    "./history-search.mjs": "./src/history/history-search.mjs",
-    "./init-cli.mjs": "./src/cli/init-cli.mjs",
-    "./local-capture.mjs": "./src/capture/local-capture.mjs",
-    "./local-capture-registry.mjs": "./src/capture/local-capture-registry.mjs",
-    "./local-import.mjs": "./src/capture/local-import.mjs",
-    "./local-project.mjs": "./src/core/local-project.mjs",
-    "./patch.mjs": "./src/core/patch.mjs",
-    "./project.mjs": "./src/core/project.mjs",
-    "./prompts-mcp.mjs": "./src/mcp/prompts-mcp.mjs",
-    "./residue.mjs": "./src/capture/residue.mjs",
-    "./residue-retention.mjs": "./src/capture/residue-retention.mjs",
-    "./residue-schema.mjs": "./src/capture/residue-schema.mjs",
-    "./store.mjs": "./src/core/store.mjs",
-    "./*": "./*"
+    "./src/*": "./src/*"
   },
   "dsh": {
     "bundle": {
-      "patch": "./dsh-bundle.patch.yml"
+      "patch": "./plugin/dsh-bundle.patch.yml"
+    },
+    "compatibility": {
+      "dsh": ">=0.1.5",
+      "node": ">=22.13",
+      "profiles": [
+        "web",
+        "desktop",
+        "headless"
+      ]
     }
   },
   "files": [
-    "server.mjs",
-    "launcher.mjs",
-    "cli.mjs",
-    "build-dsh.mjs",
-    "dsh",
-    "residue-cli.mjs",
-    "codex-residue-hook.mjs",
-    "codex-hooks.example.json",
-    "antigravity-residue-hook.mjs",
-    "build-antigravity.mjs",
-    "antigravity",
-    "dsh-residue-observer",
     "README.md",
-    "CHANGELOG.md",
-    "SECURITY.md",
-    "PRIVACY.md",
-    "CONTRIBUTING.md",
-    "history-cli.mjs",
-    "claude-residue-hook.mjs",
-    "build-claude.mjs",
-    "claude",
-    "build-codex.mjs",
-    "codex",
-    "plugin.json",
-    "mcp_config.json",
-    "hooks.json",
-    ".mcp.json",
     ".claude-plugin",
-    ".codex-plugin",
     ".agents",
-    "hooks",
-    "skills",
-    "rules",
-    "assets",
-    "dsh-plugin.mjs",
-    "dsh-bundle.patch.yml",
+    "plugin",
     "src",
     "docs",
-    ".restaurant/MENU.md",
-    ".restaurant/manifest.json"
+    ".restaurant"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test \"test/**/*.test.mjs\""
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

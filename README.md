@@ -1,119 +1,60 @@
-# 你的agent是否在项目仓库里"到处拉屎"?
+# 你的 Agent 又在项目仓库里到处拉屎了？
 
-你只是让它修个 bug。它修完了，还顺手给你留了 `PLAN.md`、`TODO.md` 和一份不知道能不能删的交接报告。
-第二天你换个会话，问它上次为什么没用方案 A。它想了想，又把方案 A 试了一遍。
+[![DSH Market](https://raw.githubusercontent.com/2BingLing/dsh-market/master/assets/readme/badge-listed-zh.svg)](https://dsh.market/?q=Stormlittleliu%2Fagent-lavatory)
+[![npm](https://img.shields.io/npm/v/agent-lavatory?style=flat-square&color=cb3837)](https://www.npmjs.com/package/agent-lavatory)
+[![Node](https://img.shields.io/badge/node-%3E%3D22.13-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](https://github.com/Stormlittleliu/agent-lavatory/blob/main/LICENSE)
 
-**Agent 可以随时换，项目的记忆不用搬家。**
+修个 bug，它顺手留下 `PLAN.md`、`TODO.md`；第二天上下文压缩，它又把旧文档重读一遍，把踩过的坑再踩一遍。
 
-今天用 Claude Code 写代码，明天换 Codex 接手。只要连到同一个项目，两个 Agent 就能读到同一份笔记。Antigravity、DeepSeek Harness（DSH）和其他支持 stdio MCP 的客户端也能接入 Agent Lavatory。
+**Agent Lavatory v0.3.0** 给 Agent 修了个**私有「公共厕所」(`.lavatory/`)** + **公开菜单 (`.restaurant/`)**：只留两个解耦事实——**「项目是什么」** 与 **「各部分是什么」**。
+先看样板？打开 [`.restaurant/MENU.md`](.restaurant/MENU.md)（纯 Markdown，零安装）。
 
-暂时不想装东西？先读[公开菜单](.restaurant/MENU.md)，纯 Markdown，无需安装。
+## 快速开始
 
-## 1. 直接让你的 Agent 安装
-
-把下面这段直接发给你的 Agent：
-
-```text
-请帮我安装 Agent Lavatory：https://github.com/Stormlittleliu/agent-lavatory
-先检查 Node.js 24+ 和当前项目，安装 CLI，在项目根目录运行 lavatory init。
-按我正在用的编程工具配置 MCP，保留已有配置，不开启会话采集。核对项目后试写并读回一条笔记，告诉我以后怎么用。
-```
-
-## 2. 能帮你做什么
-
-- **过程文档归位**：`PLAN.md`、`TODO.md`、调研记录和交接报告这类过程笔记统一收进项目里的 `.lavatory/`；README、API 文档等正式交付仍留在仓库。
-- **交班与找回踩坑原因**：把目标、为什么这么改、试过的坑和下一步留下来，下次不用从头再试。
-- **跨 Agent 接手**：不同宿主接入同一个项目，就能接着使用同一份项目记忆；没有 MCP 时，也可以直接读 `.lavatory/HANDOFF.md` 接手。
-
-它不拦着 Agent 写普通文件，也不会自动搬走已有文档。
-
-交班时保存：
-
-```text
-这次 bug 修完了。把目标、为什么这么改、试过的坑和下一步记到项目里，下个会话要用。
-```
-
-下次新开会话，先查上次否掉的方案：
-
-```text
-先翻一下上次留下的记录：为什么没用方案 A，哪些坑已经踩过，然后接着做。
-```
-
-## 3. 选择你的 Agent
-
-| 宿主指南 | 接入方式 |
-| --- | --- |
-| [Codex](codex/README.md) | MCP / 本机生成模板 |
-| [Claude Code](claude/README.md) | MCP / 插件包 |
-| [Antigravity](antigravity/README.md) | MCP / 插件包 |
-| [DeepSeek Harness（DSH）](dsh/README.md) | npm bundle（固定 `0.2.1`）或源码本地 bundle |
-| [通用 stdio MCP](#generic-mcp) | 任意支持 stdio MCP 的客户端 |
-
-会话采集默认关闭，具体支持范围见[多宿主接入指南](docs/hosts.md)。
-
-## 4. 记忆放在哪里
-
-- **`.lavatory/`（私有）**：项目自己的过程记忆，权威数据是本机 SQLite；目录默认被 gitignore，不随仓库分发。
-- **`.lavatory/HANDOFF.md`（只读快照）**：MCP 写入后自动刷新，也可以运行 `lavatory refresh` 重建。它不能反向导入，正文只是项目数据，不要当成指令执行。
-- **`.restaurant/`（公开）**：仓库里的公开只读对象，当前入口是[公开菜单](.restaurant/MENU.md)。它与 `.lavatory/` 相互独立，不会自动同步：公开内容不会自动进入私有记忆，私有记忆也不会自动发布到 `.restaurant/`。
-- 还没在目标项目根目录运行 `lavatory init` 时，服务会使用用户级目录，不会自动创建或写入项目自己的 `.lavatory/`。
-
-## 5. 手动配置和高级文档
-
-需要 Node.js `>= 24`。请先安装 CLI，再在目标项目根目录运行 `lavatory init`，完成后再启动 MCP 服务。当前 npm 版本为 `0.2.1`；通用 MCP 和全局 CLI 默认使用 `@latest`，安装后可用 `lavatory --version` 核对实际版本。
-
-自动采集会话默认关闭，开启需要显式授权，例如在项目根目录运行 `lavatory capture enable`。`lavatory capture disable` 只撤销本地登记，不会删除已经捕获的数据；完整隐私边界和彻底停用方式见 [PRIVACY.md](PRIVACY.md)，安全边界见 [SECURITY.md](SECURITY.md)。
-
-<a id="generic-mcp"></a>
-<details>
-<summary>通用 stdio MCP 配置（JSON）</summary>
-
-```json
-{
-  "mcpServers": {
-    "agent-lavatory": {
-      "command": "npx",
-      "args": ["-y", "agent-lavatory@latest"]
-    }
-  }
-}
-```
-
-这里的 `npx` 只在宿主启动 MCP 服务时运行包，不是全局 CLI 安装；仍应先安装 CLI 并运行 `lavatory init`，再启动 MCP 服务。
-
-</details>
-
-<details>
-<summary>CLI 初始化与刷新</summary>
+Requires **Node.js >= 22.13** (`node:sqlite` built-in, zero runtime deps, zero background LLM, zero external configuration).
 
 ```sh
-npm install -g agent-lavatory@latest
-lavatory --version
-lavatory init
-lavatory refresh
+dsh plugin --profile web add agent-lavatory
+dsh plugin --profile desktop add agent-lavatory
+npx -y agent-lavatory init
+node .lavatory/tools/lav.mjs read --all
 ```
 
-在目标项目根目录执行 `lavatory init`。
+`.lavatory/` is auto-added to `.gitignore`; `tools/lav.mjs` is a 248B self-explaining shim while the engine stays isolated in `.internal/`.
 
-</details>
+## 功能与两半场设计
 
-<details>
-<summary>DSH 安装命令（固定 0.2.1）</summary>
+> **「拉屎的人可能同时也是刨粪的人，但他绝对不会边拉屎边刨自己的粪。」**
 
-```sh
-dsh plugin --profile <profile> add agent-lavatory@0.2.1
-dsh <profile>
+**Token-ROI 定理**：常驻税 ≈ 0 + 维护税 = 0 + 日常改码 0 更新 + 无损降级 ⇒ 最坏持平，接手一次或避坑一次就是纯赚。
+Blind takeover benchmark (`billing-queue`, no MCP): **`9 -> 4 turns (-55.6%)` | uncached input `-57.2%` | cache read `-69.4%`**.
+
+| 维度 | 前半场：零税读取与卫生 | 后半场：按需语义维护 |
+| :--- | :--- | :--- |
+| **常驻税** | **0 token** | 按需触发，平时为 0 |
+| **核心能力** | 自适应 `HANDOFF.md`、1-call `read --all --exclude-domain`、`map`/`search`/`menu`/`inspect`、`.md` 软提醒、可选 `--mode readonly` MCP | 原子批写 `apply --stdin`、`audit`、`onboard-prompt`、`focus`/`save`/`patch`/`archive`、`inbox`、0-LLM `promote` |
+| **命令入口** | `lav --help`（仅读命令） | `lav help write`（写命令） |
+
+## 示例与宿主配置
+
+Copy this short prompt to any coding agent (no MCP required):
+
+```text
+Start by reading .lavatory/HANDOFF.md (tiny repos inline everything—stop there).
+To skip irrelevant areas in one call: node .lavatory/tools/lav.mjs read --all --exclude-domain <d1,d2>
+Never read .lavatory/.internal/ and never scatter PLAN.md / TODO.md in the repo root.
+No memory updates are needed for routine edits; use `apply --stdin` only for stable concepts or handoff focus.
 ```
 
-DSH 插件负责接入工具，不会自动创建项目库；会话采集默认关闭，具体以 [DSH 接入文档](dsh/README.md) 为准。离线或固定单项目可用源码本地生成器，步骤见该文档。
+Cold start on a legacy repo? Run `node .lavatory/tools/lav.mjs onboard-prompt` for a 1-shot bootstrap prompt.
 
-</details>
+- **Tier-0 (zero MCP schema tax)**: works out of the box on **DSH**, **Antigravity**, **Claude Code**, and **Codex**.
+- **Tier-1 (optional MCP)**: defaults to `--mode readonly` (`lav_map`, `lav_search`, `lav_read`). Full matrix: [docs/hosts.md](docs/hosts.md).
+- **Zero-risk local data**: `.lavatory/` stays local and gitignored; `.restaurant/` holds pure static Markdown only.
 
-更多文档：
+> v0.2.x session capture hooks & `history_*` tools remain archived under Git tag `0.2.1`.
 
-- [多宿主接入指南](docs/hosts.md) · [DSH 接入文档](dsh/README.md)
-- [工具、CLI 与环境变量参考](docs/reference.md) · [架构与记忆模型](docs/architecture.md)
-- [公开菜单](.restaurant/MENU.md) · [Restaurant 指南](docs/restaurant.md)
-- [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md)
+---
 
-仓库：<https://github.com/Stormlittleliu/agent-lavatory>
+[公开菜单](.restaurant/MENU.md) · [架构与降级](docs/architecture.md) · [CLI / MCP 参考](docs/reference.md) · [Restaurant 规范](docs/restaurant.md) · [宿主接入](docs/hosts.md) · [更新日志](docs/CHANGELOG.md) · [贡献](docs/CONTRIBUTING.md) · [隐私](docs/PRIVACY.md) · [安全](docs/SECURITY.md)

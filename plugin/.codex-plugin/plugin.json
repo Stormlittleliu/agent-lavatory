@@ -1,0 +1,43 @@
+{
+  "name": "mcp-agent-lavatory",
+  "version": "0.3.0",
+  "description": "Stop your coding agent from scattering PLAN.md/TODO.md everywhere. Zero-tax project read funnel, sunk .lavatory/tools/lav.mjs shim, soft .md hygiene hook, and pure-static .restaurant.",
+  "author": {
+    "name": "Stormlittleliu"
+  },
+  "homepage": "https://github.com/Stormlittleliu/agent-lavatory",
+  "repository": "https://github.com/Stormlittleliu/agent-lavatory",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "project-memory",
+    "handoff",
+    "repo-hygiene",
+    "codex",
+    "claude",
+    "antigravity",
+    "dsh"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "MCP Agent Lavatory",
+    "shortDescription": "Zero-tax project read funnel & repo hygiene — no more scattered PLAN.md.",
+    "longDescription": "Stop coding agents from littering repos with PLAN.md/TODO.md or re-learning solved pitfalls. Ships a zero-schema-tax .lavatory/tools/lav.mjs funnel, 1-call exclusion reads, soft .md hygiene nudges, and pure-static .restaurant notes.",
+    "developerName": "Stormlittleliu",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/Stormlittleliu/agent-lavatory",
+    "defaultPrompt": [
+      "Run lav_map (or `node .lavatory/tools/lav.mjs read --all --exclude-domain <d>`) before exploring code.",
+      "Open `.restaurant/MENU.md` for published static notes; keep formal docs in the repo.",
+      "Run `node .lavatory/tools/lav.mjs help write` when recording durable decisions via `apply --stdin`."
+    ],
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg",
+    "screenshots": []
+  }
+}

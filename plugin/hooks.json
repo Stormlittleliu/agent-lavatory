@@ -1,0 +1,16 @@
+{
+  "mcp-agent-lavatory-md-nudge": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|Write|create_file|save_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/md-nudge.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

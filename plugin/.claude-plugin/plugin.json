@@ -1,0 +1,10 @@
+{
+  "name": "mcp-agent-lavatory",
+  "version": "0.3.0",
+  "description": "Stop your coding agent from scattering PLAN.md/TODO.md everywhere. Zero-tax project read funnel, sunk .lavatory/tools/lav.mjs shim, soft .md hygiene hook, and pure-static .restaurant.",
+  "author": {
+    "name": "Stormlittleliu"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Stormlittleliu/agent-lavatory"
+}

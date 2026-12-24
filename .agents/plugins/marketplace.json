@@ -8,7 +8,7 @@
       "name": "mcp-agent-lavatory",
       "source": {
         "source": "local",
-        "path": "./"
+        "path": "./plugin"
       },
       "policy": {
         "installation": "AVAILABLE",

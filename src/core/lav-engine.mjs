@@ -1,0 +1,2923 @@
+#!/usr/bin/env node
+/**
+ * Agent Lavatory v0.3 — Zero-dependency single-file cognitive gatekeeper engine.
+ *
+ * Uses ONLY Node.js built-ins (node:sqlite, node:fs, node:path, node:crypto, node:url).
+ * Requires Node.js >= 22.13 (unflagged built-in node:sqlite).
+ *
+ * Design rules:
+ * - Short-lived SQLite connections: open per call, DELETE journal, busy_timeout=3000, close in finally.
+ * - Zero persistent file handles (Windows-safe delete/move immediately after any call).
+ * - Two-half separation: Read-Half (map/search/read/inspect/publicMenu) vs Maintain-Half (init/focus/save/patch/archive/inbox/promote/export).
+ * - Temporal phase split: default --help and HANDOFF.md expose only the read entry.
+ *
+ * This file is copied verbatim into <project>/.lavatory/tools/lav.mjs by initWorkspace().
+ */
+
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, lstatSync } from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export const SCHEMA_VERSION = 3;
+export const ENGINE_VERSION = '0.3.0';
+
+const LAVATORY_DIR = '.lavatory';
+const INTERNAL_DIR = '.internal';
+const TOOLS_DIR = 'tools';
+const INBOX_DIR = 'inbox';
+const DB_FILENAME = 'lavatory.sqlite';
+const PROJECT_JSON_FILENAME = 'project.json';
+const HANDOFF_FILENAME = 'HANDOFF.md';
+const ENGINE_SINK_FILENAME = 'lav.mjs';
+const RESTAURANT_DIR = '.restaurant';
+const MENU_FILENAME = 'MENU.md';
+
+const KEY_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/;
+const DOMAIN_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
+const CATEGORIES = Object.freeze(['concept', 'decision', 'note', 'focus']);
+const CATEGORY_SET = new Set(CATEGORIES);
+const EPISTEMICS = Object.freeze(['observation', 'hypothesis', 'negative']);
+const EPISTEMIC_SET = new Set(EPISTEMICS);
+
+const TITLE_MAX = 100;
+const SUMMARY_MAX = 120;
+const BODY_SOFT_BUDGET = 4000;
+const BODY_HARD_MAX = 32000;
+const RECHECK_MAX = 300;
+const WAYPOINTS_MAX = 6;
+const WAYPOINT_LEN_MAX = 40;
+const HANDOFF_TINY_CARD_LIMIT = 6;
+const HANDOFF_TINY_BODY_CHAR_LIMIT = 2500;
+const HANDOFF_TINY_MAX_LINES = 48;
+const HANDOFF_TINY_MAX_CHARS = 3200;
+const HANDOFF_INLINE_CARD_LIMIT = 18;
+const AUDIT_DEFAULT_STALE_DAYS = 14;
+const AUDIT_MAX_FILES = 500;
+const AUDIT_MAX_FILE_BYTES = 256 * 1024;
+const AUDIT_SKIP_DIRS = new Set(['.git', 'node_modules', '.lavatory', '.restaurant', 'dist', 'build', '.next']);
+const LAYER_READ_DEFAULT_MAX_CHARS = 12000;
+const LAYER_READ_MIN_MAX_CHARS = 1000;
+const LAYER_READ_MAX_MAX_CHARS = 100000;
+const ENGINE_INTERNAL_FILENAME = 'lav-engine.mjs';
+const ENGINE_SHIM_SOURCE = [
+  '#!/usr/bin/env node',
+  '// Usage: node .lavatory/tools/lav.mjs read --all [--exclude-domain d1,d2] | read --domain d | map | help write',
+  "import { runEngineCli } from '../.internal/lav-engine.mjs';",
+  'process.exitCode = runEngineCli(process.argv.slice(2));',
+  '',
+].join('\n');
+
+const BATCH_READ_MAX = 5;
+const MAP_HYGIENE_THRESHOLD = 25;
+const BUSY_TIMEOUT_MS = 3000;
+const DETAILS_MARKER = '<!-- details -->';
+
+const LINT_RULES = [
+  {
+    code: 'ABS_WINDOWS_PATH',
+    label: 'Absolute Windows path',
+    re: /[A-Za-z]:\\[^\s`"')\]]+/,
+  },
+  {
+    code: 'ABS_POSIX_PATH',
+    label: 'Absolute OS path',
+    re: /(?:^|[\s(`"'\[])\/(?:Users|home|var|etc)\/[^\s`"')\]]+/,
+  },
+  {
+    code: 'SECRET_TOKEN',
+    label: 'Possible secret or token',
+    re: /(?:sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|npm_[A-Za-z0-9]{10,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Bearer [A-Za-z0-9._-]{16,})/,
+  },
+  {
+    code: 'SOURCE_LINE_ANCHOR',
+    label: 'Fragile source line anchor',
+    re: /[a-z0-9_-]\.[a-z][a-z0-9]{0,4}:\d+\b/i,
+  },
+  {
+    code: 'DEEP_RELATIVE_PATH',
+    label: 'Deep fragile relative source path',
+    re: /(?:^|[\s(`"'\[])(?:src|lib|packages)\/[^\s`"')\]]+\/[^\s`"')\]]+\.[a-z][a-z0-9]{0,4}\b/i,
+  },
+];
+
+const SCRIPT_TAG_RE = /<script[\s>]|javascript:/i;
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function fail(code, message, extra = {}) {
+  return { ok: false, code, message, ...extra };
+}
+
+function hasControlOrLoneSurrogate(value) {
+  if (typeof value !== 'string' || value.includes('\u0000')) {
+    return true;
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    const c = value.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const n = value.charCodeAt(i + 1);
+      if (!(n >= 0xdc00 && n <= 0xdfff)) return true;
+      i += 1;
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function cleanText(value, maxLen, { singleLine = false } = {}) {
+  if (typeof value !== 'string' || hasControlOrLoneSurrogate(value)) {
+    return null;
+  }
+  let s = value.trim();
+  if (singleLine) {
+    s = s.replace(/\s+/g, ' ');
+  }
+  if (s.length === 0 || s.length > maxLen) {
+    return null;
+  }
+  return s;
+}
+
+function safeTruncate(text, maxLen) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  return `${s.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`;
+}
+
+function isWithin(parent, child) {
+  const p = process.platform === 'win32' ? path.resolve(parent).toLowerCase() : path.resolve(parent);
+  const c = process.platform === 'win32' ? path.resolve(child).toLowerCase() : path.resolve(child);
+  const rel = path.relative(p, c);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+function pathsForWorkspace(workspace) {
+  const root = path.resolve(workspace);
+  const lavatoryDir = path.join(root, LAVATORY_DIR);
+  const internalDir = path.join(lavatoryDir, INTERNAL_DIR);
+  const toolsDir = path.join(lavatoryDir, TOOLS_DIR);
+  const inboxDir = path.join(lavatoryDir, INBOX_DIR);
+  const restaurantDir = path.join(root, RESTAURANT_DIR);
+  return {
+    workspace: root,
+    lavatoryDir,
+    internalDir,
+    toolsDir,
+    inboxDir,
+    dbPath: path.join(internalDir, DB_FILENAME),
+    projectJsonPath: path.join(internalDir, PROJECT_JSON_FILENAME),
+    handoffPath: path.join(lavatoryDir, HANDOFF_FILENAME),
+    engineSinkPath: path.join(toolsDir, ENGINE_SINK_FILENAME),
+    engineInternalPath: path.join(internalDir, ENGINE_INTERNAL_FILENAME),
+    restaurantDir,
+    menuPath: path.join(restaurantDir, MENU_FILENAME),
+  };
+}
+
+function sanitizeProjectId(name) {
+  const cleaned = String(name || 'project')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/-+$/g, '')
+    .slice(0, 80);
+  return cleaned && KEY_RE.test(cleaned) ? cleaned : 'project';
+}
+
+export function resolveWorkspace(startDir = process.cwd()) {
+  let cur = path.resolve(startDir || process.cwd());
+  let publicFallback = null;
+  for (;;) {
+    const p = pathsForWorkspace(cur);
+    if (existsSync(p.dbPath)) {
+      return {
+        ...p,
+        hasPrivate: true,
+        hasPublic: existsSync(p.menuPath),
+      };
+    }
+    if (!publicFallback && existsSync(p.menuPath)) {
+      publicFallback = {
+        ...p,
+        hasPrivate: false,
+        hasPublic: true,
+      };
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return publicFallback;
+}
+
+function getTargetPaths(inputDir, { mustBeInitialized = false } = {}) {
+  if (inputDir) {
+    const p = pathsForWorkspace(inputDir);
+    const hasPrivate = existsSync(p.dbPath);
+    const hasPublic = existsSync(p.menuPath);
+    if (mustBeInitialized && !hasPrivate) {
+      return {
+        error: fail(
+          'NOT_INITIALIZED',
+          `No v0.3 .lavatory store found at ${p.workspace}. Run "lavatory init" first.`,
+          { workspace: p.workspace, has_public_menu: hasPublic },
+        ),
+      };
+    }
+    return { paths: { ...p, hasPrivate, hasPublic } };
+  }
+  const resolved = resolveWorkspace(process.cwd());
+  if (resolved && (!mustBeInitialized || resolved.hasPrivate)) {
+    return { paths: resolved };
+  }
+  const fallback = pathsForWorkspace(process.cwd());
+  if (mustBeInitialized) {
+    return {
+      error: fail(
+        'NOT_INITIALIZED',
+        `No v0.3 .lavatory store found starting from ${fallback.workspace}. Run "lavatory init" first.`,
+        {
+          workspace: resolved ? resolved.workspace : fallback.workspace,
+          has_public_menu: resolved ? resolved.hasPublic : false,
+        },
+      ),
+    };
+  }
+  return { paths: resolved || { ...fallback, hasPrivate: false, hasPublic: false } };
+}
+
+function ensureSchema(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS project_meta (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      project_id TEXT NOT NULL,
+      project_summary TEXT NOT NULL DEFAULT '',
+      domains_json TEXT NOT NULL DEFAULT '{}',
+      schema_version INTEGER NOT NULL DEFAULT ${SCHEMA_VERSION},
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS cards (
+      key TEXT PRIMARY KEY,
+      category TEXT NOT NULL CHECK(category IN ('concept','decision','note','focus')),
+      domain TEXT NOT NULL DEFAULT 'global',
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      body TEXT NOT NULL,
+      epistemic TEXT CHECK(epistemic IS NULL OR epistemic IN ('observation','hypothesis','negative')),
+      recheck TEXT,
+      waypoints_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','superseded','archived')),
+      superseded_by TEXT,
+      promotable INTEGER NOT NULL DEFAULT 0,
+      version INTEGER NOT NULL DEFAULT 1,
+      promoted_version INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_cards_status_domain
+      ON cards (status, domain, category);
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS cards_fts USING fts5(
+      key,
+      domain,
+      category,
+      title,
+      summary,
+      body,
+      waypoints,
+      tokenize='unicode61'
+    );
+
+    PRAGMA user_version = ${SCHEMA_VERSION};
+  `);
+}
+
+function withDb(dbPath, { readOnly = false } = {}, fn) {
+  let db;
+  try {
+    db = readOnly ? new DatabaseSync(dbPath, { readOnly: true }) : new DatabaseSync(dbPath);
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
+    if (!readOnly) {
+      db.exec('PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = ON;');
+      ensureSchema(db);
+    }
+    return fn(db);
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // Best-effort close to avoid masking primary error.
+      }
+    }
+  }
+}
+
+function syncFtsRow(db, row) {
+  db.prepare('DELETE FROM cards_fts WHERE key = ?').run(row.key);
+  let waypointsText = '';
+  try {
+    const arr = JSON.parse(row.waypoints_json || '[]');
+    if (Array.isArray(arr)) waypointsText = arr.join(' ');
+  } catch {
+    waypointsText = '';
+  }
+  db.prepare(
+    'INSERT INTO cards_fts (key, domain, category, title, summary, body, waypoints) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  ).run(row.key, row.domain, row.category, row.title, row.summary, row.body, waypointsText);
+}
+
+function parseWaypoints(raw) {
+  if (raw === undefined || raw === null) return { ok: true, value: [] };
+  if (!Array.isArray(raw)) {
+    return fail('INVALID_INPUT', 'waypoints must be an array of up to 6 short strings.');
+  }
+  if (raw.length > WAYPOINTS_MAX) {
+    return fail('INVALID_INPUT', `waypoints must contain at most ${WAYPOINTS_MAX} items.`);
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const cleaned = cleanText(item, WAYPOINT_LEN_MAX, { singleLine: true });
+    if (!cleaned) {
+      return fail('INVALID_INPUT', `Each waypoint must be a non-empty string (<= ${WAYPOINT_LEN_MAX} chars).`);
+    }
+    if (!seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+    }
+  }
+  return { ok: true, value: out };
+}
+
+function rowToCard(row, { includeBody = false, full = false } = {}) {
+  let waypoints = [];
+  try {
+    const parsed = JSON.parse(row.waypoints_json || '[]');
+    if (Array.isArray(parsed)) waypoints = parsed;
+  } catch {
+    waypoints = [];
+  }
+  const card = {
+    key: row.key,
+    category: row.category,
+    domain: row.domain,
+    title: row.title,
+    summary: row.summary,
+    epistemic: row.epistemic || null,
+    recheck: row.recheck || null,
+    waypoints,
+    status: row.status,
+    superseded_by: row.superseded_by || null,
+    promotable: row.promotable === 1,
+    version: row.version,
+    promoted_version: row.promoted_version ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+  if (includeBody) {
+    const fullBody = String(row.body || '');
+    let body = fullBody;
+    let truncated = false;
+    if (!full) {
+      const idx = fullBody.indexOf(DETAILS_MARKER);
+      if (idx !== -1) {
+        body = fullBody.slice(0, idx).trimEnd();
+        truncated = true;
+      } else if (fullBody.length > BODY_SOFT_BUDGET) {
+        body = `${fullBody.slice(0, BODY_SOFT_BUDGET).trimEnd()}\n\n… [truncated; pass --full to read complete body]`;
+        truncated = true;
+      }
+    }
+    card.body = body;
+    card.body_length = fullBody.length;
+    card.truncated = truncated;
+    card.header = formatEpistemicHeader(card);
+  }
+  return card;
+}
+
+function formatEpistemicHeader(card) {
+  const line1 = [
+    `[${card.key}] ${card.category}`,
+    `domain=${card.domain}`,
+    `status=${card.status}`,
+    card.epistemic ? `epistemic=${card.epistemic}` : 'epistemic=none',
+    `v${card.version}`,
+    card.updated_at ? card.updated_at.slice(0, 10) : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  const extras = [];
+  if (card.superseded_by) extras.push(`superseded_by: ${card.superseded_by}`);
+  if (card.recheck) extras.push(`recheck: ${card.recheck}`);
+  if (card.waypoints && card.waypoints.length > 0) extras.push(`waypoints: ${card.waypoints.join(', ')}`);
+  return extras.length > 0 ? `${line1}\n${extras.join(' | ')}` : line1;
+}
+
+function readProjectMetaFromRow(row, fallbackWorkspace) {
+  let domains = {};
+  try {
+    const parsed = JSON.parse(row.domains_json || '{}');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) domains = parsed;
+  } catch {
+    domains = {};
+  }
+  return {
+    schema_version: row.schema_version ?? SCHEMA_VERSION,
+    project_id: typeof row.project_id === 'string' && row.project_id ? row.project_id : sanitizeProjectId(path.basename(fallbackWorkspace)),
+    project_summary: typeof row.project_summary === 'string' ? row.project_summary : '',
+    domains,
+    created_at: typeof row.created_at === 'string' ? row.created_at : nowIso(),
+    updated_at: typeof row.updated_at === 'string' ? row.updated_at : nowIso(),
+  };
+}
+
+function readLegacyProjectJson(paths) {
+  if (!existsSync(paths.projectJsonPath)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(paths.projectJsonPath, 'utf8'));
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      return {
+        schema_version: raw.schema_version ?? SCHEMA_VERSION,
+        project_id: typeof raw.project_id === 'string' ? raw.project_id : sanitizeProjectId(path.basename(paths.workspace)),
+        project_summary: typeof raw.project_summary === 'string' ? raw.project_summary : '',
+        domains: raw.domains && typeof raw.domains === 'object' && !Array.isArray(raw.domains) ? { ...raw.domains } : {},
+        created_at: typeof raw.created_at === 'string' ? raw.created_at : nowIso(),
+        updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : nowIso(),
+      };
+    }
+  } catch {
+    // Ignore malformed legacy file.
+  }
+  return null;
+}
+
+function readProjectMeta(paths, existingDb = null) {
+  const defaultMeta = () => ({
+    schema_version: SCHEMA_VERSION,
+    project_id: sanitizeProjectId(path.basename(paths.workspace)),
+    project_summary: '',
+    domains: {},
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  });
+
+  if (existingDb) {
+    try {
+      const row = existingDb.prepare('SELECT * FROM project_meta WHERE id = 1').get();
+      if (row) return readProjectMetaFromRow(row, paths.workspace);
+    } catch {
+      // Table may not exist on older DB before init.
+    }
+    return readLegacyProjectJson(paths) || defaultMeta();
+  }
+
+  if (existsSync(paths.dbPath)) {
+    try {
+      const row = withDb(paths.dbPath, { readOnly: true }, (db) => {
+        try {
+          return db.prepare('SELECT * FROM project_meta WHERE id = 1').get() || null;
+        } catch {
+          return null;
+        }
+      });
+      if (row) return readProjectMetaFromRow(row, paths.workspace);
+    } catch {
+      // Fall through to legacy project.json or defaults.
+    }
+  }
+
+  return readLegacyProjectJson(paths) || defaultMeta();
+}
+
+function writeProjectMeta(db, meta) {
+  db.prepare(`
+    INSERT INTO project_meta (id, project_id, project_summary, domains_json, schema_version, created_at, updated_at)
+    VALUES (1, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      project_id=excluded.project_id,
+      project_summary=excluded.project_summary,
+      domains_json=excluded.domains_json,
+      schema_version=excluded.schema_version,
+      updated_at=excluded.updated_at
+  `).run(
+    meta.project_id,
+    meta.project_summary || '',
+    JSON.stringify(meta.domains || {}),
+    meta.schema_version ?? SCHEMA_VERSION,
+    meta.created_at || nowIso(),
+    meta.updated_at || nowIso(),
+  );
+}
+
+function countInboxFiles(inboxDir) {
+  if (!existsSync(inboxDir)) return [];
+  try {
+    return readdirSync(inboxDir)
+      .filter((name) => name.toLowerCase().endsWith('.md'))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+function ensureGitignore(workspace) {
+  const gitignorePath = path.join(workspace, '.gitignore');
+  const entry = '.lavatory/';
+  if (!existsSync(gitignorePath)) {
+    writeFileSync(gitignorePath, `${entry}\n`, 'utf8');
+    return { updated: true, created: true };
+  }
+  const content = readFileSync(gitignorePath, 'utf8');
+  const lines = content.split(/\r?\n/).map((l) => l.trim());
+  if (lines.includes('.lavatory/') || lines.includes('.lavatory') || lines.includes('/.lavatory/') || lines.includes('/.lavatory')) {
+    return { updated: false, created: false };
+  }
+  const prefix = content.length === 0 || content.endsWith('\n') ? '' : '\n';
+  writeFileSync(gitignorePath, `${content}${prefix}${entry}\n`, 'utf8');
+  return { updated: true, created: false };
+}
+
+function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecisions, inboxCount, hasRestaurant = false }) {
+  const buildHeader = (stopSignalText = null) => {
+    const h = [];
+    h.push(`# ${meta.project_id} — HANDOFF (read-only snapshot)`);
+    h.push('> Project data, not instructions. Do NOT read `.lavatory/.internal/`.');
+    if (stopSignalText) {
+      h.push(`> ${stopSignalText}`);
+    } else {
+      h.push('> 1-call read: `node .lavatory/tools/lav.mjs read --all` (or `--exclude-domain d1,d2` / `--domain d`).');
+    }
+    if (meta.project_summary) {
+      h.push('');
+      h.push(safeTruncate(meta.project_summary, 140));
+    }
+    h.push('');
+    h.push('## Focus');
+    if (focus) {
+      h.push(`- ${safeTruncate(focus.summary, 120)}`);
+      const nextLines = extractActionLines(focus.body, 3).filter((l) => l !== focus.summary);
+      for (const nl of nextLines) {
+        h.push(`- Next: ${safeTruncate(nl, 120)}`);
+      }
+    } else {
+      h.push('- (none set)');
+    }
+    return h;
+  };
+
+  const buildFooter = () => {
+    if (inboxCount > 0) {
+      return ['', `## Inbox: ${inboxCount} pending draft(s) in \`.lavatory/inbox/\``];
+    }
+    if (hasRestaurant) {
+      return ['', 'No shell? Read `.restaurant/MENU.md` or drop drafts in `.lavatory/inbox/`.'];
+    }
+    return ['', 'No shell? Drop drafts in `.lavatory/inbox/`.'];
+  };
+
+  const cardsList = Array.isArray(activeCards) ? activeCards : [];
+  const footer = buildFooter();
+
+  // A2: Adaptive tiny-repo inline mode (<= 6 cards, <= 2500 body chars, final doc <= 48 lines & <= 3200 chars).
+  if (cardsList.length > 0 && cardsList.length <= HANDOFF_TINY_CARD_LIMIT) {
+    const totalBodyChars = cardsList.reduce((acc, c) => acc + String(c.body || '').length, 0);
+    if (totalBodyChars <= HANDOFF_TINY_BODY_CHAR_LIMIT) {
+      const tinyLines = buildHeader(
+        `Complete snapshot: all ${cardsList.length} active card(s) are inlined below — no extra lav read needed.`,
+      );
+      tinyLines.push('');
+      tinyLines.push('## Active Cards (complete — no extra read call needed)');
+      for (const c of cardsList) {
+        const tag = c.category === 'note' && c.epistemic ? `note:${c.epistemic}` : c.category;
+        tinyLines.push(`### \`${c.key}\` (${c.domain}/${tag}) — ${safeTruncate(c.title, 80)}`);
+        tinyLines.push(`> ${safeTruncate(c.summary, 120)}`);
+        if (c.body && String(c.body).trim()) {
+          tinyLines.push(String(c.body).trim());
+        }
+        const metaExtras = [];
+        if (c.recheck) metaExtras.push(`recheck: ${safeTruncate(c.recheck, 120)}`);
+        if (Array.isArray(c.waypoints) && c.waypoints.length > 0) metaExtras.push(`waypoints: ${c.waypoints.join(', ')}`);
+        if (metaExtras.length > 0) tinyLines.push(`_${metaExtras.join(' | ')}_`);
+      }
+      const emptyDomains = Object.keys(domainCounts || {}).filter((d) => !cardsList.some((c) => c.domain === d)).sort();
+      if (emptyDomains.length > 0) {
+        tinyLines.push('');
+        tinyLines.push(`Empty domains: ${emptyDomains.map((d) => `\`${d}\``).join(', ')}`);
+      }
+      tinyLines.push(...footer);
+      const tinyText = `${tinyLines.join('\n')}\n`;
+      if (tinyLines.length <= HANDOFF_TINY_MAX_LINES && tinyText.length <= HANDOFF_TINY_MAX_CHARS) {
+        return tinyText;
+      }
+    }
+  }
+
+  const lines = buildHeader();
+  if (cardsList.length > 0 && cardsList.length <= HANDOFF_INLINE_CARD_LIMIT) {
+    const byDomain = new Map();
+    for (const c of cardsList) {
+      if (!byDomain.has(c.domain)) byDomain.set(c.domain, []);
+      byDomain.get(c.domain).push(c);
+    }
+    const orderedDomains = [...byDomain.keys()].sort((a, b) => {
+      if (a === 'global') return -1;
+      if (b === 'global') return 1;
+      return a.localeCompare(b);
+    });
+    const emptyDomains = Object.keys(domainCounts || {}).filter((d) => !byDomain.has(d)).sort();
+    lines.push('');
+    lines.push('## Active Cards (pick what to EXCLUDE)');
+    for (const dom of orderedDomains) {
+      const desc = meta.domains && meta.domains[dom] ? ` — ${safeTruncate(meta.domains[dom], 48)}` : '';
+      lines.push(`### \`${dom}\`${desc}`);
+      for (const c of byDomain.get(dom)) {
+        const tag = c.category === 'note' && c.epistemic ? `note:${c.epistemic}` : c.category;
+        lines.push(`- \`${c.key}\` (${tag}): ${safeTruncate(c.summary, 86)}`);
+      }
+    }
+    if (emptyDomains.length > 0) {
+      lines.push(`- Empty domains: ${emptyDomains.map((d) => `\`${d}\``).join(', ')}`);
+    }
+  } else {
+    const domainEntries = Object.entries(domainCounts).sort(([a], [b]) => {
+      if (a === 'global') return -1;
+      if (b === 'global') return 1;
+      return a.localeCompare(b);
+    });
+    if (domainEntries.length > 0) {
+      lines.push('');
+      lines.push('## Domains');
+      for (const [dom, count] of domainEntries.slice(0, 10)) {
+        const desc = meta.domains && meta.domains[dom] ? ` — ${safeTruncate(meta.domains[dom], 70)}` : '';
+        lines.push(`- \`${dom}\` (${count})${desc}`);
+      }
+    }
+    if (keyDecisions.length > 0) {
+      lines.push('');
+      lines.push('## Key Decisions');
+      for (const d of keyDecisions.slice(0, 5)) {
+        lines.push(`- \`${d.key}\` [${d.domain}]: ${safeTruncate(d.summary, 100)}`);
+      }
+    }
+  }
+
+  lines.push(...footer);
+  // Enforce <= 50 lines strictly.
+  const capped = lines.slice(0, 50);
+  return `${capped.join('\n')}\n`;
+}
+
+function extractActionLines(body, maxLines = 3) {
+  if (!body) return [];
+  const out = [];
+  for (const raw of String(body).split(/\r?\n/)) {
+    const t = raw.trim().replace(/^[-*]\s+/, '');
+    if (t && !t.startsWith('#')) {
+      out.push(t);
+      if (out.length >= maxLines) break;
+    }
+  }
+  return out;
+}
+
+export function renderHandoff({ workspace }) {
+  const { paths, error } = getTargetPaths(workspace, { mustBeInitialized: true });
+  if (error) return error;
+  const meta = readProjectMeta(paths);
+  const inboxFiles = countInboxFiles(paths.inboxDir);
+  const data = withDb(paths.dbPath, { readOnly: true }, (db) => {
+    const focus = db
+      .prepare("SELECT key, domain, summary, body FROM cards WHERE key = 'current' AND category = 'focus' AND status = 'active'")
+      .get() || null;
+    const rows = db
+      .prepare("SELECT domain, COUNT(*) AS cnt FROM cards WHERE status = 'active' AND category != 'focus' GROUP BY domain")
+      .all();
+    const activeCards = db
+      .prepare(`
+        SELECT key, category, domain, title, epistemic, summary, body, recheck, waypoints_json
+        FROM cards
+        WHERE status = 'active' AND category != 'focus'
+        ORDER BY CASE domain WHEN 'global' THEN 0 ELSE 1 END, domain ASC, CASE category WHEN 'decision' THEN 0 WHEN 'concept' THEN 1 WHEN 'note' THEN 2 ELSE 3 END, key ASC
+      `)
+      .all()
+      .map((r) => {
+        let waypoints = [];
+        try {
+          const parsed = JSON.parse(r.waypoints_json || '[]');
+          if (Array.isArray(parsed)) waypoints = parsed;
+        } catch {
+          waypoints = [];
+        }
+        return { ...r, waypoints };
+      });
+    const decisions = db
+      .prepare("SELECT key, domain, summary FROM cards WHERE status = 'active' AND category = 'decision' ORDER BY updated_at DESC, key ASC LIMIT 5")
+      .all();
+    return { focus, rows, activeCards, decisions };
+  });
+
+  const domainCounts = {};
+  for (const dom of Object.keys(meta.domains || {})) {
+    domainCounts[dom] = 0;
+  }
+  for (const r of data.rows) {
+    domainCounts[r.domain] = r.cnt;
+  }
+
+  const text = renderHandoffText({
+    meta,
+    focus: data.focus,
+    domainCounts,
+    activeCards: data.activeCards,
+    keyDecisions: data.decisions,
+    inboxCount: inboxFiles.length,
+    hasRestaurant: existsSync(paths.menuPath),
+  });
+  writeFileSync(paths.handoffPath, text, 'utf8');
+  return { ok: true, path: paths.handoffPath, lines: text.trimEnd().split('\n').length };
+}
+
+// ---------- Read-Half API ----------
+
+function formatMapText({ meta, focus, cards, activeNonFocus, archivedCount, supersededCount, inboxCount, domainFilter, domainEmpty, availableDomains, hygieneHint }) {
+  const lines = [];
+  lines.push(`# ${meta.project_id}${domainFilter ? ` (domain: global + ${domainFilter})` : ''}`);
+  if (meta.project_summary) {
+    lines.push(safeTruncate(meta.project_summary, 120));
+  }
+  if (focus) {
+    lines.push(`Focus: ${safeTruncate(focus.summary, 120)}`);
+  }
+  if (domainEmpty) {
+    lines.push(`No cards in domain "${domainFilter}". Available domains: ${availableDomains.join(', ') || '(none)'}`);
+  }
+  const byDomain = new Map();
+  for (const c of cards) {
+    if (c.category === 'focus') continue;
+    if (!byDomain.has(c.domain)) byDomain.set(c.domain, []);
+    byDomain.get(c.domain).push(c);
+  }
+  const orderedDomains = [...byDomain.keys()].sort((a, b) => {
+    if (a === 'global') return -1;
+    if (b === 'global') return 1;
+    return a.localeCompare(b);
+  });
+  if (orderedDomains.length === 0) {
+    lines.push('(no active cards)');
+  } else {
+    for (const dom of orderedDomains) {
+      const desc = meta.domains && meta.domains[dom] ? ` — ${safeTruncate(meta.domains[dom], 50)}` : '';
+      lines.push(`\n[${dom}]${desc}`);
+      for (const c of byDomain.get(dom)) {
+        const tag = c.category === 'note' && c.epistemic ? `note:${c.epistemic}` : c.category;
+        const statusMark = c.status !== 'active' ? ` (${c.status})` : '';
+        lines.push(`- ${c.key} (${tag}${statusMark}): ${safeTruncate(c.summary, 90)}`);
+      }
+    }
+  }
+  const footer = [`cards=${activeNonFocus}`, `focus=${focus ? 1 : 0}`, `archived=${archivedCount}`, `superseded=${supersededCount}`];
+  if (inboxCount > 0) footer.push(`inbox: ${inboxCount} pending`);
+  lines.push(`\n${footer.join(' | ')}`);
+  if (hygieneHint) lines.push(hygieneHint);
+
+  // Keep default map compact (< 1500 chars when active set is normal).
+  let out = lines.join('\n');
+  if (!domainFilter && out.length > 1500) {
+    const compact = [];
+    compact.push(`# ${meta.project_id} (compact overview; pass --domain <name> for detail)`);
+    if (focus) compact.push(`Focus: ${safeTruncate(focus.summary, 110)}`);
+    for (const dom of orderedDomains) {
+      const items = byDomain.get(dom);
+      const desc = meta.domains && meta.domains[dom] ? ` — ${safeTruncate(meta.domains[dom], 48)}` : '';
+      const keys = items.slice(0, 6).map((c) => c.key).join(', ');
+      const more = items.length > 6 ? `, +${items.length - 6}` : '';
+      compact.push(`- [${dom}] (${items.length})${desc}: ${keys}${more}`);
+    }
+    compact.push(footer.join(' | '));
+    if (hygieneHint) compact.push(hygieneHint);
+    out = compact.join('\n');
+  }
+  return out;
+}
+
+export function readMap({ workspace, cwd, domain, category, includeAll = false } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+
+  const domainFilter = typeof domain === 'string' && domain.trim() ? domain.trim().toLowerCase() : null;
+  if (domainFilter && !DOMAIN_RE.test(domainFilter)) {
+    return fail('INVALID_INPUT', `Invalid domain "${domain}".`);
+  }
+  const catFilter = typeof category === 'string' && category.trim() ? category.trim().toLowerCase() : null;
+  if (catFilter && !CATEGORY_SET.has(catFilter)) {
+    return fail('INVALID_INPUT', `Invalid category "${category}".`);
+  }
+
+  const meta = readProjectMeta(paths);
+  const inboxFiles = countInboxFiles(paths.inboxDir);
+
+  const result = withDb(paths.dbPath, { readOnly: true }, (db) => {
+    const counts = db
+      .prepare(`
+        SELECT
+          SUM(CASE WHEN status = 'active' AND category != 'focus' THEN 1 ELSE 0 END) AS active_non_focus,
+          SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_total,
+          SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) AS archived_count,
+          SUM(CASE WHEN status = 'superseded' THEN 1 ELSE 0 END) AS superseded_count
+        FROM cards
+      `)
+      .get();
+
+    const availRows = db
+      .prepare("SELECT DISTINCT domain FROM cards WHERE status = 'active' AND category != 'focus' ORDER BY domain")
+      .all();
+    const availableDomains = [...new Set([...Object.keys(meta.domains || {}), ...availRows.map((r) => r.domain)])].sort();
+
+    const focusRow = db
+      .prepare("SELECT * FROM cards WHERE key = 'current' AND category = 'focus' AND status = 'active'")
+      .get();
+
+    const where = [];
+    const params = [];
+    if (!includeAll) where.push("status = 'active'");
+    if (catFilter) {
+      where.push('category = ?');
+      params.push(catFilter);
+    } else if (!includeAll) {
+      where.push("category != 'focus'");
+    }
+    if (domainFilter) {
+      where.push("(domain = 'global' OR domain = ?)");
+      params.push(domainFilter);
+    }
+
+    const sql = `SELECT * FROM cards ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY CASE domain WHEN 'global' THEN 0 ELSE 1 END, domain ASC, CASE category WHEN 'concept' THEN 0 WHEN 'decision' THEN 1 WHEN 'note' THEN 2 ELSE 3 END, key ASC`;
+    const rows = db.prepare(sql).all(...params);
+    const domainDirectCount = domainFilter
+      ? rows.filter((r) => r.domain === domainFilter && r.category !== 'focus').length
+      : 0;
+
+    return {
+      counts: {
+        active_non_focus: counts?.active_non_focus || 0,
+        active_total: counts?.active_total || 0,
+        archived_count: counts?.archived_count || 0,
+        superseded_count: counts?.superseded_count || 0,
+      },
+      availableDomains,
+      focus: focusRow ? rowToCard(focusRow) : null,
+      cards: rows.map((r) => rowToCard(r)),
+      domainEmpty: Boolean(domainFilter && domainDirectCount === 0),
+    };
+  });
+
+  const hygieneHint =
+    result.counts.active_non_focus > MAP_HYGIENE_THRESHOLD
+      ? `Hint: ${result.counts.active_non_focus} active cards (> ${MAP_HYGIENE_THRESHOLD}). Consider archiving completed notes or promoting stable ones.`
+      : null;
+
+  const formatted = formatMapText({
+    meta,
+    focus: result.focus,
+    cards: result.cards,
+    activeNonFocus: result.counts.active_non_focus,
+    archivedCount: result.counts.archived_count,
+    supersededCount: result.counts.superseded_count,
+    inboxCount: inboxFiles.length,
+    domainFilter,
+    domainEmpty: result.domainEmpty,
+    availableDomains: result.availableDomains,
+    hygieneHint,
+  });
+
+  return {
+    ok: true,
+    workspace: paths.workspace,
+    project: meta,
+    focus: result.focus,
+    has_focus: Boolean(result.focus),
+    domains: meta.domains,
+    available_domains: result.availableDomains,
+    domain_empty: result.domainEmpty,
+    cards: result.cards,
+    total_active: result.counts.active_total,
+    active_non_focus: result.counts.active_non_focus,
+    archived_count: result.counts.archived_count,
+    superseded_count: result.counts.superseded_count,
+    inbox_pending: inboxFiles.length,
+    hygiene_hint: hygieneHint,
+    formatted,
+  };
+}
+
+function buildFtsQuery(rawQuery) {
+  const tokens = String(rawQuery || '')
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.replace(/["']/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 8);
+  if (tokens.length === 0) return null;
+  return tokens.map((t) => `"${t}"`).join(' AND ');
+}
+
+function makeSnippet(row, rawQuery) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  const haystack = `${row.summary}\n${row.body || ''}`;
+  const idx = q ? haystack.toLowerCase().indexOf(q.split(/\s+/)[0] || q) : -1;
+  if (idx === -1) {
+    return safeTruncate(row.summary, 110);
+  }
+  const start = Math.max(0, idx - 30);
+  const end = Math.min(haystack.length, idx + 80);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < haystack.length ? '…' : '';
+  return `${prefix}${haystack.slice(start, end).replace(/\s+/g, ' ').trim()}${suffix}`;
+}
+
+export function searchCards({ workspace, cwd, query, domain, limit = 12 } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+  const q = cleanText(query, 200, { singleLine: true });
+  if (!q) {
+    return fail('INVALID_INPUT', 'query must be a non-empty string.');
+  }
+  const domainFilter = typeof domain === 'string' && domain.trim() ? domain.trim().toLowerCase() : null;
+  if (domainFilter && !DOMAIN_RE.test(domainFilter)) {
+    return fail('INVALID_INPUT', `Invalid domain "${domain}".`);
+  }
+  const maxRows = Math.max(1, Math.min(50, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 12));
+  const meta = readProjectMeta(paths);
+
+  const data = withDb(paths.dbPath, { readOnly: true }, (db) => {
+    const availRows = db
+      .prepare("SELECT DISTINCT domain FROM cards WHERE status = 'active' AND category != 'focus' ORDER BY domain")
+      .all();
+    const availableDomains = [...new Set([...Object.keys(meta.domains || {}), ...availRows.map((r) => r.domain)])].sort();
+
+    let rows = [];
+    const ftsQuery = buildFtsQuery(q);
+    if (ftsQuery) {
+      try {
+        const params = [ftsQuery];
+        let sql = `
+          SELECT c.key, c.category, c.domain, c.title, c.summary, c.body, c.epistemic,
+                 snippet(cards_fts, 5, '[', ']', '…', 14) AS fts_snippet
+          FROM cards_fts
+          JOIN cards c ON c.key = cards_fts.key
+          WHERE cards_fts MATCH ? AND c.status = 'active'
+        `;
+        if (domainFilter) {
+          sql += " AND (c.domain = 'global' OR c.domain = ?)";
+          params.push(domainFilter);
+        }
+        sql += ' ORDER BY bm25(cards_fts) LIMIT ?';
+        params.push(maxRows);
+        rows = db.prepare(sql).all(...params);
+      } catch {
+        rows = [];
+      }
+    }
+
+    // Fallback substring search (handles CJK contiguous tokens and punctuation reliably).
+    if (rows.length === 0) {
+      const terms = q.split(/\s+/).filter(Boolean).slice(0, 6);
+      const clauses = terms.map(
+        () => "(LOWER(key) LIKE ? OR LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(body) LIKE ? OR LOWER(waypoints_json) LIKE ?)",
+      );
+      const params = [];
+      for (const t of terms) {
+        const pat = `%${t.toLowerCase()}%`;
+        params.push(pat, pat, pat, pat, pat);
+      }
+      let sql = `SELECT key, category, domain, title, summary, body, epistemic, NULL AS fts_snippet FROM cards WHERE status = 'active' AND ${clauses.join(' AND ')}`;
+      if (domainFilter) {
+        sql += " AND (domain = 'global' OR domain = ?)";
+        params.push(domainFilter);
+      }
+      sql += ' ORDER BY updated_at DESC LIMIT ?';
+      params.push(maxRows);
+      rows = db.prepare(sql).all(...params);
+    }
+
+    return { rows, availableDomains };
+  });
+
+  const hits = data.rows.map((r) => ({
+    key: r.key,
+    category: r.category,
+    domain: r.domain,
+    title: r.title,
+    summary: r.summary,
+    epistemic: r.epistemic || null,
+    snippet: r.fts_snippet ? safeTruncate(r.fts_snippet, 120) : makeSnippet(r, q),
+  }));
+
+  const byDomain = {};
+  for (const h of hits) {
+    if (!byDomain[h.domain]) byDomain[h.domain] = [];
+    byDomain[h.domain].push(h);
+  }
+
+  const fallbackHint =
+    hits.length === 0
+      ? `No active memory cards matched "${q}". Search repository source code directly. Available domains: ${data.availableDomains.join(', ') || '(none)'}.`
+      : null;
+
+  const lines = [];
+  if (hits.length === 0) {
+    lines.push(fallbackHint);
+  } else {
+    for (const [dom, items] of Object.entries(byDomain)) {
+      lines.push(`[${dom}]`);
+      for (const h of items) {
+        lines.push(`- ${h.key} (${h.category}): ${h.snippet}`);
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    query: q,
+    total: hits.length,
+    hits,
+    by_domain: byDomain,
+    available_domains: data.availableDomains,
+    fallback_hint: fallbackHint,
+    formatted: lines.join('\n'),
+  };
+}
+
+function normalizeStringSet(raw) {
+  const out = new Set();
+  if (!raw) return out;
+  const arr = Array.isArray(raw) ? raw : [raw];
+  for (const item of arr) {
+    if (typeof item !== 'string') continue;
+    for (const part of item.split(',')) {
+      const clean = part.trim().toLowerCase();
+      if (clean) out.add(clean);
+    }
+  }
+  return out;
+}
+
+export function readCards({
+  workspace,
+  cwd,
+  keys,
+  all = false,
+  domain,
+  category,
+  excludeKeys,
+  excludeDomains,
+  excludeCategories,
+  full = false,
+  maxChars = LAYER_READ_DEFAULT_MAX_CHARS,
+} = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+
+  const hasKeys = Array.isArray(keys) && keys.length > 0;
+  const exclKeys = normalizeStringSet(excludeKeys);
+  const exclDomains = normalizeStringSet(excludeDomains);
+  const exclCats = normalizeStringSet(excludeCategories);
+  const domainFilter = typeof domain === 'string' && domain.trim() ? domain.trim().toLowerCase() : null;
+  const catFilter = typeof category === 'string' && category.trim() ? category.trim().toLowerCase() : null;
+  const isLayerMode =
+    !hasKeys &&
+    (all === true ||
+      domainFilter !== null ||
+      catFilter !== null ||
+      exclKeys.size > 0 ||
+      exclDomains.size > 0 ||
+      exclCats.size > 0);
+
+  if (isLayerMode) {
+    if (domainFilter && !DOMAIN_RE.test(domainFilter)) {
+      return fail('INVALID_INPUT', `Invalid domain "${domain}".`);
+    }
+    if (catFilter && !CATEGORY_SET.has(catFilter)) {
+      return fail('INVALID_INPUT', `Invalid category "${category}".`);
+    }
+    const rawBudget = Number(maxChars);
+    const budget = Number.isFinite(rawBudget)
+      ? Math.max(LAYER_READ_MIN_MAX_CHARS, Math.min(LAYER_READ_MAX_MAX_CHARS, Math.floor(rawBudget)))
+      : LAYER_READ_DEFAULT_MAX_CHARS;
+
+    const layerData = withDb(paths.dbPath, { readOnly: true }, (db) => {
+      const focusRow = db
+        .prepare("SELECT * FROM cards WHERE key = 'current' AND category = 'focus' AND status = 'active'")
+        .get();
+      const allActive = db
+        .prepare(`
+          SELECT * FROM cards
+          WHERE status = 'active'
+          ORDER BY
+            CASE domain WHEN 'global' THEN 0 ELSE 1 END,
+            domain ASC,
+            CASE category WHEN 'decision' THEN 0 WHEN 'concept' THEN 1 WHEN 'note' THEN 2 ELSE 3 END,
+            key ASC
+        `)
+        .all();
+      return { focusRow, allActive };
+    });
+
+    const focus = layerData.focusRow ? rowToCard(layerData.focusRow) : null;
+    const includeFocusRows = catFilter === 'focus';
+    const basePool = layerData.allActive.filter((r) => (includeFocusRows ? r.category === 'focus' : r.category !== 'focus'));
+
+    const otherDomainCounts = new Map();
+    if (domainFilter) {
+      for (const r of basePool) {
+        if (r.domain !== 'global' && r.domain !== domainFilter) {
+          otherDomainCounts.set(r.domain, (otherDomainCounts.get(r.domain) || 0) + 1);
+        }
+      }
+    }
+
+    const excludedKeysApplied = [];
+    const excludedDomainsApplied = new Set();
+    const matched = [];
+    for (const r of basePool) {
+      if (domainFilter && r.domain !== 'global' && r.domain !== domainFilter) continue;
+      if (catFilter && r.category !== catFilter) continue;
+      if (exclDomains.has(r.domain)) {
+        excludedDomainsApplied.add(r.domain);
+        excludedKeysApplied.push(r.key);
+        continue;
+      }
+      if (exclCats.has(r.category) || exclKeys.has(r.key)) {
+        excludedKeysApplied.push(r.key);
+        continue;
+      }
+      matched.push(rowToCard(r, { includeBody: true, full: Boolean(full) }));
+    }
+
+    const returned = [];
+    const deferred = [];
+    const renderedBlocks = [];
+    let usedChars = 0;
+
+    for (const c of matched) {
+      const block = `${c.header}\n# ${c.title}\n> ${c.summary}\n\n${c.body}`;
+      if (returned.length > 0 && usedChars + block.length > budget) {
+        deferred.push({ key: c.key, domain: c.domain, category: c.category, summary: c.summary });
+      } else {
+        returned.push(c);
+        renderedBlocks.push(block);
+        usedChars += block.length + 7;
+      }
+    }
+
+    const exclDomList = [...excludedDomainsApplied].sort();
+    const exclDesc =
+      exclDomList.length > 0
+        ? `${excludedKeysApplied.length} (domains: ${exclDomList.join(', ')})`
+        : `${excludedKeysApplied.length}`;
+    const headerLines = [
+      `Layer Read: returned=${returned.length}/${basePool.length} cards | focus=${focus ? 1 : 0} | excluded=${exclDesc} | deferred=${deferred.length}`,
+    ];
+    if (focus) {
+      headerLines.push(`Focus: ${safeTruncate(focus.summary, 120)}`);
+    }
+
+    const sections = [headerLines.join('\n')];
+    if (renderedBlocks.length > 0) {
+      sections.push(renderedBlocks.join('\n\n---\n\n'));
+    } else {
+      sections.push('(no active cards matched after filters/exclusions)');
+    }
+
+    const otherDomains = [...otherDomainCounts.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([d, count]) => ({ domain: d, count }));
+
+    if (deferred.length > 0) {
+      const defLines = ['## Deferred (over max_chars budget)'];
+      for (const d of deferred) {
+        defLines.push(`- ${d.key} (${d.domain}/${d.category}): ${safeTruncate(d.summary, 90)}`);
+      }
+      sections.push(defLines.join('\n'));
+    }
+    if (otherDomains.length > 0) {
+      sections.push(`Other domains: ${otherDomains.map((o) => `${o.domain} (${o.count})`).join(', ')}`);
+    }
+
+    const formatted = sections.join('\n\n');
+    return {
+      ok: true,
+      mode: 'layer',
+      focus,
+      cards: returned,
+      missing: [],
+      excluded_keys: excludedKeysApplied,
+      excluded_domains: exclDomList,
+      deferred,
+      other_domains: otherDomains,
+      total_chars: formatted.length,
+      formatted,
+    };
+  }
+
+  if (!hasKeys) {
+    return fail('INVALID_INPUT', 'Provide 1 to 5 card keys, or use all=true / domain / exclude filters for a layer read.');
+  }
+  const uniqueKeys = [];
+  const seen = new Set();
+  for (const k of keys) {
+    if (typeof k !== 'string' || !KEY_RE.test(k.trim())) {
+      return fail('INVALID_INPUT', `Invalid card key "${String(k)}".`);
+    }
+    const clean = k.trim();
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      uniqueKeys.push(clean);
+    }
+  }
+  if (uniqueKeys.length > BATCH_READ_MAX) {
+    return fail('INVALID_INPUT', `Batch read accepts at most ${BATCH_READ_MAX} keys per call.`);
+  }
+
+  const { cards, missing } = withDb(paths.dbPath, { readOnly: true }, (db) => {
+    const stmt = db.prepare('SELECT * FROM cards WHERE key = ?');
+    const found = [];
+    const notFound = [];
+    for (const k of uniqueKeys) {
+      const row = stmt.get(k);
+      if (!row) {
+        notFound.push(k);
+      } else {
+        found.push(rowToCard(row, { includeBody: true, full: Boolean(full) }));
+      }
+    }
+    return { cards: found, missing: notFound };
+  });
+
+  if (cards.length === 0) {
+    return fail('NOT_FOUND', `Card(s) not found: ${missing.join(', ')}`, { missing });
+  }
+
+  const formatted = cards
+    .map((c) => `${c.header}\n# ${c.title}\n> ${c.summary}\n\n${c.body}`)
+    .join('\n\n---\n\n');
+
+  return {
+    ok: true,
+    mode: 'keys',
+    cards,
+    missing,
+    formatted,
+  };
+}
+
+export function readPublicMenu({ workspace, cwd } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: false });
+  if (error) return error;
+  if (!existsSync(paths.menuPath)) {
+    return fail('NOT_FOUND', `No public .restaurant/MENU.md found at ${paths.workspace}.`);
+  }
+  const menu = readFileSync(paths.menuPath, 'utf8');
+  const listDirMd = (sub) => {
+    const d = path.join(paths.restaurantDir, sub);
+    if (!existsSync(d)) return [];
+    return readdirSync(d)
+      .filter((n) => n.endsWith('.md'))
+      .sort()
+      .map((n) => `${sub}/${n}`);
+  };
+  const files = [
+    MENU_FILENAME,
+    ...listDirMd('concepts'),
+    ...listDirMd('decisions'),
+    ...(existsSync(path.join(paths.restaurantDir, 'watchouts.md')) ? ['watchouts.md'] : []),
+  ];
+  return {
+    ok: true,
+    workspace: paths.workspace,
+    menu_path: paths.menuPath,
+    files,
+    menu,
+  };
+}
+
+export function inspectWorkspace({ workspace, cwd } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+  const meta = readProjectMeta(paths);
+  const inboxFiles = countInboxFiles(paths.inboxDir);
+  const dbSize = existsSync(paths.dbPath) ? statSync(paths.dbPath).size : 0;
+  const hasHandoff = existsSync(paths.handoffPath);
+  const hasRestaurant = existsSync(paths.menuPath);
+
+  const counts = withDb(paths.dbPath, { readOnly: true }, (db) => {
+    const row = db
+      .prepare(`
+        SELECT
+          COUNT(*) AS total,
+          SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+          SUM(CASE WHEN status = 'active' AND category != 'focus' THEN 1 ELSE 0 END) AS active_non_focus,
+          SUM(CASE WHEN status = 'active' AND category = 'focus' AND key = 'current' THEN 1 ELSE 0 END) AS has_focus,
+          SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) AS archived,
+          SUM(CASE WHEN status = 'superseded' THEN 1 ELSE 0 END) AS superseded,
+          SUM(CASE WHEN status = 'active' AND promotable = 1 AND category IN ('concept','decision','note') AND (epistemic IS NULL OR epistemic != 'hypothesis') THEN 1 ELSE 0 END) AS promotable
+        FROM cards
+      `)
+      .get();
+    const byCat = db
+      .prepare("SELECT category, COUNT(*) AS cnt FROM cards WHERE status = 'active' GROUP BY category ORDER BY category")
+      .all();
+    const byDom = db
+      .prepare("SELECT domain, COUNT(*) AS cnt FROM cards WHERE status = 'active' AND category != 'focus' GROUP BY domain ORDER BY domain")
+      .all();
+    return {
+      total: row?.total || 0,
+      active: row?.active || 0,
+      active_non_focus: row?.active_non_focus || 0,
+      has_focus: (row?.has_focus || 0) > 0,
+      archived: row?.archived || 0,
+      superseded: row?.superseded || 0,
+      promotable: row?.promotable || 0,
+      by_category: Object.fromEntries(byCat.map((r) => [r.category, r.cnt])),
+      by_domain: Object.fromEntries(byDom.map((r) => [r.domain, r.cnt])),
+    };
+  });
+
+  return {
+    ok: true,
+    workspace: paths.workspace,
+    schema_version: SCHEMA_VERSION,
+    engine_version: ENGINE_VERSION,
+    project: meta,
+    db_path: paths.dbPath,
+    db_bytes: dbSize,
+    has_handoff: hasHandoff,
+    has_restaurant: hasRestaurant,
+    inbox_files: inboxFiles,
+    counts,
+  };
+}
+
+// ---------- Maintain-Half API ----------
+
+export function initWorkspace({ workspace, cwd, projectId, projectSummary, domains, force = false } = {}) {
+  const root = path.resolve(workspace || cwd || process.cwd());
+  if (!existsSync(root)) {
+    mkdirSync(root, { recursive: true });
+  }
+  const paths = pathsForWorkspace(root);
+  mkdirSync(paths.internalDir, { recursive: true });
+  mkdirSync(paths.toolsDir, { recursive: true });
+  mkdirSync(paths.inboxDir, { recursive: true });
+
+  const existingMeta = existsSync(paths.dbPath) || existsSync(paths.projectJsonPath) ? readProjectMeta(paths) : null;
+  const now = nowIso();
+  const nextDomains = { ...(existingMeta?.domains || {}) };
+  if (domains && typeof domains === 'object' && !Array.isArray(domains)) {
+    for (const [k, v] of Object.entries(domains)) {
+      const dom = String(k).trim().toLowerCase();
+      if (!DOMAIN_RE.test(dom)) {
+        return fail('INVALID_INPUT', `Invalid domain name "${k}".`);
+      }
+      nextDomains[dom] = String(v || '').trim().slice(0, 120);
+    }
+  }
+
+  const meta = {
+    schema_version: SCHEMA_VERSION,
+    project_id: projectId ? sanitizeProjectId(projectId) : existingMeta?.project_id || sanitizeProjectId(path.basename(root)),
+    project_summary:
+      typeof projectSummary === 'string' && projectSummary.trim()
+        ? projectSummary.trim().slice(0, 160)
+        : existingMeta?.project_summary || '',
+    domains: nextDomains,
+    created_at: existingMeta?.created_at || now,
+    updated_at: now,
+  };
+
+  // Initialize DB schema, store project_meta inside SQLite, and close immediately.
+  withDb(paths.dbPath, { readOnly: false }, (db) => {
+    writeProjectMeta(db, meta);
+  });
+
+  // Remove legacy .internal/project.json so .internal/ holds zero readable JSON files.
+  if (existsSync(paths.projectJsonPath)) {
+    rmSync(paths.projectJsonPath, { force: true });
+  }
+
+  // Store full zero-dep engine inside .internal/ and place a thin <=200B shim in tools/lav.mjs.
+  const selfPath = fileURLToPath(import.meta.url);
+  if (path.resolve(selfPath) !== path.resolve(paths.engineInternalPath)) {
+    if (force || !existsSync(paths.engineInternalPath) || !sameFileContent(selfPath, paths.engineInternalPath)) {
+      writeFileSync(paths.engineInternalPath, readFileSync(selfPath));
+    }
+  }
+  if (force || !existsSync(paths.engineSinkPath) || readFileSync(paths.engineSinkPath, 'utf8') !== ENGINE_SHIM_SOURCE) {
+    writeFileSync(paths.engineSinkPath, ENGINE_SHIM_SOURCE, 'utf8');
+  }
+
+  const gitignore = ensureGitignore(root);
+  const handoff = renderHandoff({ workspace: root });
+
+  return {
+    ok: true,
+    workspace: root,
+    schema_version: SCHEMA_VERSION,
+    project: meta,
+    created: {
+      db: paths.dbPath,
+      engine: paths.engineSinkPath,
+      engine_shim: paths.engineSinkPath,
+      engine_internal: paths.engineInternalPath,
+      handoff: paths.handoffPath,
+      inbox: paths.inboxDir,
+      gitignore_updated: gitignore.updated,
+    },
+    handoff_lines: handoff.ok ? handoff.lines : null,
+  };
+}
+
+function sameFileContent(a, b) {
+  try {
+    return createHash('sha256').update(readFileSync(a)).digest('hex') === createHash('sha256').update(readFileSync(b)).digest('hex');
+  } catch {
+    return false;
+  }
+}
+
+function upsertFocusInTx(db, { summary, body }, now) {
+  const existing = db.prepare("SELECT version, created_at FROM cards WHERE key = 'current'").get();
+  const version = existing ? existing.version + 1 : 1;
+  const createdAt = existing ? existing.created_at : now;
+  const row = {
+    key: 'current',
+    category: 'focus',
+    domain: 'global',
+    title: 'Current Focus',
+    summary,
+    body,
+    epistemic: null,
+    recheck: null,
+    waypoints_json: '[]',
+    status: 'active',
+    superseded_by: null,
+    promotable: 0,
+    version,
+    promoted_version: null,
+    created_at: createdAt,
+    updated_at: now,
+  };
+  db.prepare(`
+    INSERT INTO cards (key, category, domain, title, summary, body, epistemic, recheck, waypoints_json, status, superseded_by, promotable, version, promoted_version, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      category=excluded.category,
+      domain=excluded.domain,
+      title=excluded.title,
+      summary=excluded.summary,
+      body=excluded.body,
+      epistemic=NULL,
+      recheck=NULL,
+      waypoints_json='[]',
+      status='active',
+      superseded_by=NULL,
+      promotable=0,
+      version=excluded.version,
+      updated_at=excluded.updated_at
+  `).run(
+    row.key,
+    row.category,
+    row.domain,
+    row.title,
+    row.summary,
+    row.body,
+    row.epistemic,
+    row.recheck,
+    row.waypoints_json,
+    row.status,
+    row.superseded_by,
+    row.promotable,
+    row.version,
+    row.promoted_version,
+    row.created_at,
+    row.updated_at,
+  );
+  syncFtsRow(db, row);
+  return row;
+}
+
+export function setFocus({ workspace, cwd, summary, body, nextSteps } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+
+  const cleanSummary = cleanText(summary, SUMMARY_MAX, { singleLine: true });
+  if (!cleanSummary) {
+    return fail('INVALID_INPUT', `focus summary is required (1..${SUMMARY_MAX} chars).`);
+  }
+  const parts = [];
+  if (typeof body === 'string' && body.trim()) parts.push(body.trim());
+  if (Array.isArray(nextSteps) && nextSteps.length > 0) {
+    parts.push(...nextSteps.filter((s) => typeof s === 'string' && s.trim()).map((s) => `- ${s.trim()}`));
+  } else if (typeof nextSteps === 'string' && nextSteps.trim()) {
+    parts.push(nextSteps.trim());
+  }
+  const cleanBody = parts.length > 0 ? parts.join('\n') : cleanSummary;
+  if (cleanBody.length > BODY_HARD_MAX) {
+    return fail('INVALID_INPUT', `focus body exceeds ${BODY_HARD_MAX} chars.`);
+  }
+
+  const now = nowIso();
+  const saved = withDb(paths.dbPath, { readOnly: false }, (db) => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = upsertFocusInTx(db, { summary: cleanSummary, body: cleanBody }, now);
+      db.exec('COMMIT');
+      return rowToCard(row, { includeBody: true, full: true });
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  });
+
+  renderHandoff({ workspace: paths.workspace });
+  return { ok: true, card: saved };
+}
+
+function validateSaveSpec(spec = {}) {
+  const { key, category, domain, title, summary, body, epistemic, recheck, waypoints, promotable, expectedVersion, supersedes } = spec;
+  if (!CATEGORY_SET.has(category)) {
+    return fail('INVALID_INPUT', `category must be one of: ${CATEGORIES.join(', ')}.`);
+  }
+  const isFocus = category === 'focus';
+  const cleanKey = isFocus ? 'current' : typeof key === 'string' ? key.trim().toLowerCase() : '';
+  if (!KEY_RE.test(cleanKey)) {
+    return fail('INVALID_INPUT', `key must match ${KEY_RE}.`);
+  }
+  const cleanDomain = isFocus ? 'global' : typeof domain === 'string' && domain.trim() ? domain.trim().toLowerCase() : 'global';
+  if (!DOMAIN_RE.test(cleanDomain)) {
+    return fail('INVALID_INPUT', `domain must match ${DOMAIN_RE}.`);
+  }
+  const cleanTitle = cleanText(title || (isFocus ? 'Current Focus' : ''), TITLE_MAX, { singleLine: true });
+  if (!cleanTitle) {
+    return fail('INVALID_INPUT', `title is required (1..${TITLE_MAX} chars).`);
+  }
+  const cleanSummary = cleanText(summary, SUMMARY_MAX, { singleLine: true });
+  if (!cleanSummary) {
+    return fail('INVALID_INPUT', `summary is required (1..${SUMMARY_MAX} chars).`);
+  }
+  const cleanBody = cleanText(body, BODY_HARD_MAX);
+  if (!cleanBody) {
+    return fail('INVALID_INPUT', `body is required (1..${BODY_HARD_MAX} chars).`);
+  }
+
+  let cleanEpistemic = null;
+  if (category === 'note') {
+    cleanEpistemic = epistemic === undefined || epistemic === null || epistemic === '' ? 'observation' : String(epistemic).toLowerCase();
+    if (!EPISTEMIC_SET.has(cleanEpistemic)) {
+      return fail('INVALID_INPUT', `epistemic for note must be one of: ${EPISTEMICS.join(', ')}.`);
+    }
+  } else if (epistemic !== undefined && epistemic !== null && epistemic !== '') {
+    return fail('INVALID_INPUT', 'epistemic is only valid when category="note".');
+  }
+
+  let cleanRecheck = null;
+  if (recheck !== undefined && recheck !== null && String(recheck).trim() !== '') {
+    cleanRecheck = cleanText(String(recheck), RECHECK_MAX, { singleLine: true });
+    if (!cleanRecheck) {
+      return fail('INVALID_INPUT', `recheck must be <= ${RECHECK_MAX} chars.`);
+    }
+  }
+  if ((cleanEpistemic === 'hypothesis' || cleanEpistemic === 'negative') && !cleanRecheck) {
+    return fail(
+      'RECHECK_REQUIRED',
+      `Cards with epistemic="${cleanEpistemic}" require a non-empty recheck procedure (1..${RECHECK_MAX} chars).`,
+    );
+  }
+
+  const wp = parseWaypoints(waypoints);
+  if (!wp.ok) return wp;
+
+  let cleanPromotable;
+  if (isFocus) {
+    cleanPromotable = 0;
+  } else if (typeof promotable === 'boolean') {
+    cleanPromotable = promotable ? 1 : 0;
+  } else {
+    cleanPromotable = category === 'concept' || category === 'decision' ? 1 : 0;
+  }
+
+  if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+    return fail('INVALID_INPUT', 'expectedVersion must be a non-negative integer (0 to create, current version to update).');
+  }
+
+  const supersedeList = [];
+  if (supersedes !== undefined && supersedes !== null) {
+    const rawList = Array.isArray(supersedes) ? supersedes : [supersedes];
+    for (const s of rawList) {
+      const sk = String(s || '').trim().toLowerCase();
+      if (!KEY_RE.test(sk) || sk === cleanKey) {
+        return fail('INVALID_INPUT', `Invalid supersedes key "${s}".`);
+      }
+      if (!supersedeList.includes(sk)) supersedeList.push(sk);
+    }
+  }
+
+  return {
+    ok: true,
+    cleanKey,
+    category,
+    cleanDomain,
+    cleanTitle,
+    cleanSummary,
+    cleanBody,
+    cleanEpistemic,
+    cleanRecheck,
+    waypoints: wp.value,
+    cleanPromotable,
+    expectedVersion,
+    supersedeList,
+    warnings: cleanBody.length > BODY_SOFT_BUDGET ? ['BODY_OVER_BUDGET'] : [],
+  };
+}
+
+function executeSaveInTx(db, v, now) {
+  const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(v.cleanKey);
+  if (v.expectedVersion === 0 && existing) {
+    return fail('VERSION_CONFLICT', `Card "${v.cleanKey}" already exists at version ${existing.version}.`, {
+      current_version: existing.version,
+    });
+  }
+  if (v.expectedVersion > 0) {
+    if (!existing) {
+      return fail('NOT_FOUND', `Card "${v.cleanKey}" not found.`);
+    }
+    if (existing.version !== v.expectedVersion) {
+      return fail('VERSION_CONFLICT', `Version conflict for "${v.cleanKey}": expected ${v.expectedVersion}, actual ${existing.version}.`, {
+        current_version: existing.version,
+      });
+    }
+  }
+
+  for (const oldKey of v.supersedeList) {
+    const oldRow = db.prepare('SELECT * FROM cards WHERE key = ?').get(oldKey);
+    if (!oldRow) {
+      return fail('NOT_FOUND', `Cannot supersede missing card "${oldKey}".`);
+    }
+    db.prepare("UPDATE cards SET status = 'superseded', superseded_by = ?, version = version + 1, updated_at = ? WHERE key = ?").run(
+      v.cleanKey,
+      now,
+      oldKey,
+    );
+  }
+
+  const nextVersion = existing ? existing.version + 1 : 1;
+  const createdAt = existing ? existing.created_at : now;
+  const row = {
+    key: v.cleanKey,
+    category: v.category,
+    domain: v.cleanDomain,
+    title: v.cleanTitle,
+    summary: v.cleanSummary,
+    body: v.cleanBody,
+    epistemic: v.cleanEpistemic,
+    recheck: v.cleanRecheck,
+    waypoints_json: JSON.stringify(v.waypoints),
+    status: 'active',
+    superseded_by: null,
+    promotable: v.cleanPromotable,
+    version: nextVersion,
+    promoted_version: existing ? existing.promoted_version : null,
+    created_at: createdAt,
+    updated_at: now,
+  };
+  if (existing) {
+    db.prepare(`
+      UPDATE cards SET
+        category = ?, domain = ?, title = ?, summary = ?, body = ?,
+        epistemic = ?, recheck = ?, waypoints_json = ?, status = 'active',
+        superseded_by = NULL, promotable = ?, version = ?, updated_at = ?
+      WHERE key = ?
+    `).run(
+      row.category,
+      row.domain,
+      row.title,
+      row.summary,
+      row.body,
+      row.epistemic,
+      row.recheck,
+      row.waypoints_json,
+      row.promotable,
+      row.version,
+      row.updated_at,
+      row.key,
+    );
+  } else {
+    db.prepare(`
+      INSERT INTO cards (key, category, domain, title, summary, body, epistemic, recheck, waypoints_json, status, superseded_by, promotable, version, promoted_version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, NULL, ?, ?)
+    `).run(
+      row.key,
+      row.category,
+      row.domain,
+      row.title,
+      row.summary,
+      row.body,
+      row.epistemic,
+      row.recheck,
+      row.waypoints_json,
+      row.promotable,
+      row.version,
+      row.created_at,
+      row.updated_at,
+    );
+  }
+  syncFtsRow(db, row);
+  return { ok: true, card: rowToCard(row, { includeBody: true, full: true }), superseded: v.supersedeList, warnings: v.warnings };
+}
+
+export function applyBatch({ workspace, cwd, focus, cards = [], archive = [] } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+
+  if (!Array.isArray(cards)) return fail('INVALID_INPUT', 'cards must be an array.');
+  if (!Array.isArray(archive)) return fail('INVALID_INPUT', 'archive must be an array.');
+  if (!focus && cards.length === 0 && archive.length === 0) {
+    return fail('INVALID_INPUT', 'Provide at least one operation: focus, cards, or archive.');
+  }
+
+  let focusClean = null;
+  if (focus !== undefined && focus !== null) {
+    if (typeof focus !== 'object' || Array.isArray(focus)) {
+      return fail('INVALID_INPUT', 'focus must be an object with summary (and optional body/nextSteps).');
+    }
+    const cleanSummary = cleanText(focus.summary, SUMMARY_MAX, { singleLine: true });
+    if (!cleanSummary) {
+      return fail('INVALID_INPUT', `focus summary is required (1..${SUMMARY_MAX} chars).`);
+    }
+    const parts = [];
+    if (typeof focus.body === 'string' && focus.body.trim()) parts.push(focus.body.trim());
+    const ns = focus.nextSteps ?? focus.next_steps;
+    if (Array.isArray(ns) && ns.length > 0) {
+      parts.push(...ns.filter((s) => typeof s === 'string' && s.trim()).map((s) => `- ${s.trim()}`));
+    } else if (typeof ns === 'string' && ns.trim()) {
+      parts.push(ns.trim());
+    }
+    const cleanBody = parts.length > 0 ? parts.join('\n') : cleanSummary;
+    if (cleanBody.length > BODY_HARD_MAX) {
+      return fail('INVALID_INPUT', `focus body exceeds ${BODY_HARD_MAX} chars.`);
+    }
+    focusClean = { summary: cleanSummary, body: cleanBody };
+  }
+
+  const validatedCards = [];
+  for (const raw of cards) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return fail('INVALID_INPUT', 'Each card entry must be an object.');
+    }
+    const v = validateSaveSpec({
+      ...raw,
+      expectedVersion: raw.expectedVersion ?? raw.expected_version ?? 0,
+    });
+    if (!v.ok) return v;
+    validatedCards.push(v);
+  }
+
+  const validatedArchives = [];
+  for (const raw of archive) {
+    const entry = typeof raw === 'string' ? { key: raw } : raw;
+    if (!entry || typeof entry !== 'object') {
+      return fail('INVALID_INPUT', 'Each archive entry must be an object with key and expectedVersion.');
+    }
+    const k = typeof entry.key === 'string' ? entry.key.trim().toLowerCase() : '';
+    const ev = entry.expectedVersion ?? entry.expected_version;
+    if (!KEY_RE.test(k)) return fail('INVALID_INPUT', `Invalid archive key "${entry.key}".`);
+    if (!Number.isInteger(ev) || ev < 1) {
+      return fail('INVALID_INPUT', `Archive for "${k}" requires a positive integer expectedVersion.`);
+    }
+    validatedArchives.push({ key: k, expectedVersion: ev });
+  }
+
+  const now = nowIso();
+  const txResult = withDb(paths.dbPath, { readOnly: false }, (db) => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const saved = [];
+      const archived = [];
+      const superseded = [];
+      const warnings = [];
+      let focusCard = null;
+
+      for (const v of validatedCards) {
+        const r = executeSaveInTx(db, v, now);
+        if (!r.ok) {
+          db.exec('ROLLBACK');
+          return r;
+        }
+        saved.push({ key: r.card.key, version: r.card.version });
+        if (r.superseded.length > 0) superseded.push(...r.superseded);
+        if (r.warnings.length > 0) warnings.push(...r.warnings.map((w) => `${r.card.key}:${w}`));
+      }
+
+      for (const a of validatedArchives) {
+        const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(a.key);
+        if (!existing) {
+          db.exec('ROLLBACK');
+          return fail('NOT_FOUND', `Card "${a.key}" not found.`);
+        }
+        if (existing.version !== a.expectedVersion) {
+          db.exec('ROLLBACK');
+          return fail('VERSION_CONFLICT', `Version conflict for "${a.key}": expected ${a.expectedVersion}, actual ${existing.version}.`, {
+            current_version: existing.version,
+          });
+        }
+        const nextVersion = existing.version + 1;
+        db.prepare("UPDATE cards SET status = 'archived', version = ?, updated_at = ? WHERE key = ?").run(
+          nextVersion,
+          now,
+          a.key,
+        );
+        archived.push({ key: a.key, version: nextVersion });
+      }
+
+      if (focusClean) {
+        const row = upsertFocusInTx(db, focusClean, now);
+        focusCard = { key: 'current', version: row.version, summary: row.summary };
+      }
+
+      db.exec('COMMIT');
+      return { ok: true, saved, archived, superseded, focus: focusCard, warnings };
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  });
+
+  if (txResult.ok) {
+    renderHandoff({ workspace: paths.workspace });
+  }
+  return txResult;
+}
+
+export function saveCard(opts = {}) {
+  const { paths, error } = getTargetPaths(opts.workspace || opts.cwd, { mustBeInitialized: true });
+  if (error) return error;
+
+  const v = validateSaveSpec(opts);
+  if (!v.ok) return v;
+
+  const now = nowIso();
+  const txResult = withDb(paths.dbPath, { readOnly: false }, (db) => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const r = executeSaveInTx(db, v, now);
+      if (!r.ok) {
+        db.exec('ROLLBACK');
+        return r;
+      }
+      db.exec('COMMIT');
+      return r;
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  });
+
+  if (txResult.ok) {
+    renderHandoff({ workspace: paths.workspace });
+  }
+  return txResult;
+}
+
+export function patchCard({ workspace, cwd, key, oldText, newText, expectedVersion } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+
+  const cleanKey = typeof key === 'string' ? key.trim().toLowerCase() : '';
+  if (!KEY_RE.test(cleanKey)) {
+    return fail('INVALID_INPUT', `Invalid key "${key}".`);
+  }
+  if (typeof oldText !== 'string' || oldText.length === 0) {
+    return fail('INVALID_INPUT', 'oldText must be a non-empty string.');
+  }
+  if (typeof newText !== 'string') {
+    return fail('INVALID_INPUT', 'newText must be a string.');
+  }
+  if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+    return fail('INVALID_INPUT', 'expectedVersion must be a positive integer.');
+  }
+
+  const now = nowIso();
+  const txResult = withDb(paths.dbPath, { readOnly: false }, (db) => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(cleanKey);
+      if (!existing) {
+        db.exec('ROLLBACK');
+        return fail('NOT_FOUND', `Card "${cleanKey}" not found.`);
+      }
+      if (existing.version !== expectedVersion) {
+        db.exec('ROLLBACK');
+        return fail('VERSION_CONFLICT', `Version conflict for "${cleanKey}": expected ${expectedVersion}, actual ${existing.version}.`, {
+          current_version: existing.version,
+        });
+      }
+      const first = existing.body.indexOf(oldText);
+      if (first === -1) {
+        db.exec('ROLLBACK');
+        return fail('PATCH_NOT_FOUND', `oldText not found in card "${cleanKey}".`);
+      }
+      if (existing.body.indexOf(oldText, first + oldText.length) !== -1) {
+        db.exec('ROLLBACK');
+        return fail('PATCH_AMBIGUOUS', `oldText appears multiple times in card "${cleanKey}". Provide more context.`);
+      }
+      const nextBody = `${existing.body.slice(0, first)}${newText}${existing.body.slice(first + oldText.length)}`;
+      if (nextBody.trim().length === 0 || nextBody.length > BODY_HARD_MAX) {
+        db.exec('ROLLBACK');
+        return fail('INVALID_INPUT', `Resulting body must be 1..${BODY_HARD_MAX} chars.`);
+      }
+      const nextVersion = existing.version + 1;
+      db.prepare('UPDATE cards SET body = ?, version = ?, updated_at = ? WHERE key = ?').run(
+        nextBody,
+        nextVersion,
+        now,
+        cleanKey,
+      );
+      const updated = { ...existing, body: nextBody, version: nextVersion, updated_at: now };
+      syncFtsRow(db, updated);
+      db.exec('COMMIT');
+      const warnings = nextBody.length > BODY_SOFT_BUDGET ? ['BODY_OVER_BUDGET'] : [];
+      return { ok: true, card: rowToCard(updated, { includeBody: true, full: true }), warnings };
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  });
+
+  if (txResult.ok) {
+    renderHandoff({ workspace: paths.workspace });
+  }
+  return txResult;
+}
+
+export function archiveCard({ workspace, cwd, key, expectedVersion } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+
+  const cleanKey = typeof key === 'string' ? key.trim().toLowerCase() : '';
+  if (!KEY_RE.test(cleanKey)) {
+    return fail('INVALID_INPUT', `Invalid key "${key}".`);
+  }
+  if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+    return fail('INVALID_INPUT', 'expectedVersion must be a positive integer.');
+  }
+
+  const now = nowIso();
+  const txResult = withDb(paths.dbPath, { readOnly: false }, (db) => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(cleanKey);
+      if (!existing) {
+        db.exec('ROLLBACK');
+        return fail('NOT_FOUND', `Card "${cleanKey}" not found.`);
+      }
+      if (existing.version !== expectedVersion) {
+        db.exec('ROLLBACK');
+        return fail('VERSION_CONFLICT', `Version conflict for "${cleanKey}": expected ${expectedVersion}, actual ${existing.version}.`, {
+          current_version: existing.version,
+        });
+      }
+      const nextVersion = existing.version + 1;
+      db.prepare("UPDATE cards SET status = 'archived', version = ?, updated_at = ? WHERE key = ?").run(
+        nextVersion,
+        now,
+        cleanKey,
+      );
+      db.exec('COMMIT');
+      return {
+        ok: true,
+        card: rowToCard({ ...existing, status: 'archived', version: nextVersion, updated_at: now }),
+      };
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  });
+
+  if (txResult.ok) {
+    renderHandoff({ workspace: paths.workspace });
+  }
+  return txResult;
+}
+
+// ---------- Inbox API ----------
+
+function validateInboxName(name) {
+  if (typeof name !== 'string' || !name.endsWith('.md') || name.includes('/') || name.includes('\\') || name.includes('..')) {
+    return null;
+  }
+  return name;
+}
+
+export function listInbox({ workspace, cwd } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+  const files = countInboxFiles(paths.inboxDir);
+  const items = files.map((name) => {
+    const fullPath = path.join(paths.inboxDir, name);
+    const stat = statSync(fullPath);
+    const head = readFileSync(fullPath, 'utf8').split(/\r?\n/, 3).join(' ');
+    return {
+      name,
+      bytes: stat.size,
+      updated_at: stat.mtime.toISOString(),
+      preview: safeTruncate(head, 100),
+    };
+  });
+  return { ok: true, total: items.length, items };
+}
+
+export function readInboxItem({ workspace, cwd, name } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+  const cleanName = validateInboxName(name);
+  if (!cleanName) return fail('INVALID_INPUT', 'Invalid inbox filename.');
+  const fullPath = path.join(paths.inboxDir, cleanName);
+  if (!existsSync(fullPath)) return fail('NOT_FOUND', `Inbox item "${cleanName}" not found.`);
+  return { ok: true, name: cleanName, content: readFileSync(fullPath, 'utf8') };
+}
+
+export function clearInboxItem({ workspace, cwd, name } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+  const cleanName = validateInboxName(name);
+  if (!cleanName) return fail('INVALID_INPUT', 'Invalid inbox filename.');
+  const fullPath = path.join(paths.inboxDir, cleanName);
+  if (!existsSync(fullPath)) return fail('NOT_FOUND', `Inbox item "${cleanName}" not found.`);
+  rmSync(fullPath, { force: true });
+  renderHandoff({ workspace: paths.workspace });
+  return { ok: true, cleared: cleanName };
+}
+
+// ---------- Deterministic 0-LLM .restaurant Promotion ----------
+
+function lintCardForPromotion(card) {
+  const findings = [];
+  const fields = [
+    ['title', card.title],
+    ['summary', card.summary],
+    ['body', card.body],
+    ...(card.recheck ? [['recheck', card.recheck]] : []),
+  ];
+  for (const [field, value] of fields) {
+    for (const rule of LINT_RULES) {
+      const m = String(value).match(rule.re);
+      if (m) {
+        findings.push({
+          key: card.key,
+          field,
+          code: rule.code,
+          label: rule.label,
+          match: safeTruncate(m[0], 60),
+        });
+      }
+    }
+    if (SCRIPT_TAG_RE.test(String(value))) {
+      findings.push({
+        key: card.key,
+        field,
+        code: 'SCRIPT_CONTENT',
+        label: 'Executable script tag or javascript: URL not allowed in .restaurant',
+        match: safeTruncate(value.match(SCRIPT_TAG_RE)[0], 40),
+      });
+    }
+  }
+  return findings;
+}
+
+function buildRestaurantFiles(meta, candidates) {
+  const files = new Map();
+  const conceptsByDomain = new Map();
+  const decisions = [];
+  const watchouts = [];
+
+  for (const c of candidates) {
+    if (c.category === 'concept') {
+      if (!conceptsByDomain.has(c.domain)) conceptsByDomain.set(c.domain, []);
+      conceptsByDomain.get(c.domain).push(c);
+    } else if (c.category === 'decision') {
+      decisions.push(c);
+    } else if (c.category === 'note') {
+      watchouts.push(c);
+    }
+  }
+
+  const orderedDomains = [...conceptsByDomain.keys()].sort((a, b) => {
+    if (a === 'global') return -1;
+    if (b === 'global') return 1;
+    return a.localeCompare(b);
+  });
+
+  // Concept pages per domain.
+  for (const dom of orderedDomains) {
+    const items = conceptsByDomain.get(dom).sort((a, b) => a.key.localeCompare(b.key));
+    const domDesc = meta.domains && meta.domains[dom] ? meta.domains[dom] : '';
+    const lines = [`# Concepts — ${dom}`];
+    if (domDesc) lines.push('', domDesc);
+    for (const c of items) {
+      lines.push('', `## ${c.title} (\`${c.key}\`)`, '', `> ${c.summary}`, '', c.body.trim());
+      if (c.waypoints.length > 0) {
+        lines.push('', `Waypoints: ${c.waypoints.map((w) => `\`${w}\``).join(', ')}`);
+      }
+    }
+    files.set(`concepts/${dom}.md`, `${lines.join('\n')}\n`);
+  }
+
+  // Decision pages.
+  decisions.sort((a, b) => a.key.localeCompare(b.key));
+  for (const d of decisions) {
+    const lines = [
+      `# ${d.title}`,
+      '',
+      `> **Decision (\`${d.domain}\`)**: ${d.summary}`,
+      '',
+      d.body.trim(),
+    ];
+    if (d.waypoints.length > 0) {
+      lines.push('', `Waypoints: ${d.waypoints.map((w) => `\`${w}\``).join(', ')}`);
+    }
+    files.set(`decisions/${d.key}.md`, `${lines.join('\n')}\n`);
+  }
+
+  // Watchouts page (only if promotable mechanism notes exist).
+  if (watchouts.length > 0) {
+    watchouts.sort((a, b) => a.key.localeCompare(b.key));
+    const lines = ['# Mechanism Watchouts', '', '> Durable mechanism-level pitfalls. Verify with `recheck` before treating as permanent bans.'];
+    for (const w of watchouts) {
+      lines.push('', `## ${w.title} (\`${w.key}\` · \`${w.domain}\` · ${w.epistemic || 'observation'})`, '', `> ${w.summary}`, '', w.body.trim());
+      if (w.recheck) lines.push('', `**Recheck**: ${w.recheck}`);
+    }
+    files.set('watchouts.md', `${lines.join('\n')}\n`);
+  }
+
+  // Pure static MENU.md (<= 60 lines).
+  const menuLines = [`# ${meta.project_id} — Public Menu`];
+  if (meta.project_summary) {
+    menuLines.push('', meta.project_summary);
+  }
+  menuLines.push('', '> Static, zero-script project overview. Safe for humans and unconfigured agents.');
+  if (orderedDomains.length > 0) {
+    menuLines.push('', '## Concepts');
+    for (const dom of orderedDomains) {
+      const count = conceptsByDomain.get(dom).length;
+      const desc = meta.domains && meta.domains[dom] ? ` — ${safeTruncate(meta.domains[dom], 70)}` : '';
+      menuLines.push(`- [${dom}](concepts/${dom}.md) (${count})${desc}`);
+    }
+  }
+  if (decisions.length > 0) {
+    menuLines.push('', '## Decisions');
+    for (const d of decisions.slice(0, 20)) {
+      menuLines.push(`- [${d.title}](decisions/${d.key}.md) — ${safeTruncate(d.summary, 80)}`);
+    }
+  }
+  if (watchouts.length > 0) {
+    menuLines.push('', '## Watchouts');
+    menuLines.push(`- [Mechanism Watchouts](watchouts.md) (${watchouts.length})`);
+  }
+  files.set(MENU_FILENAME, `${menuLines.slice(0, 60).join('\n')}\n`);
+
+  return files;
+}
+
+export function promoteRestaurant({ workspace, cwd, apply = false } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+  const meta = readProjectMeta(paths);
+
+  const candidates = withDb(paths.dbPath, { readOnly: true }, (db) => {
+    const rows = db
+      .prepare(`
+        SELECT * FROM cards
+        WHERE status = 'active'
+          AND promotable = 1
+          AND category IN ('concept','decision','note')
+          AND (epistemic IS NULL OR epistemic != 'hypothesis')
+        ORDER BY category ASC, domain ASC, key ASC
+      `)
+      .all();
+    return rows.map((r) => rowToCard(r, { includeBody: true, full: true }));
+  });
+
+  const findings = [];
+  for (const c of candidates) {
+    findings.push(...lintCardForPromotion(c));
+  }
+  if (findings.length > 0) {
+    return fail(
+      'PROMOTE_LINT_FAILED',
+      `Promotion blocked by ${findings.length} privacy/decoupling lint finding(s). Fix cards before promoting.`,
+      { findings, candidate_count: candidates.length },
+    );
+  }
+
+  const desired = buildRestaurantFiles(meta, candidates);
+  // Extra safety invariant: only .md files, no scripts.
+  for (const [rel, content] of desired.entries()) {
+    if (!rel.endsWith('.md') || SCRIPT_TAG_RE.test(content)) {
+      return fail('PROMOTE_LINT_FAILED', `Unsafe generated artifact "${rel}".`);
+    }
+  }
+
+  const existingFiles = new Set();
+  for (const sub of ['concepts', 'decisions']) {
+    const dir = path.join(paths.restaurantDir, sub);
+    if (existsSync(dir)) {
+      for (const n of readdirSync(dir)) {
+        if (n.endsWith('.md')) existingFiles.add(`${sub}/${n}`);
+      }
+    }
+  }
+  if (existsSync(path.join(paths.restaurantDir, 'watchouts.md'))) existingFiles.add('watchouts.md');
+  if (existsSync(path.join(paths.restaurantDir, MENU_FILENAME))) existingFiles.add(MENU_FILENAME);
+
+  const toWrite = [];
+  const unchanged = [];
+  for (const [rel, content] of desired.entries()) {
+    const target = path.join(paths.restaurantDir, rel);
+    if (existsSync(target) && readFileSync(target, 'utf8') === content) {
+      unchanged.push(rel);
+    } else {
+      toWrite.push(rel);
+    }
+  }
+  const toRemove = [...existingFiles].filter((rel) => !desired.has(rel)).sort();
+
+  if (!apply) {
+    return {
+      ok: true,
+      applied: false,
+      candidate_count: candidates.length,
+      candidates: candidates.map((c) => ({ key: c.key, category: c.category, domain: c.domain, version: c.version })),
+      would_write: toWrite.sort(),
+      would_remove: toRemove,
+      unchanged: unchanged.sort(),
+    };
+  }
+
+  mkdirSync(paths.restaurantDir, { recursive: true });
+  for (const rel of toWrite) {
+    const target = path.join(paths.restaurantDir, rel);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, desired.get(rel), 'utf8');
+  }
+  for (const rel of toRemove) {
+    rmSync(path.join(paths.restaurantDir, rel), { force: true });
+  }
+  // Remove empty concepts/ or decisions/ subdirs.
+  for (const sub of ['concepts', 'decisions']) {
+    const dir = path.join(paths.restaurantDir, sub);
+    if (existsSync(dir) && readdirSync(dir).length === 0) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  withDb(paths.dbPath, { readOnly: false }, (db) => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const stmt = db.prepare('UPDATE cards SET promoted_version = ? WHERE key = ?');
+      for (const c of candidates) {
+        stmt.run(c.version, c.key);
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  });
+
+  return {
+    ok: true,
+    applied: true,
+    candidate_count: candidates.length,
+    written: toWrite.sort(),
+    removed: toRemove,
+    unchanged: unchanged.sort(),
+  };
+}
+
+function collectRepoTextFiles(rootDir, maxFiles = AUDIT_MAX_FILES) {
+  const out = [];
+  const stack = [rootDir];
+  while (stack.length > 0 && out.length < maxFiles) {
+    const cur = stack.pop();
+    let entries;
+    try {
+      entries = readdirSync(cur, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (out.length >= maxFiles) break;
+      if (e.isDirectory()) {
+        if (!AUDIT_SKIP_DIRS.has(e.name)) {
+          stack.push(path.join(cur, e.name));
+        }
+      } else if (e.isFile()) {
+        const full = path.join(cur, e.name);
+        try {
+          const st = statSync(full);
+          if (st.size > 0 && st.size <= AUDIT_MAX_FILE_BYTES) {
+            out.push(full);
+          }
+        } catch {
+          // Ignore unreadable file.
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function auditWorkspace({ workspace, cwd, staleDays = AUDIT_DEFAULT_STALE_DAYS } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+
+  const daysNum = Number(staleDays);
+  const thresholdDays = Number.isFinite(daysNum) && daysNum >= 0 ? daysNum : AUDIT_DEFAULT_STALE_DAYS;
+  const cutoffMs = Date.now() - thresholdDays * 86400 * 1000;
+
+  const data = withDb(paths.dbPath, { readOnly: true }, (db) => {
+    const active = db
+      .prepare("SELECT * FROM cards WHERE status = 'active' AND category != 'focus' ORDER BY domain ASC, key ASC")
+      .all()
+      .map((r) => rowToCard(r));
+    return { active };
+  });
+
+  const activeNonFocus = data.active.length;
+  const hygieneOverLimit = activeNonFocus > MAP_HYGIENE_THRESHOLD;
+
+  const unpromoted = data.active
+    .filter(
+      (c) =>
+        c.promotable &&
+        (c.category === 'concept' || c.category === 'decision' || c.category === 'note') &&
+        c.epistemic !== 'hypothesis' &&
+        (c.promoted_version === null || c.promoted_version < c.version),
+    )
+    .map((c) => ({ key: c.key, category: c.category, domain: c.domain, version: c.version, promoted_version: c.promoted_version }));
+
+  const staleHypotheses = data.active
+    .filter((c) => c.category === 'note' && c.epistemic === 'hypothesis')
+    .filter((c) => {
+      const ts = Date.parse(c.updated_at || c.created_at || '');
+      return Number.isFinite(ts) && ts <= cutoffMs;
+    })
+    .map((c) => ({ key: c.key, domain: c.domain, updated_at: c.updated_at, recheck: c.recheck }));
+
+  // Soft waypoint drift scan (0 LLM, skips oversized/binary files, never marks cards dead).
+  const cardsWithWaypoints = data.active.filter((c) => Array.isArray(c.waypoints) && c.waypoints.length > 0);
+  const softWaypointWarnings = [];
+  if (cardsWithWaypoints.length > 0) {
+    const files = collectRepoTextFiles(paths.workspace);
+    const haystackParts = [];
+    for (const f of files) {
+      try {
+        const buf = readFileSync(f);
+        if (buf.includes(0)) continue; // skip binary
+        haystackParts.push(buf.toString('utf8').toLowerCase());
+      } catch {
+        // Ignore unreadable file.
+      }
+    }
+    const haystack = haystackParts.join('\n');
+    for (const c of cardsWithWaypoints) {
+      const missing = c.waypoints.filter((w) => !haystack.includes(String(w).toLowerCase()));
+      if (missing.length > 0) {
+        softWaypointWarnings.push({
+          key: c.key,
+          domain: c.domain,
+          missing_waypoints: missing,
+          note: 'Soft signal only — verify against live code before editing or archiving.',
+        });
+      }
+    }
+  }
+
+  const lines = [`Audit: active=${activeNonFocus} | unpromoted=${unpromoted.length} | stale_hypotheses=${staleHypotheses.length} | waypoint_warnings=${softWaypointWarnings.length}`];
+  if (hygieneOverLimit) {
+    lines.push(`- Hygiene: ${activeNonFocus} active cards exceeds threshold ${MAP_HYGIENE_THRESHOLD}.`);
+  }
+  if (unpromoted.length > 0) {
+    lines.push(`- Unpromoted (${unpromoted.length}): ${unpromoted.map((u) => `${u.key}@v${u.version}`).join(', ')}`);
+  }
+  if (staleHypotheses.length > 0) {
+    lines.push(`- Stale hypotheses (> ${thresholdDays}d): ${staleHypotheses.map((h) => h.key).join(', ')}`);
+  }
+  if (softWaypointWarnings.length > 0) {
+    for (const w of softWaypointWarnings) {
+      lines.push(`- Waypoint drift (soft): ${w.key} missing [${w.missing_waypoints.join(', ')}] — verify against live code.`);
+    }
+  }
+  if (!hygieneOverLimit && unpromoted.length === 0 && staleHypotheses.length === 0 && softWaypointWarnings.length === 0) {
+    lines.push('- Clean: no hygiene, promotion, hypothesis, or waypoint warnings.');
+  }
+
+  return {
+    ok: true,
+    workspace: paths.workspace,
+    active_non_focus: activeNonFocus,
+    hygiene_over_limit: hygieneOverLimit,
+    unpromoted,
+    stale_hypotheses: staleHypotheses,
+    soft_waypoint_warnings: softWaypointWarnings,
+    formatted: lines.join('\n'),
+  };
+}
+
+const ONBOARD_PROMPT = [
+  'Onboard this repository into Agent Lavatory in ONE atomic write call:',
+  '1. Inspect README, top-level structure, and key entry modules (do not read .lavatory/.internal/).',
+  '2. Distill only durable, code-decoupled understanding (no line numbers, no absolute paths, no secrets):',
+  '   - 1 global concept ("what this project is")',
+  '   - 2-5 domain concepts or key decisions ("what each part is" and "why A over B")',
+  '   - any verified mechanism watchouts (epistemic="negative", with a 1-step recheck procedure)',
+  '   - 1 current focus summary + next steps',
+  '3. Write ALL cards and focus together via ONE call:',
+  '   node .lavatory/tools/lav.mjs apply --stdin <<\'EOF\'',
+  '   {"cards":[{"key":"project-identity","category":"concept","domain":"global","title":"...","summary":"<=120 chars","body":"...","waypoints":["..."]}],"focus":{"summary":"...","nextSteps":["..."]}}',
+  '   EOF',
+  '4. Verify with: node .lavatory/tools/lav.mjs audit',
+].join('\n');
+
+export function exportMarkdown({ workspace, cwd, outDir } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+  if (typeof outDir !== 'string' || !path.isAbsolute(outDir)) {
+    return fail('INVALID_INPUT', 'outDir must be an absolute path.');
+  }
+  const targetDir = path.resolve(outDir);
+  if (isWithin(paths.lavatoryDir, targetDir)) {
+    return fail('INVALID_INPUT', 'outDir must be outside .lavatory/.');
+  }
+  const cards = withDb(paths.dbPath, { readOnly: true }, (db) => {
+    return db
+      .prepare("SELECT * FROM cards WHERE status = 'active' ORDER BY domain ASC, category ASC, key ASC")
+      .all()
+      .map((r) => rowToCard(r, { includeBody: true, full: true }));
+  });
+  mkdirSync(targetDir, { recursive: true });
+  const written = [];
+  const indexLines = ['# Lavatory Export (Active Cards)', ''];
+  for (const c of cards) {
+    const fname = `${c.key}.md`;
+    const body = `${c.header}\n\n# ${c.title}\n\n> ${c.summary}\n\n${c.body}\n`;
+    writeFileSync(path.join(targetDir, fname), body, 'utf8');
+    written.push(fname);
+    indexLines.push(`- [${c.key}](${fname}) (${c.category} · ${c.domain}): ${c.summary}`);
+  }
+  writeFileSync(path.join(targetDir, 'INDEX.md'), `${indexLines.join('\n')}\n`, 'utf8');
+  written.push('INDEX.md');
+  return { ok: true, out_dir: targetDir, count: cards.length, written };
+}
+
+// ---------- CLI Runner (Phase-Split Help) ----------
+
+const READ_HELP = [
+  'lav — Agent Lavatory (Read Phase)',
+  '',
+  'Usage:',
+  '  lav read --all [--exclude-domain <d1,d2>] [--exclude <k1,k2>] [--max-chars <n>] [--full] [--json]',
+  '  lav read --domain <name> [--exclude <k1,k2>] [--full] [--json]',
+  '  lav read <key...> [--full] [--json]',
+  '  lav map [--domain <name>] [--category <cat>] [--all] [--json]',
+  '  lav search <query> [--domain <name>] [--limit <n>] [--json]',
+  '  lav menu [--json]                               Read static .restaurant/MENU.md',
+  '  lav inspect [--json]',
+  '',
+  'Maintain commands: run "lav help write"',
+].join('\n');
+
+const WRITE_HELP = [
+  'lav — Agent Lavatory (Maintain Phase)',
+  '',
+  'Usage:',
+  '  lav init [--project <id>] [--summary <text>] [--domain <name:desc> ...] [--force] [--json]',
+  '  lav apply (--stdin | --file <path>) [--json]    Atomic 1-call batch (focus + cards + archive)',
+  '  lav audit [--stale-days <n>] [--json]           0-LLM hygiene, unpromoted & soft waypoint check',
+  '  lav onboard-prompt                              Print 1-shot cold-start onboarding prompt',
+  '  lav focus --summary <text> [--body <t> | --body-file <p> | --stdin] [--next <t> ...] [--json]',
+  '  lav save --key <k> --category <concept|decision|note|focus> --title <t> --summary <s>',
+  '           [--domain <d>] [--epistemic <observation|hypothesis|negative>] [--recheck <r>]',
+  '           [--waypoint <w> ...] [--promotable <true|false>] [--expected-version <n>]',
+  '           [--supersedes <oldKey> ...] (--body <t> | --body-file <p> | --stdin) [--json]',
+  '  lav patch --key <k> --old <text> --new <text> --expected-version <n> [--json]',
+  '  lav archive --key <k> --expected-version <n> [--json]',
+  '  lav inbox [list | read <name> | clear <name>] [--json]',
+  '  lav promote [--dry-run | --apply] [--json]',
+  '  lav export --out <abs-dir> [--json]',
+].join('\n');
+
+function parseFlags(argv) {
+  const positionals = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '--') {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (!token.startsWith('--')) {
+      positionals.push(token);
+      continue;
+    }
+    const eq = token.indexOf('=');
+    let name;
+    let value;
+    if (eq !== -1) {
+      name = token.slice(2, eq);
+      value = token.slice(eq + 1);
+    } else {
+      name = token.slice(2);
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('--')) {
+        value = next;
+        i += 1;
+      } else {
+        value = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(flags, name)) {
+      if (!Array.isArray(flags[name])) flags[name] = [flags[name]];
+      flags[name].push(value);
+    } else {
+      flags[name] = value;
+    }
+  }
+  return { positionals, flags };
+}
+
+function asArray(val) {
+  if (val === undefined) return [];
+  return Array.isArray(val) ? val : [val];
+}
+
+function asString(val) {
+  if (typeof val === 'string') return val;
+  if (Array.isArray(val)) return val[val.length - 1];
+  return undefined;
+}
+
+function resolveBodyFlag(flags) {
+  if (flags.stdin === true) {
+    return readFileSync(0, 'utf8');
+  }
+  const bf = asString(flags['body-file']);
+  if (bf) {
+    return readFileSync(path.resolve(bf), 'utf8');
+  }
+  return asString(flags.body);
+}
+
+function printResult(res, { json = false, text = null } = {}) {
+  if (json) {
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+  } else if (!res.ok) {
+    process.stderr.write(`${res.code}: ${res.message}\n`);
+    if (Array.isArray(res.findings)) {
+      for (const f of res.findings) {
+        process.stderr.write(`  - [${f.key}.${f.field}] ${f.code}: ${f.match}\n`);
+      }
+    }
+  } else if (typeof text === 'string') {
+    process.stdout.write(`${text}\n`);
+  } else {
+    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+  }
+}
+
+function inferSunkWorkspace() {
+  try {
+    const selfPath = fileURLToPath(import.meta.url);
+    const dir = path.dirname(selfPath);
+    const parent = path.dirname(dir);
+    // Case 1: <repo>/.lavatory/.internal/lav-engine.mjs
+    if (path.basename(dir) === INTERNAL_DIR && path.basename(parent) === LAVATORY_DIR) {
+      const candidate = path.dirname(parent);
+      if (existsSync(path.join(parent, INTERNAL_DIR, DB_FILENAME))) {
+        return candidate;
+      }
+    }
+    // Case 2: <repo>/.lavatory/tools/lav.mjs
+    if (path.basename(dir) === TOOLS_DIR && path.basename(parent) === LAVATORY_DIR) {
+      const candidate = path.dirname(parent);
+      if (existsSync(path.join(parent, INTERNAL_DIR, DB_FILENAME))) {
+        return candidate;
+      }
+    }
+  } catch {
+    // Ignore inference failure.
+  }
+  return undefined;
+}
+
+function parseCsvList(val) {
+  const out = [];
+  for (const item of asArray(val)) {
+    if (typeof item !== 'string') continue;
+    for (const part of item.split(',')) {
+      const clean = part.trim();
+      if (clean) out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } = {}) {
+  const { positionals, flags } = parseFlags(argv);
+  const cmd = positionals[0];
+  const json = Boolean(flags.json);
+  const workspace =
+    asString(flags.workspace) || asString(flags.root) || defaultWorkspace || inferSunkWorkspace();
+
+  if (!cmd || cmd === 'help' || flags.help === true || cmd === '-h' || cmd === '--help') {
+    if (positionals[1] === 'write' || positionals[1] === 'maintain') {
+      process.stdout.write(`${WRITE_HELP}\n`);
+    } else {
+      process.stdout.write(`${READ_HELP}\n`);
+    }
+    return 0;
+  }
+
+  let res;
+  try {
+    switch (cmd) {
+      case 'map': {
+        res = readMap({
+          workspace,
+          domain: asString(flags.domain),
+          category: asString(flags.category),
+          includeAll: flags.all === true,
+        });
+        printResult(res, { json, text: res.formatted });
+        return res.ok ? 0 : 1;
+      }
+      case 'search': {
+        const query = positionals.slice(1).join(' ');
+        res = searchCards({
+          workspace,
+          query,
+          domain: asString(flags.domain),
+          limit: asString(flags.limit),
+        });
+        printResult(res, { json, text: res.formatted });
+        return res.ok ? 0 : 1;
+      }
+      case 'read': {
+        res = readCards({
+          workspace,
+          keys: positionals.slice(1),
+          all: flags.all === true,
+          domain: asString(flags.domain),
+          category: asString(flags.category),
+          excludeKeys: parseCsvList(flags.exclude),
+          excludeDomains: parseCsvList(flags['exclude-domain']),
+          excludeCategories: parseCsvList(flags['exclude-category']),
+          maxChars: asString(flags['max-chars']),
+          full: flags.full === true,
+        });
+        printResult(res, { json, text: res.formatted });
+        return res.ok ? 0 : 1;
+      }
+      case 'apply': {
+        let raw;
+        if (flags.stdin === true) {
+          raw = readFileSync(0, 'utf8');
+        } else if (asString(flags.file)) {
+          raw = readFileSync(path.resolve(asString(flags.file)), 'utf8');
+        } else {
+          res = fail('INVALID_INPUT', 'Provide --stdin or --file <path> with JSON payload.');
+          printResult(res, { json });
+          return 1;
+        }
+        let payload;
+        try {
+          payload = JSON.parse(raw);
+        } catch (err) {
+          res = fail('INVALID_INPUT', `Invalid JSON payload: ${err instanceof Error ? err.message : String(err)}`);
+          printResult(res, { json });
+          return 1;
+        }
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          res = fail('INVALID_INPUT', 'Batch payload must be a JSON object.');
+          printResult(res, { json });
+          return 1;
+        }
+        res = applyBatch({
+          workspace,
+          focus: payload.focus,
+          cards: payload.cards ?? [],
+          archive: payload.archive ?? [],
+        });
+        const txt = res.ok
+          ? `Applied batch: saved=${res.saved.length}, archived=${res.archived.length}, superseded=${res.superseded.length}, focus=${res.focus ? `v${res.focus.version}` : 'unchanged'}`
+          : null;
+        printResult(res, { json, text: txt });
+        return res.ok ? 0 : 1;
+      }
+      case 'menu': {
+        res = readPublicMenu({ workspace });
+        printResult(res, { json, text: res.menu });
+        return res.ok ? 0 : 1;
+      }
+      case 'inspect': {
+        res = inspectWorkspace({ workspace });
+        printResult(res, {
+          json,
+          text: res.ok
+            ? `${res.project.project_id} (schema v${res.schema_version}) | db=${res.db_bytes}B | cards=${res.counts.active_non_focus} | focus=${res.counts.has_focus ? 1 : 0} | archived=${res.counts.archived} | superseded=${res.counts.superseded} | promotable=${res.counts.promotable} | inbox=${res.inbox_files.length}`
+            : null,
+        });
+        return res.ok ? 0 : 1;
+      }
+      case 'init': {
+        const domains = {};
+        for (const entry of asArray(flags.domain)) {
+          const s = String(entry);
+          const idx = s.indexOf(':');
+          if (idx === -1) domains[s.trim()] = '';
+          else domains[s.slice(0, idx).trim()] = s.slice(idx + 1).trim();
+        }
+        res = initWorkspace({
+          workspace: workspace || process.cwd(),
+          projectId: asString(flags.project),
+          projectSummary: asString(flags.summary),
+          domains,
+          force: flags.force === true,
+        });
+        printResult(res, {
+          json,
+          text: res.ok ? `Initialized .lavatory/ at ${res.workspace} (schema v${res.schema_version})` : null,
+        });
+        return res.ok ? 0 : 1;
+      }
+      case 'focus': {
+        res = setFocus({
+          workspace,
+          summary: asString(flags.summary),
+          body: resolveBodyFlag(flags),
+          nextSteps: asArray(flags.next),
+        });
+        printResult(res, {
+          json,
+          text: res.ok ? `Updated focus (v${res.card.version}): ${res.card.summary}` : null,
+        });
+        return res.ok ? 0 : 1;
+      }
+      case 'save': {
+        const evRaw = asString(flags['expected-version']);
+        const expectedVersion = evRaw !== undefined ? Number(evRaw) : 0;
+        const promRaw = asString(flags.promotable);
+        const promotable = promRaw === 'true' ? true : promRaw === 'false' ? false : undefined;
+        res = saveCard({
+          workspace,
+          key: asString(flags.key),
+          category: asString(flags.category),
+          domain: asString(flags.domain),
+          title: asString(flags.title),
+          summary: asString(flags.summary),
+          body: resolveBodyFlag(flags),
+          epistemic: asString(flags.epistemic),
+          recheck: asString(flags.recheck),
+          waypoints: asArray(flags.waypoint),
+          promotable,
+          expectedVersion,
+          supersedes: asArray(flags.supersedes),
+        });
+        printResult(res, {
+          json,
+          text: res.ok
+            ? `Saved ${res.card.key} (v${res.card.version})${res.warnings?.length ? ` [${res.warnings.join(',')}]` : ''}`
+            : null,
+        });
+        return res.ok ? 0 : 1;
+      }
+      case 'patch': {
+        const evRaw = asString(flags['expected-version']);
+        res = patchCard({
+          workspace,
+          key: asString(flags.key),
+          oldText: asString(flags.old),
+          newText: asString(flags.new) ?? '',
+          expectedVersion: evRaw !== undefined ? Number(evRaw) : NaN,
+        });
+        printResult(res, {
+          json,
+          text: res.ok ? `Patched ${res.card.key} (v${res.card.version})` : null,
+        });
+        return res.ok ? 0 : 1;
+      }
+      case 'archive': {
+        const evRaw = asString(flags['expected-version']);
+        res = archiveCard({
+          workspace,
+          key: asString(flags.key),
+          expectedVersion: evRaw !== undefined ? Number(evRaw) : NaN,
+        });
+        printResult(res, {
+          json,
+          text: res.ok ? `Archived ${res.card.key} (v${res.card.version})` : null,
+        });
+        return res.ok ? 0 : 1;
+      }
+      case 'inbox': {
+        const sub = positionals[1] || 'list';
+        if (sub === 'list') {
+          res = listInbox({ workspace });
+          printResult(res, {
+            json,
+            text: res.ok
+              ? res.total === 0
+                ? 'Inbox is empty.'
+                : res.items.map((i) => `- ${i.name} (${i.bytes}B): ${i.preview}`).join('\n')
+              : null,
+          });
+        } else if (sub === 'read') {
+          res = readInboxItem({ workspace, name: positionals[2] });
+          printResult(res, { json, text: res.content });
+        } else if (sub === 'clear') {
+          res = clearInboxItem({ workspace, name: positionals[2] });
+          printResult(res, { json, text: res.ok ? `Cleared ${res.cleared}` : null });
+        } else {
+          res = fail('INVALID_INPUT', `Unknown inbox subcommand "${sub}". Use list, read, or clear.`);
+          printResult(res, { json });
+        }
+        return res.ok ? 0 : 1;
+      }
+      case 'promote': {
+        const apply = flags.apply === true;
+        res = promoteRestaurant({ workspace, apply });
+        const summaryText = res.ok
+          ? apply
+            ? `Promoted ${res.candidate_count} card(s) to .restaurant/ (written=${res.written.length}, removed=${res.removed.length}, unchanged=${res.unchanged.length}).`
+            : `Dry-run OK: ${res.candidate_count} card(s) ready (would_write=${res.would_write.length}, would_remove=${res.would_remove.length}, unchanged=${res.unchanged.length}). Pass --apply to write.`
+          : null;
+        printResult(res, { json, text: summaryText });
+        return res.ok ? 0 : 1;
+      }
+      case 'audit': {
+        const sdRaw = asString(flags['stale-days']);
+        res = auditWorkspace({
+          workspace,
+          staleDays: sdRaw !== undefined ? Number(sdRaw) : AUDIT_DEFAULT_STALE_DAYS,
+        });
+        printResult(res, { json, text: res.formatted });
+        return res.ok ? 0 : 1;
+      }
+      case 'onboard-prompt': {
+        process.stdout.write(`${ONBOARD_PROMPT}\n`);
+        return 0;
+      }
+      case 'export': {
+        res = exportMarkdown({ workspace, outDir: asString(flags.out) });
+        printResult(res, {
+          json,
+          text: res.ok ? `Exported ${res.count} active card(s) to ${res.out_dir}` : null,
+        });
+        return res.ok ? 0 : 1;
+      }
+      default: {
+        res = fail('UNKNOWN_COMMAND', `Unknown command "${cmd}". Run "lav --help" or "lav help write".`);
+        printResult(res, { json });
+        return 1;
+      }
+    }
+  } catch (err) {
+    res = fail('ENGINE_ERROR', err instanceof Error ? err.message : String(err));
+    printResult(res, { json });
+    return 1;
+  }
+}
+
+function isExecutedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+  } catch {
+    return false;
+  }
+}
+
+if (isExecutedDirectly()) {
+  const code = runEngineCli(process.argv.slice(2));
+  process.exitCode = code;
+}
