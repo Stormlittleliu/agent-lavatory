@@ -89,7 +89,7 @@ test('hooks.json and hooks/hooks.json register only PreToolUse with self-contain
   assert.deepEqual(Object.keys(claude.hooks), ['PreToolUse']);
   assert.equal(claude.hooks.PreToolUse.length, 1);
   assert.notEqual(claude.hooks.PreToolUse[0].matcher, '*');
-  assert.equal(claude.hooks.PreToolUse[0].matcher, 'Write|Edit');
+  assert.equal(claude.hooks.PreToolUse[0].matcher, 'Write');
   assert.equal(claude.hooks.PreToolUse[0].hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/hooks/md-nudge.mjs"');
 });
 

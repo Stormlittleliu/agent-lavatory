@@ -77,6 +77,7 @@ test('formal whitelist paths exit 0 silently inside .lavatory/ workspace', () =>
       'README.zh-CN.md',
       'CHANGELOG.md',
       'CONTRIBUTING.md',
+      'CODE_OF_CONDUCT.md',
       'LICENSE.md',
       'SECURITY.md',
       'PRIVACY.md',

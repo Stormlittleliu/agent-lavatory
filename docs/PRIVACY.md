@@ -14,10 +14,10 @@
 
 所有私有项目记忆仅保存在本机 `<project>/.lavatory/`：
 
-- `.lavatory/.internal/lavatory.sqlite` — L1 门禁 SQLite 数据库（卡片正文、元数据、状态）。
-- `.lavatory/.internal/project.json` — 项目 ID、摘要与 domain 描述。
+- `.lavatory/.internal/lavatory.sqlite` — L1 门禁 SQLite 数据库（含 `project_meta` 元数据表、卡片正文与状态）。
+- `.lavatory/.internal/lav-engine.mjs` — 零依赖单文件内部引擎（物理隔离，禁止 Agent 直接读取）。
 - `.lavatory/HANDOFF.md` — 派生的 1 屏只读交接快照（`<= 50` 行）。
-- `.lavatory/tools/lav.mjs` — 引擎单文件副本。
+- `.lavatory/tools/lav.mjs` — 4 行（`248B`）自解释薄垫片，转发至 `.internal/lav-engine.mjs`。
 - `.lavatory/inbox/` — 无 shell Agent 投递的待处理 Markdown 草稿。
 
 `lavatory init` 会自动将 `.lavatory/` 加入项目 `.gitignore`，干净克隆不包含任何本地私有状态。

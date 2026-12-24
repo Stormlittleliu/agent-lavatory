@@ -11,10 +11,10 @@
  * - Two-half separation: Read-Half (map/search/read/inspect/publicMenu) vs Maintain-Half (init/focus/save/patch/archive/inbox/promote/export).
  * - Temporal phase split: default --help and HANDOFF.md expose only the read entry.
  *
- * This file is copied verbatim into <project>/.lavatory/tools/lav.mjs by initWorkspace().
+ * This file is copied verbatim into <project>/.lavatory/.internal/lav-engine.mjs behind the thin .lavatory/tools/lav.mjs shim by initWorkspace().
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, lstatSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -2456,6 +2456,7 @@ const ONBOARD_PROMPT = [
   '   node .lavatory/tools/lav.mjs apply --stdin <<\'EOF\'',
   '   {"cards":[{"key":"project-identity","category":"concept","domain":"global","title":"...","summary":"<=120 chars","body":"...","waypoints":["..."]}],"focus":{"summary":"...","nextSteps":["..."]}}',
   '   EOF',
+  '   (On Windows PowerShell, write the JSON to a temp file and pass: --file <path>)',
   '4. Verify with: node .lavatory/tools/lav.mjs audit',
 ].join('\n');
 
@@ -2911,9 +2912,15 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
 function isExecutedDirectly() {
   if (!process.argv[1]) return false;
   try {
-    return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+    const a = realpathSync.native
+      ? realpathSync.native(path.resolve(process.argv[1]))
+      : realpathSync(path.resolve(process.argv[1]));
+    const b = realpathSync.native
+      ? realpathSync.native(fileURLToPath(import.meta.url))
+      : realpathSync(fileURLToPath(import.meta.url));
+    return a === b;
   } catch {
-    return false;
+    return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
   }
 }
 

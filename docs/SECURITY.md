@@ -18,7 +18,7 @@
 
 ## 安全边界
 
-- **零外部运行时依赖（核心引擎）**：`src/core/lav-engine.mjs`（以及下沉副本 `.lavatory/tools/lav.mjs`）仅使用 Node.js 内置模块（`node:sqlite`、`node:fs`、`node:path`、`node:crypto`、`node:url`），无原生二进制编译与远端网络调用。
+- **零外部运行时依赖（核心引擎）**：`src/core/lav-engine.mjs`（以及下沉副本 `.lavatory/.internal/lav-engine.mjs`，由薄垫片 `.lavatory/tools/lav.mjs` 调用）仅使用 Node.js 内置模块（`node:sqlite`、`node:fs`、`node:path`、`node:crypto`、`node:url`），无原生二进制编译与远端网络调用。
 - **本地存储不是模型隔离边界**：通过 CLI / MCP 读出的内容会进入宿主与模型上下文，按宿主及模型服务商策略处理；本地明文 SQLite 不对已入侵的本机账户或模型服务提供机密性保证。
 - **纯静态零脚本 `.restaurant/`**：`promote` 只允许生成 `.md` 文件，拒绝 `<script` 与 `javascript:`，不在 `.restaurant/` 中写入任何可执行代码或自动抓取的链接。
 - **`promote` 启发式隐私 Lint**：写入 `.restaurant/` 前阻断常见密钥模式、本机绝对路径、易碎源码行号与深层路径；但正则 Lint 不是 DLP，不能替代提交前的人工 diff 审阅。

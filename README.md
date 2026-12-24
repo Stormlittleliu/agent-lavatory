@@ -9,53 +9,50 @@
 
 ![Agent Lavatory](assets/hero.jpg)
 
-修个 bug，它顺手留下 `PLAN.md`、`TODO.md`；第二天上下文一压缩，又把旧文档重读一遍、把踩过的坑再踩一遍。
+修个 bug，它顺手留下 `PLAN.md`、`TODO.md`；第二天上下文压缩，又把旧文档重读一遍、把踩过的坑再踩一遍。
 
-**Agent Lavatory v0.3.0** 给 Agent 修了个私有「公共厕所」(`.lavatory/`) 与公开菜单 (`.restaurant/`)：只留两个与代码解耦的持久事实——**「项目是什么」** 与 **「各部分是什么」**。
-先看样板？直接打开 [`.restaurant/MENU.md`](.restaurant/MENU.md)（纯 Markdown，零安装）。
+**Agent Lavatory v0.3.0** 给 Agent 修了个私有「公共厕所」(`.lavatory/`) 与公开菜单 (`.restaurant/`)：只留两个解耦事实——**「项目是什么」** 与 **「各部分是什么」**。零后台模型，零核心外部依赖。先看样板？打开 [`.restaurant/MENU.md`](.restaurant/MENU.md)。
 
 ## 快速开始
 
-需要 **Node.js >= 22.13**（内置 `node:sqlite`，零外部依赖、零后台模型、无需额外配置）。
+需要 **Node.js >= 22.13**（内置 `node:sqlite`，核心引擎零外部依赖、无需额外配置）。
 
 ```sh
 dsh plugin --profile web add agent-lavatory
 dsh plugin --profile desktop add agent-lavatory
-npx -y agent-lavatory init
+npx -y -p agent-lavatory lavatory init
 node .lavatory/tools/lav.mjs read --all
 ```
 
-`.lavatory/` 自动写入 `.gitignore`；`tools/lav.mjs` 为 `248B` 自解释薄垫片，内部引擎隔离在 `.internal/`。
+`.lavatory/` 自动写入 `.gitignore`；`tools/lav.mjs` 仅 `248B`（4 行薄垫片），引擎隔离在 `.internal/`。
 
 ## 功能与两半场设计
 
 > **「拉屎的人可能同时也是刨粪的人，但他绝对不会边拉屎边刨自己的粪。」**
 
-**Token-ROI 定理**：常驻税 ≈ 0 + 维护税 = 0 + 日常改码 0 更新 + 无损降级 ⇒ 最坏持平，接手一次或避坑一次就是纯赚。
-盲测接手（`billing-queue`，无 MCP）：**对话轮次 `9 -> 4`（`-55.6%`）| 未缓存输入 `-57.2%` | 缓存读取 `-69.4%`**。
+**真实账本**：默认纯 CLI 下 MCP Schema 税 = 0、后台模型 = 0，但规则（`217B`）、`HANDOFF.md` 与按需写入仍有小额开销；卡片若腐烂会误导 Agent。尚无大样本对照基准，建议实仓试用。
 
-| 维度 | 前半场：零税读取与卫生 | 后半场：按需语义维护 |
+| 维度 | 前半场：低税读取与卫生 | 后半场：按需维护 |
 | :--- | :--- | :--- |
-| **常驻税** | **0 token** | 按需触发，平时为 0 |
-| **核心能力** | 自适应 `HANDOFF.md`、单次调用 `read --all --exclude-domain`、`map`/`search`/`menu`/`inspect`、`.md` 软提醒、可选只读 MCP | 原子批写 `apply --stdin`、`audit`、`onboard-prompt`、`focus`/`save`/`patch`/`archive`、`inbox`、零模型 `promote` |
-| **命令入口** | `lav --help`（仅读命令） | `lav help write`（写命令） |
+| **开销** | MCP 税 0（规则与快照按需小额） | 仅维护时触发 |
+| **能力** | 自适应 `HANDOFF.md`、`read --all --exclude-domain`、`map`/`search`/`menu`、`.md` 软提醒（`exit 0`）、可选只读 MCP | 原子批写 `apply --stdin`、`audit`、`onboard-prompt`、`focus`/`save`/`patch`/`archive`、零模型 `promote` |
+| **入口** | `lav --help`（仅读） | `lav help write`（写） |
 
 ## 示例与宿主配置
 
 复制下面这段发给任意 Agent（无需 MCP）：
 
 ```text
-先读 .lavatory/HANDOFF.md（小项目会直接内联正文，读完即止）。
-按域跳过无关内容（单次调用）：node .lavatory/tools/lav.mjs read --all --exclude-domain <d1,d2>
-不要读 .lavatory/.internal/，也不要在仓库根目录散落 PLAN.md / TODO.md 等过程笔记。
-日常改代码无需更新记忆；仅在概念、决策或交接焦点变化时用 apply --stdin 原子写入。
+先读 .lavatory/HANDOFF.md（小项目已内联正文，读完即止）。
+按域跳过无关内容：node .lavatory/tools/lav.mjs read --all --exclude-domain <d1,d2>
+不要读 .lavatory/.internal/，也不要在仓库根目录散落 PLAN.md / TODO.md。
+日常改代码无需更新记忆；仅在决策或交接焦点变化时用 apply --stdin 原子写入。
 ```
 
-老仓库冷启动？运行 `node .lavatory/tools/lav.mjs onboard-prompt` 获取一次性建库提示词。
+老仓库冷启动？运行 `node .lavatory/tools/lav.mjs onboard-prompt`。
 
-- **零 MCP 模式（默认）**：开箱支持 **DSH**、**Antigravity**、**Claude Code** 与 **Codex**，无工具描述常驻税。
-- **可选只读 MCP**：默认 `--mode readonly`（`lav_map`、`lav_search`、`lav_read`），见 [宿主接入](docs/hosts.md)。
-- **本地边界**：`.lavatory/` 仅留本地且忽略提交；`.restaurant/` 只放纯静态 Markdown。
+- **4 宿主差异**：Antigravity 全通；Claude Code 支持 Skill/Hook(`Write`)/只读 MCP（规则自挂 `CLAUDE.md`）；Codex `0.167.0` 已移除插件 Hook；DSH 原生双插件在 Phase 2。详见 [宿主接入](docs/hosts.md)。
+- **平滑降级（非无损）与边界**：无 Shell 且超出内联阈值时读不到 SQLite 正文；`.md` Hook 为事中软提醒（不拦重定向写文件）；**别用场景**：Node < 22.13、短命脚本、多 Agent 同目录并发写焦点。
 
 > v0.2.x 会话采集钩子与 `history_*` 工具保留在 Git 标签 `0.2.1`。
 

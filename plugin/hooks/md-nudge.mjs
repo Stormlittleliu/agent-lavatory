@@ -5,7 +5,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 
 const WRITE_TOOL_RE = /write|create|save/i;
-const ROOT_FORMAL_RE = /^(?:readme.*|changelog|contributing|license.*|security|privacy|agents|claude)\.md$/i;
+const ROOT_FORMAL_RE = /^(?:readme.*|changelog|contributing|code_of_conduct|license.*|security|privacy|agents|claude)\.md$/i;
 const FORMAL_DIR_PREFIXES = ['docs/', '.github/', '.restaurant/', '.lavatory/'];
 
 function findWorkspaceRoot(startDir) {

@@ -232,3 +232,24 @@ test('cli supports read --all --exclude-domain and atomic apply --stdin', () => 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('launcher.mjs forwards CLI subcommands instead of hanging on MCP stdio', () => {
+  const launcherPath = path.resolve('src/mcp/launcher.mjs');
+  const ver = spawnSync(process.execPath, [launcherPath, '--version'], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(ver.status, 0, ver.stderr);
+  assert.equal(ver.stdout, `${PACKAGE_NAME} ${PACKAGE_VERSION}\n`);
+
+  const dir = makeTempDir('lav-v03-launcher-cli-');
+  try {
+    const init = spawnSync(
+      process.execPath,
+      [launcherPath, 'init', '--workspace', dir, '--project', 'launcher-demo', '--json'],
+      { encoding: 'utf8', timeout: 5000 },
+    );
+    assert.equal(init.status, 0, init.stderr);
+    assert.equal(JSON.parse(init.stdout).ok, true);
+    assert.ok(fs.existsSync(path.join(dir, '.lavatory', 'HANDOFF.md')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

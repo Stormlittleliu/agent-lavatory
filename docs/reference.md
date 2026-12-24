@@ -52,7 +52,7 @@
 
 ## 3. MCP 工具参考（`agent-lavatory`，Tier-1 可选）
 
-**Tier-0 默认主推荐为零 MCP 纯下沉 + 软拦截**（0 Turn-0 schema 税）。以下 stdio MCP 属于 **Tier-1 可选路径**，适合无 shell 或偏好结构化 MCP 工具的工作流；随包插件 `mcp_config.json` / `.mcp.json` 采用 **Option A（`--mode readonly`）**，消除 Turn-0 写工具 schema 税，写入推荐走 `node .lavatory/tools/lav.mjs apply --stdin` 或显式传入 `--mode full`。所有工具均返回 **1 条紧凑纯文本 payload**（消除双份 pretty JSON 重复输出）：
+**Tier-0 默认主推荐为零 MCP 纯下沉 + 软提醒**（MCP Schema 常驻税 = 0）。以下 stdio MCP 属于 **Tier-1 可选路径**，适合无 shell 或偏好结构化 MCP 工具的工作流；随包插件 `mcp_config.json` / `.mcp.json` 显式传入 `--mode readonly`（消除写工具 schema 税），而直接无参启动 `agent-lavatory` 二进制时源码默认 `--mode full`。所有工具均返回 **1 条紧凑纯文本 payload**：
 
 | 工具 | `--mode readonly` | `--mode full` | 职责 |
 | :--- | :---: | :---: | :--- |
@@ -114,7 +114,7 @@
 
 ## 7. `PreToolUse` `.md` 软提醒白名单
 
-`PreToolUse` hook 对试图在仓库中创建散落过程笔记（如 `PLAN.md`、`TODO.md`、`NOTES.md`、`HANDOFF-*.md`）的写入发出 **exit-0 软提醒**，引导改存 `.lavatory/`，绝不阻断合法写入。以下正式交付物与受控目录属于**默认白名单**（不触发提醒）：
+`PreToolUse` hook 对试图在仓库中创建散落过程笔记（如 `PLAN.md`、`TODO.md`、`NOTES.md`、`HANDOFF-*.md`）的写文件工具发出 **exit-0 事中软提醒**（不阻断本次落盘，也不覆盖 Bash/PowerShell/Python 重定向写文件），引导改存 `.lavatory/`。以下正式交付物与受控目录属于**默认白名单**（不触发提醒）：
 
 - 根目录标准文档：`README.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`SECURITY.md`、`PRIVACY.md`、`CODE_OF_CONDUCT.md`、`LICENSE*`、`AGENTS.md`、`CLAUDE.md`
 - 正式文档与模板目录：`docs/**`、`.github/**`

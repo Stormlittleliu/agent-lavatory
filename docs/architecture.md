@@ -8,14 +8,14 @@ Agent Lavatory v0.3 是一个极简的**项目伴生认知门禁与仓库卫生�
 ## 1. 五环链路
 
 ```text
-低成本接入 → 知情 Agent → 意图先行核验源码 → 三级读取漏斗 → 五阶无损降级
+低成本接入 → 知情 Agent → 意图先行核验源码 → 三级读取漏斗 → 五阶平滑降级
 ```
 
 1. **低成本接入**：`lavatory init` 下沉 4 行自解释薄垫片 `.lavatory/tools/lav.mjs`（`248B`，`<= 250B`），并将完整零依赖引擎隔离在 `.lavatory/.internal/lav-engine.mjs`（元数据入库 `lavatory.sqlite` 的 `project_meta` 表，不留 `project.json`）；静态仓库仅需 `.restaurant/MENU.md`。
 2. **知情 Agent**：先看 1 屏 `HANDOFF.md` 或 `map`，明确项目边界和已有决策再动手。
 3. **意图先行核验源码**：记忆提供「意图与约束」，不镜像代码细节；改代码前仍以源码为最终事实源。
 4. **三级读取漏斗**：逐层收敛上下文，杜绝一次性把所有笔记灌进窗口。
-5. **五阶无损降级**：任何能力缺失或信息过期都有明确的保底出口，不中断主任务。
+5. **五阶平滑降级**：任何能力缺失或信息过期都有明确的保底出口，不中断主任务（非「无损」：无 Shell 且超出微型库内联阈值时读不到 SQLite 正文）。
 
 ## 2. 二维记忆模型（4 类 × Domains）
 
@@ -40,7 +40,7 @@ Agent Lavatory v0.3 是一个极简的**项目伴生认知门禁与仓库卫生�
 | **L1 地图/检索** | `lav map` / `lav search` | 默认地图控制在 `<= 1500` 字符（超限时自动折叠为域级概览）；检索返回 FTS5/CJK 子串片段，不含正文 |
 | **L2 排除层读 / 批量精读** | `lav read --all --exclude-domain <d1,d2>` / `lav read <k1..k5>` | **首选 1-call 排除层读**：支持 `--all`、`--domain <name>`、`--exclude-domain <d1,d2>`、`--exclude <k1,k2>`，默认 `max_chars=12000`（`1000..100000`），头部附 `Layer Read: returned=... \| excluded=... \| deferred=...` 透明回执；超预算条目列在 `## Deferred` 摘要中，指定 `--domain` 时附 `Other domains:` 页脚。仍支持直接 `read <k1..k5>` 精读（`<!-- details -->` 或 `4000` 字符渐进截断，`--full` 展开全文） |
 
-## 4. 五阶无损降级表
+## 4. 五阶平滑降级表
 
 | 触发场景 | 降级路径 | 保证 |
 | :--- | :--- | :--- |
@@ -66,11 +66,11 @@ Agent Lavatory v0.3 是一个极简的**项目伴生认知门禁与仓库卫生�
 - 作为仓库默认对外分享与免安装阅读产物，受 Git 管理。
 - 由确定性 **0-LLM** 命令 `lav promote --dry-run | --apply` 从 L1 可晋升卡片单向生成，经过隐私与解耦 Lint 门禁；不会从 `.restaurant/` 反向写回 L1。
 
-## 6. 时间相位拆分与 Token-ROI 定理
+## 6. 时间相位拆分与真实开销边界
 
-- **前半场（零税读取与卫生）**：以 **Tier-0「零 MCP 纯下沉 + 软拦截」** 为默认基线（真正 0 Turn-0 schema 税）——静态 `.restaurant/`、自适应 `HANDOFF.md`（微型库 `<= 6` 卡内联正文 / `<= 18` 卡兄弟列表 / `> 18` 卡域计数折叠）、1-call 排除层读 `lav read --all --exclude-domain`、只读 `lav` 命令、窄匹配 exit-0 `.md` 软提醒（带 `workspace+session` 每会话 1 次冷却）。面向无 shell 或偏好 MCP 的场景，提供 **Tier-1 可选 `--mode readonly` MCP**（单条紧凑纯文本返回，零写工具 schema 税）。默认 `lav --help` 只暴露读命令，降低新会话误写噪音。
-- **后半场（按需语义维护）**：`lav help write` 暴露维护命令；冷启动可用 `lav onboard-prompt` 获取 1-shot 建库提示词，日常写入优先使用 `lav apply --stdin` 1 次原子提交，并用 0-LLM `lav audit` 检查卫生阈值、未晋升增量、陈旧假设与软性 `waypoints` 漂移（跳过二进制与超限文件，上限 500 文件）。仅在项目语义、决策或交接焦点真正变化时按需写入并执行 `promote`。
-- **Token-ROI 定理**：常驻 tax ≈ 0 + 机械维护 tax = 0 + 日常代码修改无需更新记忆 + 五阶无损降级 ⇒ 最坏收益持平，任何一次成功的跨会话接手或避坑均为纯正收益。
+- **前半场（低税读取与卫生）**：以 **Tier-0「零 MCP 纯下沉 + 软提醒」** 为默认基线（MCP Schema 常驻税 = 0，后台模型成本 = 0）——静态 `.restaurant/`、自适应 `HANDOFF.md`（微型库 `<= 6` 卡内联正文 / `<= 18` 卡兄弟列表 / `> 18` 卡域计数折叠）、1-call 排除层读 `lav read --all --exclude-domain`、只读 `lav` 命令、窄匹配 exit-0 `.md` 软提醒（不阻断本次写入，带 `workspace+session` 每会话 1 次冷却）。面向无 shell 或偏好 MCP 的场景，提供 **Tier-1 可选 `--mode readonly` MCP**（单条紧凑纯文本返回，零写工具 schema 税）。默认 `lav --help` 只暴露读命令，降低新会话误写噪音。
+- **后半场（按需语义维护）**：`lav help write` 暴露维护命令；冷启动可用 `lav onboard-prompt` 获取 1-shot 建库提示词，日常写入优先使用 `lav apply --stdin` 1 次原子提交，并用 0-LLM `lav audit` 检查卫生阈值、未晋升增量、陈旧假设与软性 `waypoints` 漂移（跳过二进制与超限文件，上限 500 文件；检不出路标仍在但语义已变的腐烂）。仅在项目语义、决策或交接焦点真正变化时按需写入并执行 `promote`。
+- **真实开销与风险**：规则文本（`217B`）、Skill 元数据、首读 `HANDOFF.md` 与按需维护写入仍有小额 token 成本；如果卡片长期不更新或写错，最坏情况是**负收益**（误导 Agent），因此源码与测试永远是最终事实源。
 
 ## 7. v0.3 主线裁剪说明
 
