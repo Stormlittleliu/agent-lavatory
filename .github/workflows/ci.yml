@@ -22,12 +22,13 @@ jobs:
           - ubuntu-latest
           - windows-latest
           - macos-latest
-        # package.json declares engines.node >=24, and the code imports
-        # node:sqlite (DatabaseSync), which requires Node 24+. Node 24 is the
-        # current stable line compatible with engines.node.
+        # package.json declares engines.node >=22.13 (built-in node:sqlite).
         node-version:
           - "24"
         include:
+          # Minimum supported LTS line (Node 22.13+ node:sqlite).
+          - os: ubuntu-latest
+            node-version: "22"
           # Floating current stable Node compatibility check.
           - os: ubuntu-latest
             node-version: "current"
@@ -63,7 +64,7 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-        # Node 24 matches engines.node >=24 and the node:sqlite requirement.
+        # Node 24 matches engines.node >=22.13 and the node:sqlite requirement.
         node-version:
           - "24"
     steps:
@@ -74,6 +75,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
+          cache: npm
 
       - name: Pack, install into clean temp prefix, and smoke-test CLI
         if: runner.os != 'Windows'
@@ -99,7 +101,9 @@ jobs:
           mkdir -p "$prefix/workdir"
           cd "$prefix/workdir"
           lavatory --version
-          lavatory doctor --json
+          lavatory init --project ci-smoke --summary "Clean install smoke" --json
+          node .lavatory/tools/lav.mjs audit --json
+          node .lavatory/tools/lav.mjs read --all
 
       - name: Pack, install into clean temp prefix, and smoke-test CLI
         if: runner.os == 'Windows'
@@ -137,9 +141,17 @@ jobs:
               if ($LASTEXITCODE -ne 0) {
                 throw 'lavatory --version failed'
               }
-              lavatory doctor --json
+              lavatory init --project ci-smoke --summary "Clean install smoke" --json
               if ($LASTEXITCODE -ne 0) {
-                throw 'lavatory doctor --json failed'
+                throw 'lavatory init failed'
+              }
+              node .lavatory/tools/lav.mjs audit --json
+              if ($LASTEXITCODE -ne 0) {
+                throw 'lav.mjs audit failed'
+              }
+              node .lavatory/tools/lav.mjs read --all
+              if ($LASTEXITCODE -ne 0) {
+                throw 'lav.mjs read --all failed'
               }
             } finally {
               Pop-Location
