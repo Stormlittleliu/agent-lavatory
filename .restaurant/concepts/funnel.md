@@ -2,10 +2,10 @@
 
 1-call exclusion read, 5-rung graceful degradation, and temporal phase split
 
-## Adaptive HANDOFF, 1-Call Exclusion Read & 5-Rung Graceful Degradation (`read-funnel-degradation`)
+## Adaptive HANDOFF, Domain Views & 5-Rung Degradation (`read-funnel-degradation`)
 
-> Tiny repos inline in HANDOFF with a stop signal; larger repos use 1-call exclusion reads with graceful degradation.
+> Budget-driven inline HANDOFF with watchouts first; larger repos emit views/<domain>.md plus 1-call exclusion reads.
 
-Tiny repos inline full bodies right inside HANDOFF with an explicit stop signal so cold takeovers need zero extra lav reads. Normal-sized repos list sibling keys for 1-call exclusion reads (read --all --exclude-domain or --domain) with a character budget and Deferred overflow list. Large repos fold back to domain counts. All commands report unified non-focus card counts separately from single-slot focus. Missing context degrades gracefully (not losslessly) across 5 rungs: unknown domain, thin 4-line shim, static HANDOFF/MENU/inbox (large repos lose un-inlined SQLite bodies without shell or MCP), waypoints+recheck, and exit-0 soft nudge.
+Small/medium repos (<=12 cards, <=4200 body chars, <=120L, <=6400 chars) inline full bodies in HANDOFF with a stop signal and zero shell calls. Larger repos pin Watchouts under Focus, generate static views/<domain>.md, and support 1-call exclusion reads (read --all --exclude-domain) with a Deferred list. Missing context degrades gracefully (not losslessly) across 5 rungs.
 
-Waypoints: `readCards`, `HANDOFF`, `deferred`, `applyBatch`
+Waypoints: `readCards`, `HANDOFF`, `views`, `deferred`

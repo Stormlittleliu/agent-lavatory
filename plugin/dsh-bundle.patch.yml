@@ -13,7 +13,7 @@
         # is the profile directory; this is the same resolution pattern DSH
         # uses for its own shipped bundles.
         command: !!js "(() => { try { process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-lavatory/launcher.mjs'); return process.execPath } catch { return 'npx' } })()"
-        args: !!js "(() => { try { return [process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-lavatory/launcher.mjs'), '--mode', 'readonly'] } catch { return ['-y', 'agent-lavatory@0.3.0', '--mode', 'readonly'] } })()"
+        args: !!js "(() => { try { return [process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-lavatory/launcher.mjs'), '--mode', 'readonly'] } catch { return ['-y', 'agent-lavatory@0.3.1', '--mode', 'readonly'] } })()"
         env:
           ELECTRON_RUN_AS_NODE: '1'
         failOnStartupError: false

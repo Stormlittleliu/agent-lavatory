@@ -1,6 +1,6 @@
 # 参考手册（CLI / MCP / 错误码 / 目录布局）
 
-> 适用版本：**`0.3.0`**（Schema `v3`，引擎要求 **Node.js `>= 22.13`**）。
+> 适用版本：**`0.3.1`**（Schema `v3`，引擎要求 **Node.js `>= 22.13`**）。
 
 ## 1. CLI 命令参考
 
@@ -22,10 +22,11 @@
 | 命令 | 语法 | 说明 |
 | :--- | :--- | :--- |
 | `init` | `lav init [--project <id>] [--summary <text>] [--domain <name:desc> ...] [--force] [--json]` | 初始化 `.lavatory/`、写入项目元数据到 SQLite `project_meta`（自动迁移并移除旧版 `.internal/project.json`）、写入 4 行自解释薄垫片 `tools/lav.mjs`（`248B`，`<= 250B`）与内部引擎 `.internal/lav-engine.mjs`、幂等更新 `.gitignore` 并生成 `HANDOFF.md` |
-| `apply` | `lav apply (--stdin \| --file <path>) [--json]` | **1-call 原子批量写入**：接收 JSON `{ focus?, cards?, archive? }`（支持 `supersedes`、`expectedVersion`/`expected_version`、`nextSteps`/`next_steps`），在单个 SQLite `BEGIN IMMEDIATE` 事务中全量校验并提交，任一失败整批回滚，成功仅刷新 1 次 `HANDOFF.md` |
-| `audit` | `lav audit [--stale-days <n>] [--json]` | **0-LLM 健康检查**：汇报活跃卡片卫生阈值（`> 25`）、`unpromoted` 未晋升增量、`stale_hypotheses`（默认 `14` 天），以及软性 `waypoints` 漂移扫描（跳过二进制与 `> 256KB` 文件，最多扫描 `500` 个文件；仅提示，不自动归档或删卡） |
-| `onboard-prompt` | `lav onboard-prompt` | 输出 1-shot 冷启动引导提示词，目标为单次 `lav apply --stdin` 原子建库并以 `lav audit` 校验 |
-| `focus` | `lav focus --summary <text> [--body <t> \| --body-file <p> \| --stdin] [--next <t> ...] [--json]` | 单槽位覆写 `key='current'` 交接焦点并刷新 `HANDOFF.md`（严格 `<= 50` 行） |
+| `prep` | `lav prep [--json]` | **0-LLM 仓库预检**：生成 `<= 2200` 字符摘要（深度 2 骨架、清单、文档，可选 git 热点与近期 fix/revert 主题；无 `.git` 或 git 失败时优雅回退），`init` 前后均可运行 |
+| `apply` | `lav apply (--stdin \| --file <path>) [--strict] [--json]` | **1-call 原子批量写入**：接收 JSON `{ focus?, cards?, archive? }`（支持 `supersedes`、`expectedVersion`/`expected_version`、`nextSteps`/`next_steps`），在单个 SQLite `BEGIN IMMEDIATE` 事务中全量校验并提交，任一失败整批回滚，成功仅刷新 1 次 `HANDOFF.md`。`--strict` 在触碰 SQLite 前运行 0-LLM 确定性质量门禁，命中 `SECRET_TOKEN`、`SCRIPT_CONTENT`、`ABS_WINDOWS_PATH`、`ABS_POSIX_PATH`、`SOURCE_LINE_ANCHOR` 或 `MISSING_WAYPOINT` 时以 `QUALITY_GATE_FAILED` 拒绝并返回 `findings[]`；默认非 strict 模式提交后返回 `quality_warnings` 与 `handoff` 元数据 |
+| `audit` | `lav audit [--stale-days <n>] [--json]` | **0-LLM 健康检查**：汇报活跃卡片卫生阈值（`> 25`）、`unpromoted` 未晋升增量、`stale_hypotheses`（默认 `14` 天）、`stale_focus` 与 `handoff: { mode, lines, chars, over_inline_budget, heaviest_cards }`，以及软性 `waypoints` 漂移扫描：解析有效仓库相对文件/目录路径、裸仓库文件名与源码符号子串（减少路径误报，仍报告缺失、跳过目录与 `../` 越界路径；跳过二进制与 `> 256KB` 文件，最多扫描 `500` 个文件；仅提示，不自动归档或删卡） |
+| `onboard-prompt` | `lav onboard-prompt` | 输出 1-shot 冷启动引导提示词：先 `lav prep`，再通过单次 `lav apply --stdin --strict` 原子建库（PowerShell 使用 `--file <path> --strict`），并以 `lav audit` 校验 |
+| `focus` | `lav focus --summary <text> [--body <t> \| --body-file <p> \| --stdin] [--next <t> ...] [--json]` | 单槽位覆写 `key='current'` 交接焦点并按自适应阈值刷新 `HANDOFF.md` |
 | `save` | `lav save --key <k> --category <concept\|decision\|note\|focus> --title <t> --summary <s> [--domain <d>] [--epistemic <observation\|hypothesis\|negative>] [--recheck <r>] [--waypoint <w> ...] [--promotable <true\|false>] [--expected-version <n>] [--supersedes <oldKey> ...] (--body <t> \| --body-file <p> \| --stdin) [--json]` | 新建（`--expected-version 0`，默认）或乐观锁替换卡片；支持 `--body-file` 与 `--stdin` 避开 shell 转义 |
 | `patch` | `lav patch --key <k> --old <text> --new <text> --expected-version <n> [--json]` | 唯一精确文本局部替换，保留元数据 |
 | `archive` | `lav archive --key <k> --expected-version <n> [--json]` | 将卡片标记为 `archived`，从默认 `map`/`search` 隐藏 |
@@ -45,8 +46,9 @@
 - 批量 `read`（按 key）：每次最多 `5` 个 key
 - 层读 `read`（`--all` / `--domain` / `--exclude*`）：`max_chars` 默认 `12000`（范围 `1000..100000`）
 - `map` 卫生提示阈值：活跃非 `focus` 卡片超过 `25` 篇时提示归档或晋升
-- `HANDOFF.md` 上限：`50` 行，三级自适应——**微型库**（`<= 6` 张活跃非 focus 卡、正文总计 `<= 2500` 字符、最终渲染 `<= 48` 行且 `<= 3200` 字符）内联完整正文并显示明确停止信号 `Complete snapshot: all N active card(s) are inlined below — no extra lav read needed.`（0 次额外读）；`<= 18` 张时内联全部兄弟卡片 key 与摘要；`> 18` 张时折叠为域计数 + 最多 5 条关键决策。`.restaurant/MENU.md` 页脚仅在该文件实际存在时显示
+- `HANDOFF.md` 自适应阈值：**Inline 模式**（`<= 12` 张活跃非 focus 卡、正文总计 `<= 4200` 字符，最终文档 `<= 120` 行且 `<= 6400` 字符）内联完整正文并显示明确停止信号 `Complete snapshot: all N active card(s) are inlined below — no extra lav read needed.`（0 次额外读），并自动移除 `.lavatory/views/`；**Index 模式**（`<= 18` 张，但超出 Inline 预算）内联全部兄弟卡片 key 与摘要；**Folded 模式**（`> 18` 张）折叠为域计数 + 最多 5 条关键决策。Index / Folded 模式严格 `<= 50` 行，并将 `## Watchouts`（`note:negative`，最多 5 条）紧随 `## Focus` 之后输出以保留在行数上限与折叠中，同时确定性生成 `.lavatory/views/<domain>.md`（`global` + 该域卡片，watchouts 优先）。`.restaurant/MENU.md` 页脚仅在该文件实际存在时显示
 - `MENU.md` 上限：`60` 行
+- `prep` 输出上限：`2200` 字符
 - `audit` 默认阈值：`stale_days=14`、`max_files=500`、`max_file_bytes=256KB`（跳过二进制文件）
 - 下沉薄垫片：`tools/lav.mjs` 固定 4 行自解释垫片（`248B`，`<= 250B`），完整零依赖引擎位于 `.internal/lav-engine.mjs`（约 `103KB`）
 
@@ -76,6 +78,7 @@
 | `RECHECK_REQUIRED` | `epistemic` 为 `hypothesis` 或 `negative` 但缺少非空 `recheck` |
 | `PATCH_NOT_FOUND` | `patch` 的 `old` 文本未在目标正文中找到 |
 | `PATCH_AMBIGUOUS` | `patch` 的 `old` 文本出现多次，需补充上下文 |
+| `QUALITY_GATE_FAILED` | `apply --strict` 的 0-LLM 确定性质量门禁失败（写入 SQLite 前拒绝，附带 `findings[]`；命中 `SECRET_TOKEN`、`SCRIPT_CONTENT`、`ABS_WINDOWS_PATH`、`ABS_POSIX_PATH`、`SOURCE_LINE_ANCHOR` 或 `MISSING_WAYPOINT`） |
 | `PROMOTE_LINT_FAILED` | `promote` 触发隐私、解耦或脚本内容 Lint 规则（附带 `findings` 列表） |
 | `UNKNOWN_COMMAND` | 未知子命令 |
 | `ENGINE_ERROR` | 未捕获的运行时异常 |
@@ -85,7 +88,8 @@
 ```text
 <project>/
 ├── .lavatory/                     # 自动加入 .gitignore，私有本地状态
-│   ├── HANDOFF.md                 # 1 屏只读快照（<= 50 行，自适应内联），禁止手改或反向导入
+│   ├── HANDOFF.md                 # 自适应只读快照（Inline <= 120 行；Index/Folded <= 50 行），禁止手改或反向导入
+│   ├── views/<domain>.md          # 可选：Index/Folded 模式确定性生成的域视图（global + 该域，watchouts 优先）
 │   ├── tools/
 │   │   └── lav.mjs                # 4 行（248B，<= 250B）自解释防误读转发薄垫片
 │   ├── inbox/                     # 无 shell Agent 投递的 *.md 草稿
@@ -111,6 +115,8 @@
 | `SOURCE_LINE_ANCHOR` | 易碎源码行号锚点（如 `foo.mjs:42`） |
 | `DEEP_RELATIVE_PATH` | 深层易碎相对源码路径（`src/.../...ext`、`lib/.../...ext`、`packages/.../...ext`） |
 | `SCRIPT_CONTENT` | 可执行脚本标签或链接（`<script`、`javascript:`） |
+
+`apply --strict` 的写入质量门禁复用其中的 `SECRET_TOKEN`、`SCRIPT_CONTENT`、`ABS_WINDOWS_PATH`、`ABS_POSIX_PATH`、`SOURCE_LINE_ANCHOR`，并额外检查 `MISSING_WAYPOINT`（检查不通过时返回 `QUALITY_GATE_FAILED`；不包含 `DEEP_RELATIVE_PATH`）。
 
 ## 7. `PreToolUse` `.md` 软提醒白名单
 

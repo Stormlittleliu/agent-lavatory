@@ -1,7 +1,7 @@
 # Two-Half & Temporal Phase Split
 
-> **Decision (`funnel`)**: Keep read/hygiene low-tax and strictly separate from on-demand maintenance so agents never juggle both at once.
+> **Decision (`funnel`)**: Keep read/hygiene low-tax and separate from on-demand maintenance via 0-LLM prep, strict apply gate, and audit.
 
-Tier-0 baseline is zero-MCP sunk engine plus soft-nudge hook so MCP schema tax and background LLM cost are zero (small rule, HANDOFF, and write costs still apply). During coding, both halves stay silent except for a per-session cooled-down exit-0 nudge when a Write tool creates a stray markdown file outside formal directories (shell redirects are not covered). Only during explicit wrap-up are maintain commands invoked (lav apply --stdin, audit, promote). Bundled Tier-1 optional MCP configs explicitly pass --mode readonly with compact plain-text payloads.
+Tier-0 default is zero-MCP sunk engine plus exit-0 soft nudge (Write-only, cooled down; no shell redirects). Start cold reads with HANDOFF.md. Maintenance runs on demand: lav prep (0-LLM skeleton and hotspots), lav apply --strict (0-LLM write gate), audit (path/symbol waypoints, stale focus, handoff overflow), and promote. Optional MCP passes --mode readonly.
 
-Waypoints: `readonly`, `help write`, `HANDOFF`
+Waypoints: `readonly`, `help write`, `prepWorkspace`, `applyBatch`

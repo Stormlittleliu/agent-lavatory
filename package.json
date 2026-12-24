@@ -1,6 +1,6 @@
 {
   "name": "agent-lavatory",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Stop your coding agent from scattering PLAN.md/TODO.md everywhere — zero-tax project read funnel, sunk single-file .lavatory, and pure-static .restaurant.",
   "license": "MIT",
   "keywords": [

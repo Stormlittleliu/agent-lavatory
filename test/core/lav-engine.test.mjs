@@ -22,6 +22,8 @@ import {
   clearInboxItem,
   promoteRestaurant,
   auditWorkspace,
+  prepWorkspace,
+  renderHandoff,
   exportMarkdown,
 } from '../../src/core/lav-engine.mjs';
 
@@ -460,7 +462,7 @@ test('exclusion layer read, HANDOFF sibling inline/fold, and atomic applyBatch /
           domain: 'storage',
           title: 'SQLite gate',
           summary: 'Short-lived DELETE SQLite.',
-          body: 'B'.repeat(900),
+          body: 'B'.repeat(1600),
         },
         {
           key: 'shell-dec',
@@ -468,7 +470,7 @@ test('exclusion layer read, HANDOFF sibling inline/fold, and atomic applyBatch /
           domain: 'shell',
           title: 'Thin shim',
           summary: 'Keep tools/lav.mjs tiny.',
-          body: 'C'.repeat(900),
+          body: 'C'.repeat(1600),
         },
         {
           key: 'rest-dec',
@@ -476,7 +478,7 @@ test('exclusion layer read, HANDOFF sibling inline/fold, and atomic applyBatch /
           domain: 'restaurant',
           title: 'Static menu',
           summary: 'Zero-script Markdown.',
-          body: 'D'.repeat(900),
+          body: 'D'.repeat(1600),
         },
       ],
       focus: {
@@ -488,12 +490,16 @@ test('exclusion layer read, HANDOFF sibling inline/fold, and atomic applyBatch /
     assert.equal(batch.saved.length, 4);
     assert.equal(batch.focus.version, 1);
 
-    // HANDOFF inlines all 4 sibling cards (<= 18).
+    // HANDOFF inlines all 4 sibling cards in index mode (<= 18 cards, > 4200 body chars) and emits domain views.
     const hInline = fs.readFileSync(path.join(dir, '.lavatory', 'HANDOFF.md'), 'utf8');
     assert.ok(hInline.includes('Active Cards (pick what to EXCLUDE)'));
     assert.ok(hInline.includes('`storage-dec`'));
     assert.ok(hInline.includes('`rest-dec`'));
+    assert.ok(hInline.includes('.lavatory/views/<domain>.md'));
     assert.ok(hInline.trimEnd().split('\n').length <= 50);
+    assert.equal(fs.existsSync(path.join(dir, '.lavatory', 'views', 'storage.md')), true);
+    assert.equal(fs.existsSync(path.join(dir, '.lavatory', 'views', 'shell.md')), true);
+    assert.equal(fs.existsSync(path.join(dir, '.lavatory', 'views', 'restaurant.md')), true);
 
     // Exclusion layer read via --all --exclude-domain.
     const excl = readCards({
@@ -684,6 +690,336 @@ test('adaptive tiny-repo inline HANDOFF.md, conditional MENU footer, auditWorksp
     assert.equal(op.status, 0);
     assert.ok(op.stdout.includes('apply --stdin'));
     assert.ok(op.stdout.includes('lav.mjs audit'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('auditWorkspace resolves relative file/dir paths and bare filenames without false drift', () => {
+  const dir = makeTempDir('lav-v03-audit-paths-');
+  try {
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'queue.mjs'), 'export const QUEUE_BACKEND = "postgres";\n', 'utf8');
+
+    initWorkspace({
+      workspace: dir,
+      projectId: 'audit-paths-demo',
+      projectSummary: 'Path waypoint audit test',
+      domains: { queue: 'Retry queue' },
+    });
+
+    saveCard({
+      workspace: dir,
+      key: 'valid-waypoints',
+      category: 'concept',
+      domain: 'queue',
+      title: 'Valid waypoints',
+      summary: 'Relative path, dir, basename, and symbol.',
+      body: 'All valid waypoints should pass audit.',
+      waypoints: ['src/queue.mjs', 'src/', 'queue.mjs', 'QUEUE_BACKEND'],
+      expectedVersion: 0,
+    });
+
+    saveCard({
+      workspace: dir,
+      key: 'bad-waypoints',
+      category: 'concept',
+      domain: 'queue',
+      title: 'Invalid waypoints',
+      summary: 'Missing, skipped, traversal, and missing symbol.',
+      body: 'All invalid waypoints should be flagged.',
+      waypoints: ['src/deleted.mjs', '.lavatory/HANDOFF.md', '../outside.txt', 'MISSING_SYMBOL_XYZ'],
+      expectedVersion: 0,
+    });
+
+    const audit = auditWorkspace({ workspace: dir });
+    assert.equal(audit.ok, true);
+    assert.equal(audit.soft_waypoint_warnings.length, 1);
+    assert.equal(audit.soft_waypoint_warnings[0].key, 'bad-waypoints');
+    assert.deepEqual(audit.soft_waypoint_warnings[0].missing_waypoints, [
+      'src/deleted.mjs',
+      '.lavatory/HANDOFF.md',
+      '../outside.txt',
+      'MISSING_SYMBOL_XYZ',
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('budget-driven inline HANDOFF (8 cards), watchout-first ordering, and views cleanup', () => {
+  const dir = makeTempDir('lav-v03-inline8-');
+  try {
+    initWorkspace({
+      workspace: dir,
+      projectId: 'inline8-demo',
+      projectSummary: 'Budget-driven inline test',
+      domains: { core: 'Core', db: 'Database' },
+    });
+
+    const cards = [];
+    for (let i = 1; i <= 7; i += 1) {
+      cards.push({
+        key: `card-${String(i).padStart(2, '0')}`,
+        category: i % 2 === 0 ? 'decision' : 'concept',
+        domain: i <= 3 ? 'global' : 'core',
+        title: `Card ${i}`,
+        summary: `Summary ${i}`,
+        body: 'x'.repeat(420),
+      });
+    }
+    cards.push({
+      key: 'z-critical-watchout',
+      category: 'note',
+      domain: 'db',
+      epistemic: 'negative',
+      recheck: 'Re-run lock test.',
+      title: 'Critical Lock Watchout',
+      summary: 'Close handles immediately.',
+      body: 'Never hold SQLite handles open across turns.',
+    });
+
+    const res = applyBatch({ workspace: dir, cards, focus: { summary: 'Test 8-card inline' } });
+    assert.equal(res.ok, true);
+    assert.equal(res.handoff.mode, 'inline');
+    assert.deepEqual(res.handoff.views_written, []);
+    assert.equal(fs.existsSync(path.join(dir, '.lavatory', 'views')), false);
+
+    const handoff = fs.readFileSync(path.join(dir, '.lavatory', 'HANDOFF.md'), 'utf8');
+    assert.ok(handoff.includes('Complete snapshot: all 8 active card(s) are inlined below'));
+    assert.ok(handoff.indexOf('z-critical-watchout') < handoff.indexOf('card-01'), 'Watchout must appear before other cards');
+    assert.ok(handoff.trimEnd().split('\n').length <= 120);
+    assert.ok(handoff.length <= 6400);
+
+    // Push over inline budget -> views generated; archive heavy card -> views cleaned up.
+    const heavy = saveCard({
+      workspace: dir,
+      key: 'heavy-card',
+      category: 'concept',
+      domain: 'core',
+      title: 'Heavy',
+      summary: 'Forces index mode',
+      body: 'H'.repeat(1600),
+      expectedVersion: 0,
+    });
+    assert.equal(heavy.ok, true);
+    assert.equal(fs.existsSync(path.join(dir, '.lavatory', 'views', 'core.md')), true);
+
+    archiveCard({ workspace: dir, key: 'heavy-card', expectedVersion: 1 });
+    assert.equal(fs.existsSync(path.join(dir, '.lavatory', 'views')), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('folded HANDOFF (> 18 cards) keeps watchouts section and emits domain views with watchouts first', () => {
+  const dir = makeTempDir('lav-v03-folded-');
+  try {
+    initWorkspace({
+      workspace: dir,
+      projectId: 'folded-demo',
+      domains: { alpha: 'Alpha domain', beta: 'Beta domain' },
+    });
+
+    const cards = [
+      {
+        key: 'global-id',
+        category: 'concept',
+        domain: 'global',
+        title: 'Global Identity',
+        summary: 'Shared global concept',
+        body: 'Global context included in every view.',
+      },
+      {
+        key: 'alpha-watchout',
+        category: 'note',
+        domain: 'alpha',
+        epistemic: 'negative',
+        recheck: 'Verify retry guard.',
+        title: 'Alpha Watchout',
+        summary: 'Watchout must survive folding.',
+        body: 'Avoid unguarded retries in alpha.',
+      },
+    ];
+    for (let i = 1; i <= 18; i += 1) {
+      cards.push({
+        key: `item-${String(i).padStart(2, '0')}`,
+        category: 'decision',
+        domain: i % 2 === 0 ? 'alpha' : 'beta',
+        title: `Item ${i}`,
+        summary: `Decision item ${i}`,
+        body: `Body for item ${i}.`,
+      });
+    }
+
+    const res = applyBatch({ workspace: dir, cards, focus: { summary: 'Verify folded mode' } });
+    assert.equal(res.ok, true);
+    assert.equal(res.handoff.mode, 'folded');
+    assert.deepEqual(res.handoff.views_written, ['alpha.md', 'beta.md']);
+
+    const handoff = fs.readFileSync(path.join(dir, '.lavatory', 'HANDOFF.md'), 'utf8');
+    assert.ok(handoff.trimEnd().split('\n').length <= 50);
+    const focusIdx = handoff.indexOf('## Focus');
+    const watchIdx = handoff.indexOf('## Watchouts');
+    const domIdx = handoff.indexOf('## Domains');
+    assert.ok(focusIdx !== -1 && watchIdx > focusIdx && domIdx > watchIdx, 'Watchouts must sit between Focus and Domains');
+    assert.ok(handoff.includes('alpha-watchout'));
+
+    const alphaView = fs.readFileSync(path.join(dir, '.lavatory', 'views', 'alpha.md'), 'utf8');
+    assert.ok(alphaView.includes('global-id'));
+    assert.ok(alphaView.includes('alpha-watchout'));
+    assert.ok(!alphaView.includes('item-01'), 'Alpha view must not include beta-only cards');
+    assert.ok(alphaView.indexOf('alpha-watchout') < alphaView.indexOf('global-id'), 'Watchout must appear first in view');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('applyBatch and CLI --strict reject quality gate violations with 0 DB writes and warn when non-strict', () => {
+  const dir = makeTempDir('lav-v03-gate-');
+  try {
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'index.mjs'), 'export const ENTRY_POINT = 1;\n', 'utf8');
+
+    initWorkspace({ workspace: dir, projectId: 'gate-strict', domains: { core: 'Core' } });
+    const shim = path.join(dir, '.lavatory', 'tools', 'lav.mjs');
+
+    const badPayload = {
+      cards: [
+        {
+          key: 'bad-gate-card',
+          category: 'concept',
+          domain: 'core',
+          title: 'Bad Gate Card',
+          summary: 'Violates multiple gate rules',
+          body: 'Secret sk-test000000000000 and anchor foo.mjs:42 and path C:\\Users\\bob\\x.',
+          waypoints: ['src/missing.mjs'],
+        },
+      ],
+      focus: { summary: 'Should NOT commit on strict failure' },
+    };
+
+    const strictCli = spawnSync(process.execPath, [shim, 'apply', '--stdin', '--strict', '--json'], {
+      cwd: dir,
+      encoding: 'utf8',
+      input: JSON.stringify(badPayload),
+    });
+    assert.equal(strictCli.status, 1);
+    const strictJson = JSON.parse(strictCli.stdout);
+    assert.equal(strictJson.ok, false);
+    assert.equal(strictJson.code, 'QUALITY_GATE_FAILED');
+    const codes = new Set(strictJson.findings.map((f) => f.code));
+    assert.ok(codes.has('SECRET_TOKEN'));
+    assert.ok(codes.has('SOURCE_LINE_ANCHOR'));
+    assert.ok(codes.has('ABS_WINDOWS_PATH'));
+    assert.ok(codes.has('MISSING_WAYPOINT'));
+    assert.equal(readMap({ workspace: dir }).active_non_focus, 0);
+    assert.equal(readMap({ workspace: dir }).focus, null);
+
+    // Non-strict commits and surfaces quality_warnings.
+    const warnRes = applyBatch({ workspace: dir, ...badPayload, strict: false });
+    assert.equal(warnRes.ok, true);
+    assert.ok(warnRes.quality_warnings.length >= 4);
+    assert.equal(readMap({ workspace: dir }).active_non_focus, 1);
+
+    // Clean strict batch succeeds.
+    const goodRes = applyBatch({
+      workspace: dir,
+      strict: true,
+      cards: [
+        {
+          key: 'good-gate-card',
+          category: 'concept',
+          domain: 'core',
+          title: 'Clean Card',
+          summary: 'Passes strict quality gate',
+          body: 'High-level decoupled explanation referencing src/index.mjs module.',
+          waypoints: ['src/index.mjs', 'ENTRY_POINT'],
+        },
+      ],
+    });
+    assert.equal(goodRes.ok, true);
+    assert.deepEqual(goodRes.quality_warnings, []);
+    assert.equal(goodRes.handoff.mode, 'inline');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('prepWorkspace / lav prep works before and after init without git and stays <= 2200 chars', () => {
+  const dir = makeTempDir('lav-v03-prep-');
+  try {
+    fs.mkdirSync(path.join(dir, 'src', 'core'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'core', 'app.mjs'), 'export default 1;\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'README.md'), '# Demo\n', 'utf8');
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'prep-demo', main: 'src/core/app.mjs', scripts: { test: 'node --test' } }),
+      'utf8',
+    );
+
+    const before = prepWorkspace({ workspace: dir });
+    assert.equal(before.ok, true);
+    assert.equal(before.lavatory.initialized, false);
+    assert.equal(before.git_available, false);
+    assert.ok(before.docs.includes('README.md'));
+    assert.ok(before.manifests.some((m) => m.file === 'package.json' && m.name === 'prep-demo'));
+    assert.ok(before.formatted.length <= 2200);
+    assert.ok(before.formatted.includes('## Skeleton'));
+
+    initWorkspace({ workspace: dir, projectId: 'prep-demo' });
+    const shim = path.join(dir, '.lavatory', 'tools', 'lav.mjs');
+    const cli = spawnSync(process.execPath, [shim, 'prep', '--json'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(cli.status, 0, cli.stderr);
+    const after = JSON.parse(cli.stdout);
+    assert.equal(after.ok, true);
+    assert.equal(after.lavatory.initialized, true);
+    assert.ok(after.formatted.length <= 2200);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('auditWorkspace reports stale_focus and handoff overflow with heaviest_cards', () => {
+  const dir = makeTempDir('lav-v03-audit-ext-');
+  try {
+    initWorkspace({ workspace: dir, projectId: 'audit-ext', domains: { core: 'Core' } });
+    setFocus({ workspace: dir, summary: 'Old focus item' });
+    saveCard({
+      workspace: dir,
+      key: 'big-a',
+      category: 'concept',
+      domain: 'core',
+      title: 'Big A',
+      summary: 'Heavy card A',
+      body: 'A'.repeat(2400),
+      expectedVersion: 0,
+    });
+    saveCard({
+      workspace: dir,
+      key: 'big-b',
+      category: 'concept',
+      domain: 'core',
+      title: 'Big B',
+      summary: 'Heavy card B',
+      body: 'B'.repeat(2100),
+      expectedVersion: 0,
+    });
+    renderHandoff({ workspace: dir });
+
+    const audit = auditWorkspace({ workspace: dir, staleDays: 0 });
+    assert.equal(audit.ok, true);
+    assert.ok(audit.stale_focus && audit.stale_focus.summary === 'Old focus item');
+    assert.equal(audit.handoff.over_inline_budget, true);
+    assert.equal(audit.handoff.mode, 'index');
+    assert.deepEqual(
+      audit.handoff.heaviest_cards.map((c) => c.key),
+      ['big-a', 'big-b'],
+    );
+    assert.ok(audit.formatted.includes('handoff=index('));
+    assert.ok(audit.formatted.includes('stale_focus=1'));
+    assert.ok(audit.formatted.includes('Handoff overflow (index)'));
+    assert.ok(audit.formatted.includes('Stale focus (> 0d)'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

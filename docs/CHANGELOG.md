@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-25
+
+### Added
+
+- **Budget-driven inline `HANDOFF.md` & watchout priority**: Expanded adaptive inline limits (`<= 12` active non-focus cards, `<= 4200` total body chars, `<= 120` lines, `<= 6400` chars) so small/medium repos finish cold-start reading in 1 zero-shell `read_file`. Promoted `note:negative` watchouts to top priority across all modes (`## Watchouts` right after `## Focus` in `index`/`folded` modes).
+- **Zero-shell domain views (`.lavatory/views/<domain>.md`)**: In `index`/`folded` modes, deterministically renders per-domain Markdown views (`global` + domain cards, watchouts first) on every `renderHandoff()` and auto-removes `.lavatory/views/` when shrinking back to `inline`/`empty`.
+- **0-LLM pre-flight brief (`lav prep [--json]`)**: Pure-Node command (works before or after `init`, `<= 2200` chars) emitting depth-2 directory skeleton, manifests/entrypoints, docs, and optional `git` hotspots + recent `fix`/`revert` subjects with graceful fallback without git. Updated `onboard-prompt` to start with `lav prep` and write via `lav apply --stdin --strict`.
+- **0-LLM deterministic write gate (`lav apply --strict`)**: Pre-DB check rejecting `SECRET_TOKEN`, `SCRIPT_CONTENT`, `ABS_WINDOWS_PATH`, `ABS_POSIX_PATH`, `SOURCE_LINE_ANCHOR`, and `MISSING_WAYPOINT` with `QUALITY_GATE_FAILED` and structured `findings[]` (0 DB writes). Non-strict mode commits and returns `quality_warnings` and `handoff` metadata.
+
+### Changed
+
+- **Turn-1 zero-shell rule & MCP alignment**: Updated `plugin/rules/AGENTS.md` (`234B`, 3 lines), `plugin/skills/lavatory-workflow/SKILL.md`, and `src/mcp/server.mjs` `INSTRUCTIONS` to direct agents to read `.lavatory/HANDOFF.md` first (parallel with code search) before deepening via `.lavatory/views/<domain>.md` or `lav.mjs read --all --exclude-domain <d>`.
+- **Upgraded `lav audit`**: Resolves repo-relative file/directory paths, bare repo filenames, and source symbol substrings for `waypoints` (eliminating false path drift warnings while still flagging missing, skipped-dir, and `../` traversal paths); adds `stale_focus` and `handoff` overflow diagnostics (`heaviest_cards`).
+- **Docs & CI**: Synced `README.md` (`61L/3988B`), `README.en.md`, `docs/architecture.md`, `docs/reference.md`, and `.restaurant/` with honest boundaries (no overclaimed "lossless" or ungrounded benchmarks). Includes `0.3.0` post-tag fixes already on `main` (macOS `realpathSync.native`, `launcher.mjs` CLI forwarding, `Write`-only Claude hook matcher, Node 22/24 CI coverage).
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

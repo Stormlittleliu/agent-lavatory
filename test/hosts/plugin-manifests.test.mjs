@@ -14,7 +14,7 @@ function readJson(rel) {
   return JSON.parse(readText(rel));
 }
 
-test('all plugin manifests parse cleanly and report version 0.3.0', () => {
+test('all plugin manifests parse cleanly and report version 0.3.1', () => {
   const versionedManifests = [
     'plugin/plugin.json',
     'plugin/.claude-plugin/plugin.json',
@@ -22,7 +22,7 @@ test('all plugin manifests parse cleanly and report version 0.3.0', () => {
   ];
   for (const rel of versionedManifests) {
     const data = readJson(rel);
-    assert.equal(data.version, '0.3.0', `${rel} should be version 0.3.0`);
+    assert.equal(data.version, '0.3.1', `${rel} should be version 0.3.1`);
   }
 
   for (const rel of ['plugin/mcp_config.json', 'plugin/.mcp.json', 'plugin/hooks.json', 'plugin/hooks/hooks.json']) {
@@ -66,6 +66,7 @@ test('mcp_config.json and .mcp.json are byte-identical, default to --mode readon
 test('plugin/rules/AGENTS.md stays concise (<= 240 chars, <= 3 non-empty lines)', () => {
   const text = readText('plugin/rules/AGENTS.md');
   assert.ok(text.length <= 240, `Expected <= 240 chars, got ${text.length}`);
+  assert.ok(text.includes('.lavatory/HANDOFF.md'), 'Expected AGENTS.md to direct reading .lavatory/HANDOFF.md first');
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
   assert.ok(lines.length <= 3, `Expected <= 3 non-empty lines, got ${lines.length}`);
 });
@@ -93,13 +94,13 @@ test('hooks.json and hooks/hooks.json register only PreToolUse with self-contain
   assert.equal(claude.hooks.PreToolUse[0].hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/hooks/md-nudge.mjs"');
 });
 
-test('dsh-bundle.patch.yml pins fallback to 0.3.0, passes --mode readonly, and references agent-lavatory/dsh-plugin', () => {
+test('dsh-bundle.patch.yml pins fallback to 0.3.1, passes --mode readonly, and references agent-lavatory/dsh-plugin', () => {
   const patch = readText('plugin/dsh-bundle.patch.yml');
   assert.match(patch, /agent-lavatory\/dsh-plugin/);
-  assert.match(patch, /agent-lavatory@0\.3\.0/);
+  assert.match(patch, /agent-lavatory@0\.3\.1/);
   assert.match(patch, /'--mode',\s*'readonly'/);
   assert.match(patch, /launcher\.mjs'\),\s*'--mode',\s*'readonly'/);
-  assert.match(patch, /agent-lavatory@0\.3\.0',\s*'--mode',\s*'readonly'/);
+  assert.match(patch, /agent-lavatory@0\.3\.1',\s*'--mode',\s*'readonly'/);
 });
 
 test('dsh-plugin.mjs imports cleanly with no deleted v0.2 references', async () => {

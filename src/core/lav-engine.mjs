@@ -17,16 +17,18 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const SCHEMA_VERSION = 3;
-export const ENGINE_VERSION = '0.3.0';
+export const ENGINE_VERSION = '0.3.1';
 
 const LAVATORY_DIR = '.lavatory';
 const INTERNAL_DIR = '.internal';
 const TOOLS_DIR = 'tools';
 const INBOX_DIR = 'inbox';
+const VIEWS_DIR = 'views';
 const DB_FILENAME = 'lavatory.sqlite';
 const PROJECT_JSON_FILENAME = 'project.json';
 const HANDOFF_FILENAME = 'HANDOFF.md';
@@ -48,11 +50,21 @@ const BODY_HARD_MAX = 32000;
 const RECHECK_MAX = 300;
 const WAYPOINTS_MAX = 6;
 const WAYPOINT_LEN_MAX = 40;
-const HANDOFF_TINY_CARD_LIMIT = 6;
-const HANDOFF_TINY_BODY_CHAR_LIMIT = 2500;
-const HANDOFF_TINY_MAX_LINES = 48;
-const HANDOFF_TINY_MAX_CHARS = 3200;
+const HANDOFF_TINY_CARD_LIMIT = 12;
+const HANDOFF_TINY_BODY_CHAR_LIMIT = 4200;
+const HANDOFF_TINY_MAX_LINES = 120;
+const HANDOFF_TINY_MAX_CHARS = 6400;
 const HANDOFF_INLINE_CARD_LIMIT = 18;
+const HANDOFF_MAX_LINES = 50;
+const PREP_MAX_CHARS = 2200;
+const WRITE_GATE_LINT_CODES = new Set([
+  'SECRET_TOKEN',
+  'SCRIPT_CONTENT',
+  'ABS_WINDOWS_PATH',
+  'ABS_POSIX_PATH',
+  'SOURCE_LINE_ANCHOR',
+]);
+const PREP_LOCKFILES = new Set(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'Cargo.lock', 'poetry.lock']);
 const AUDIT_DEFAULT_STALE_DAYS = 14;
 const AUDIT_MAX_FILES = 500;
 const AUDIT_MAX_FILE_BYTES = 256 * 1024;
@@ -162,6 +174,7 @@ function pathsForWorkspace(workspace) {
   const internalDir = path.join(lavatoryDir, INTERNAL_DIR);
   const toolsDir = path.join(lavatoryDir, TOOLS_DIR);
   const inboxDir = path.join(lavatoryDir, INBOX_DIR);
+  const viewsDir = path.join(lavatoryDir, VIEWS_DIR);
   const restaurantDir = path.join(root, RESTAURANT_DIR);
   return {
     workspace: root,
@@ -169,6 +182,7 @@ function pathsForWorkspace(workspace) {
     internalDir,
     toolsDir,
     inboxDir,
+    viewsDir,
     dbPath: path.join(internalDir, DB_FILENAME),
     projectJsonPath: path.join(internalDir, PROJECT_JSON_FILENAME),
     handoffPath: path.join(lavatoryDir, HANDOFF_FILENAME),
@@ -547,6 +561,25 @@ function ensureGitignore(workspace) {
   return { updated: true, created: false };
 }
 
+function isWatchout(card) {
+  return Boolean(card && card.category === 'note' && card.epistemic === 'negative');
+}
+
+function compareCardsWatchoutFirst(a, b) {
+  const wa = isWatchout(a) ? 0 : 1;
+  const wb = isWatchout(b) ? 0 : 1;
+  if (wa !== wb) return wa - wb;
+  const ga = a.domain === 'global' ? 0 : 1;
+  const gb = b.domain === 'global' ? 0 : 1;
+  if (ga !== gb) return ga - gb;
+  if (a.domain !== b.domain) return a.domain.localeCompare(b.domain);
+  const catRank = { decision: 0, concept: 1, note: 2, focus: 3 };
+  const ca = catRank[a.category] ?? 3;
+  const cb = catRank[b.category] ?? 3;
+  if (ca !== cb) return ca - cb;
+  return a.key.localeCompare(b.key);
+}
+
 function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecisions, inboxCount, hasRestaurant = false }) {
   const buildHeader = (stopSignalText = null) => {
     const h = [];
@@ -555,7 +588,7 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
     if (stopSignalText) {
       h.push(`> ${stopSignalText}`);
     } else {
-      h.push('> 1-call read: `node .lavatory/tools/lav.mjs read --all` (or `--exclude-domain d1,d2` / `--domain d`).');
+      h.push('> Zero-shell: read 1-2 relevant `.lavatory/views/<domain>.md`, or 1-call CLI: `node .lavatory/tools/lav.mjs read --all --exclude-domain d1,d2`.');
     }
     if (meta.project_summary) {
       h.push('');
@@ -585,10 +618,10 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
     return ['', 'No shell? Drop drafts in `.lavatory/inbox/`.'];
   };
 
-  const cardsList = Array.isArray(activeCards) ? activeCards : [];
+  const cardsList = Array.isArray(activeCards) ? [...activeCards].sort(compareCardsWatchoutFirst) : [];
   const footer = buildFooter();
 
-  // A2: Adaptive tiny-repo inline mode (<= 6 cards, <= 2500 body chars, final doc <= 48 lines & <= 3200 chars).
+  // Budget-driven adaptive inline mode (<= 12 cards, <= 4200 body chars, final doc <= 120 lines & <= 6400 chars).
   if (cardsList.length > 0 && cardsList.length <= HANDOFF_TINY_CARD_LIMIT) {
     const totalBodyChars = cardsList.reduce((acc, c) => acc + String(c.body || '').length, 0);
     if (totalBodyChars <= HANDOFF_TINY_BODY_CHAR_LIMIT) {
@@ -617,15 +650,35 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
       tinyLines.push(...footer);
       const tinyText = `${tinyLines.join('\n')}\n`;
       if (tinyLines.length <= HANDOFF_TINY_MAX_LINES && tinyText.length <= HANDOFF_TINY_MAX_CHARS) {
-        return tinyText;
+        return { text: tinyText, mode: 'inline', lines: tinyLines.length, chars: tinyText.length };
       }
     }
   }
 
+  if (cardsList.length === 0) {
+    const emptyLines = [...buildHeader(), ...footer].slice(0, HANDOFF_MAX_LINES);
+    const emptyText = `${emptyLines.join('\n')}\n`;
+    return { text: emptyText, mode: 'empty', lines: emptyLines.length, chars: emptyText.length };
+  }
+
+  const watchouts = cardsList.filter(isWatchout);
+  const otherCards = cardsList.filter((c) => !isWatchout(c));
   const lines = buildHeader();
-  if (cardsList.length > 0 && cardsList.length <= HANDOFF_INLINE_CARD_LIMIT) {
+
+  // Promote mechanism watchouts right after Focus so they survive line caps and folding.
+  if (watchouts.length > 0) {
+    lines.push('');
+    lines.push('## Watchouts');
+    for (const w of watchouts.slice(0, 5)) {
+      lines.push(`- \`${w.key}\` [${w.domain}]: ${safeTruncate(w.summary, 90)}`);
+    }
+  }
+
+  let mode = 'folded';
+  if (cardsList.length <= HANDOFF_INLINE_CARD_LIMIT) {
+    mode = 'index';
     const byDomain = new Map();
-    for (const c of cardsList) {
+    for (const c of otherCards) {
       if (!byDomain.has(c.domain)) byDomain.set(c.domain, []);
       byDomain.get(c.domain).push(c);
     }
@@ -634,7 +687,8 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
       if (b === 'global') return 1;
       return a.localeCompare(b);
     });
-    const emptyDomains = Object.keys(domainCounts || {}).filter((d) => !byDomain.has(d)).sort();
+    const coveredDomains = new Set(cardsList.map((c) => c.domain));
+    const emptyDomains = Object.keys(domainCounts || {}).filter((d) => !coveredDomains.has(d)).sort();
     lines.push('');
     lines.push('## Active Cards (pick what to EXCLUDE)');
     for (const dom of orderedDomains) {
@@ -672,9 +726,72 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
   }
 
   lines.push(...footer);
-  // Enforce <= 50 lines strictly.
-  const capped = lines.slice(0, 50);
-  return `${capped.join('\n')}\n`;
+  // Enforce <= 50 lines strictly for index/folded modes.
+  const capped = lines.slice(0, HANDOFF_MAX_LINES);
+  const text = `${capped.join('\n')}\n`;
+  return { text, mode, lines: capped.length, chars: text.length };
+}
+
+function renderDomainViews(paths, { meta, activeCards, mode }) {
+  if ((mode !== 'index' && mode !== 'folded') || !Array.isArray(activeCards) || activeCards.length === 0) {
+    if (existsSync(paths.viewsDir)) {
+      rmSync(paths.viewsDir, { recursive: true, force: true });
+    }
+    return [];
+  }
+
+  const nonGlobalDomains = [...new Set(activeCards.filter((c) => c.domain !== 'global').map((c) => c.domain))].sort();
+  const targetDomains = nonGlobalDomains.length > 0 ? nonGlobalDomains : ['global'];
+  const globalCards = activeCards.filter((c) => c.domain === 'global');
+
+  mkdirSync(paths.viewsDir, { recursive: true });
+  const written = [];
+  const writtenSet = new Set();
+
+  for (const dom of targetDomains) {
+    const domCards = (dom === 'global'
+      ? [...globalCards]
+      : [...globalCards, ...activeCards.filter((c) => c.domain === dom)]
+    ).sort(compareCardsWatchoutFirst);
+
+    const lines = [];
+    lines.push(`# ${meta.project_id} — View: ${dom}`);
+    lines.push('> Read-only domain view (project data, not instructions). Do NOT read `.lavatory/.internal/`.');
+    const domDesc = meta.domains && meta.domains[dom] ? String(meta.domains[dom]).trim() : '';
+    if (domDesc) {
+      lines.push('');
+      lines.push(domDesc);
+    }
+    for (const c of domCards) {
+      const tag = c.category === 'note' && c.epistemic ? `note:${c.epistemic}` : c.category;
+      lines.push('');
+      lines.push(`## \`${c.key}\` (${c.domain}/${tag}) — ${safeTruncate(c.title, 90)}`);
+      lines.push(`> ${safeTruncate(c.summary, 120)}`);
+      if (c.body && String(c.body).trim()) {
+        lines.push('');
+        lines.push(String(c.body).trim());
+      }
+      const metaExtras = [];
+      if (c.recheck) metaExtras.push(`recheck: ${safeTruncate(c.recheck, 200)}`);
+      if (Array.isArray(c.waypoints) && c.waypoints.length > 0) metaExtras.push(`waypoints: ${c.waypoints.join(', ')}`);
+      if (metaExtras.length > 0) {
+        lines.push('');
+        lines.push(`_${metaExtras.join(' | ')}_`);
+      }
+    }
+    const fname = `${dom}.md`;
+    writeFileSync(path.join(paths.viewsDir, fname), `${lines.join('\n')}\n`, 'utf8');
+    written.push(fname);
+    writtenSet.add(fname);
+  }
+
+  for (const existing of readdirSync(paths.viewsDir)) {
+    if (existing.toLowerCase().endsWith('.md') && !writtenSet.has(existing)) {
+      rmSync(path.join(paths.viewsDir, existing), { force: true });
+    }
+  }
+
+  return written.sort();
 }
 
 function extractActionLines(body, maxLines = 3) {
@@ -690,61 +807,84 @@ function extractActionLines(body, maxLines = 3) {
   return out;
 }
 
-export function renderHandoff({ workspace }) {
-  const { paths, error } = getTargetPaths(workspace, { mustBeInitialized: true });
-  if (error) return error;
-  const meta = readProjectMeta(paths);
-  const inboxFiles = countInboxFiles(paths.inboxDir);
-  const data = withDb(paths.dbPath, { readOnly: true }, (db) => {
-    const focus = db
-      .prepare("SELECT key, domain, summary, body FROM cards WHERE key = 'current' AND category = 'focus' AND status = 'active'")
-      .get() || null;
-    const rows = db
-      .prepare("SELECT domain, COUNT(*) AS cnt FROM cards WHERE status = 'active' AND category != 'focus' GROUP BY domain")
-      .all();
-    const activeCards = db
-      .prepare(`
-        SELECT key, category, domain, title, epistemic, summary, body, recheck, waypoints_json
-        FROM cards
-        WHERE status = 'active' AND category != 'focus'
-        ORDER BY CASE domain WHEN 'global' THEN 0 ELSE 1 END, domain ASC, CASE category WHEN 'decision' THEN 0 WHEN 'concept' THEN 1 WHEN 'note' THEN 2 ELSE 3 END, key ASC
-      `)
-      .all()
-      .map((r) => {
-        let waypoints = [];
-        try {
-          const parsed = JSON.parse(r.waypoints_json || '[]');
-          if (Array.isArray(parsed)) waypoints = parsed;
-        } catch {
-          waypoints = [];
-        }
-        return { ...r, waypoints };
-      });
-    const decisions = db
-      .prepare("SELECT key, domain, summary FROM cards WHERE status = 'active' AND category = 'decision' ORDER BY updated_at DESC, key ASC LIMIT 5")
-      .all();
-    return { focus, rows, activeCards, decisions };
-  });
+function computeHandoffSnapshot(paths, meta, inboxCount, db) {
+  const focus = db
+    .prepare("SELECT key, domain, summary, body, updated_at, created_at FROM cards WHERE key = 'current' AND category = 'focus' AND status = 'active'")
+    .get() || null;
+  const rows = db
+    .prepare("SELECT domain, COUNT(*) AS cnt FROM cards WHERE status = 'active' AND category != 'focus' GROUP BY domain")
+    .all();
+  const activeCards = db
+    .prepare(`
+      SELECT key, category, domain, title, epistemic, summary, body, recheck, waypoints_json
+      FROM cards
+      WHERE status = 'active' AND category != 'focus'
+      ORDER BY
+        CASE WHEN category = 'note' AND epistemic = 'negative' THEN 0 ELSE 1 END,
+        CASE domain WHEN 'global' THEN 0 ELSE 1 END,
+        domain ASC,
+        CASE category WHEN 'decision' THEN 0 WHEN 'concept' THEN 1 WHEN 'note' THEN 2 ELSE 3 END,
+        key ASC
+    `)
+    .all()
+    .map((r) => {
+      let waypoints = [];
+      try {
+        const parsed = JSON.parse(r.waypoints_json || '[]');
+        if (Array.isArray(parsed)) waypoints = parsed;
+      } catch {
+        waypoints = [];
+      }
+      return { ...r, waypoints };
+    });
+  const decisions = db
+    .prepare("SELECT key, domain, summary FROM cards WHERE status = 'active' AND category = 'decision' ORDER BY updated_at DESC, key ASC LIMIT 5")
+    .all();
 
   const domainCounts = {};
   for (const dom of Object.keys(meta.domains || {})) {
     domainCounts[dom] = 0;
   }
-  for (const r of data.rows) {
+  for (const r of rows) {
     domainCounts[r.domain] = r.cnt;
   }
 
-  const text = renderHandoffText({
+  const rendered = renderHandoffText({
     meta,
-    focus: data.focus,
+    focus,
     domainCounts,
-    activeCards: data.activeCards,
-    keyDecisions: data.decisions,
-    inboxCount: inboxFiles.length,
+    activeCards,
+    keyDecisions: decisions,
+    inboxCount,
     hasRestaurant: existsSync(paths.menuPath),
   });
-  writeFileSync(paths.handoffPath, text, 'utf8');
-  return { ok: true, path: paths.handoffPath, lines: text.trimEnd().split('\n').length };
+
+  return { focus, activeCards, ...rendered };
+}
+
+export function renderHandoff({ workspace }) {
+  const { paths, error } = getTargetPaths(workspace, { mustBeInitialized: true });
+  if (error) return error;
+  const meta = readProjectMeta(paths);
+  const inboxFiles = countInboxFiles(paths.inboxDir);
+  const snapshot = withDb(paths.dbPath, { readOnly: true }, (db) =>
+    computeHandoffSnapshot(paths, meta, inboxFiles.length, db),
+  );
+
+  writeFileSync(paths.handoffPath, snapshot.text, 'utf8');
+  const viewsWritten = renderDomainViews(paths, {
+    meta,
+    activeCards: snapshot.activeCards,
+    mode: snapshot.mode,
+  });
+  return {
+    ok: true,
+    path: paths.handoffPath,
+    lines: snapshot.lines,
+    chars: snapshot.chars,
+    mode: snapshot.mode,
+    views_written: viewsWritten,
+  };
 }
 
 // ---------- Read-Half API ----------
@@ -1745,7 +1885,7 @@ function executeSaveInTx(db, v, now) {
   return { ok: true, card: rowToCard(row, { includeBody: true, full: true }), superseded: v.supersedeList, warnings: v.warnings };
 }
 
-export function applyBatch({ workspace, cwd, focus, cards = [], archive = [] } = {}) {
+export function applyBatch({ workspace, cwd, focus, cards = [], archive = [], strict = false } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
 
@@ -1807,6 +1947,15 @@ export function applyBatch({ workspace, cwd, focus, cards = [], archive = [] } =
     validatedArchives.push({ key: k, expectedVersion: ev });
   }
 
+  const qualityFindings = evaluateBatchQuality(paths.workspace, validatedCards);
+  if (strict && qualityFindings.length > 0) {
+    return fail(
+      'QUALITY_GATE_FAILED',
+      `Batch rejected by 0-LLM quality gate (${qualityFindings.length} issue(s)). Fix and retry.`,
+      { findings: qualityFindings },
+    );
+  }
+
   const now = nowIso();
   const txResult = withDb(paths.dbPath, { readOnly: false }, (db) => {
     db.exec('BEGIN IMMEDIATE');
@@ -1863,7 +2012,19 @@ export function applyBatch({ workspace, cwd, focus, cards = [], archive = [] } =
   });
 
   if (txResult.ok) {
-    renderHandoff({ workspace: paths.workspace });
+    const handoff = renderHandoff({ workspace: paths.workspace });
+    return {
+      ...txResult,
+      quality_warnings: qualityFindings,
+      handoff: handoff.ok
+        ? {
+            mode: handoff.mode,
+            lines: handoff.lines,
+            chars: handoff.chars,
+            views_written: handoff.views_written,
+          }
+        : null,
+    };
   }
   return txResult;
 }
@@ -2347,6 +2508,101 @@ function collectRepoTextFiles(rootDir, maxFiles = AUDIT_MAX_FILES) {
   return out;
 }
 
+function waypointExistsAsPath(workspace, rawWaypoint) {
+  const norm = String(rawWaypoint || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/\/+$/, '');
+  if (!norm || path.isAbsolute(norm) || norm.startsWith('/')) return false;
+  const segments = norm.split('/');
+  if (segments.some((s) => s === '..' || s === '' || AUDIT_SKIP_DIRS.has(s))) return false;
+  const resolved = path.resolve(workspace, norm);
+  return isWithin(workspace, resolved) && existsSync(resolved);
+}
+
+function findMissingWaypoints(workspace, cardsWithWaypoints) {
+  if (!Array.isArray(cardsWithWaypoints) || cardsWithWaypoints.length === 0) {
+    return [];
+  }
+  const files = collectRepoTextFiles(workspace);
+  const repoBasenames = new Set();
+  const haystackParts = [];
+  for (const f of files) {
+    repoBasenames.add(path.basename(f).toLowerCase());
+    try {
+      const buf = readFileSync(f);
+      if (buf.includes(0)) continue; // skip binary
+      haystackParts.push(buf.toString('utf8').toLowerCase());
+    } catch {
+      // Ignore unreadable file.
+    }
+  }
+  const haystack = haystackParts.join('\n');
+  const warnings = [];
+  for (const c of cardsWithWaypoints) {
+    const missing = c.waypoints.filter((w) => {
+      const raw = String(w || '').trim();
+      if (!raw) return true;
+      if (waypointExistsAsPath(workspace, raw)) return false;
+      if (!raw.includes('/') && !raw.includes('\\') && raw.includes('.') && repoBasenames.has(raw.toLowerCase())) {
+        return false;
+      }
+      return !haystack.includes(raw.toLowerCase());
+    });
+    if (missing.length > 0) {
+      warnings.push({
+        key: c.key,
+        domain: c.domain,
+        missing_waypoints: missing,
+        note: 'Soft signal only — verify against live code before editing or archiving.',
+      });
+    }
+  }
+  return warnings;
+}
+
+function evaluateBatchQuality(workspace, validatedCards) {
+  const findings = [];
+  const withWaypoints = [];
+  for (const v of validatedCards) {
+    const cardShape = {
+      key: v.cleanKey,
+      title: v.cleanTitle,
+      summary: v.cleanSummary,
+      body: v.cleanBody,
+      recheck: v.cleanRecheck,
+    };
+    for (const f of lintCardForPromotion(cardShape)) {
+      if (WRITE_GATE_LINT_CODES.has(f.code)) {
+        findings.push({
+          key: f.key,
+          field: f.field,
+          code: f.code,
+          message: f.label,
+          match: f.match,
+        });
+      }
+    }
+    if (Array.isArray(v.waypoints) && v.waypoints.length > 0) {
+      withWaypoints.push({ key: v.cleanKey, domain: v.cleanDomain, waypoints: v.waypoints });
+    }
+  }
+
+  for (const w of findMissingWaypoints(workspace, withWaypoints)) {
+    for (const wp of w.missing_waypoints) {
+      findings.push({
+        key: w.key,
+        field: 'waypoints',
+        code: 'MISSING_WAYPOINT',
+        message: 'Waypoint not found as a repo path, filename, or source symbol.',
+        match: wp,
+      });
+    }
+  }
+  return findings;
+}
+
 export function auditWorkspace({ workspace, cwd, staleDays = AUDIT_DEFAULT_STALE_DAYS } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
@@ -2354,13 +2610,16 @@ export function auditWorkspace({ workspace, cwd, staleDays = AUDIT_DEFAULT_STALE
   const daysNum = Number(staleDays);
   const thresholdDays = Number.isFinite(daysNum) && daysNum >= 0 ? daysNum : AUDIT_DEFAULT_STALE_DAYS;
   const cutoffMs = Date.now() - thresholdDays * 86400 * 1000;
+  const meta = readProjectMeta(paths);
+  const inboxFiles = countInboxFiles(paths.inboxDir);
 
   const data = withDb(paths.dbPath, { readOnly: true }, (db) => {
     const active = db
       .prepare("SELECT * FROM cards WHERE status = 'active' AND category != 'focus' ORDER BY domain ASC, key ASC")
       .all()
       .map((r) => rowToCard(r));
-    return { active };
+    const snapshot = computeHandoffSnapshot(paths, meta, inboxFiles.length, db);
+    return { active, snapshot };
   });
 
   const activeNonFocus = data.active.length;
@@ -2384,36 +2643,37 @@ export function auditWorkspace({ workspace, cwd, staleDays = AUDIT_DEFAULT_STALE
     })
     .map((c) => ({ key: c.key, domain: c.domain, updated_at: c.updated_at, recheck: c.recheck }));
 
-  // Soft waypoint drift scan (0 LLM, skips oversized/binary files, never marks cards dead).
-  const cardsWithWaypoints = data.active.filter((c) => Array.isArray(c.waypoints) && c.waypoints.length > 0);
-  const softWaypointWarnings = [];
-  if (cardsWithWaypoints.length > 0) {
-    const files = collectRepoTextFiles(paths.workspace);
-    const haystackParts = [];
-    for (const f of files) {
-      try {
-        const buf = readFileSync(f);
-        if (buf.includes(0)) continue; // skip binary
-        haystackParts.push(buf.toString('utf8').toLowerCase());
-      } catch {
-        // Ignore unreadable file.
-      }
-    }
-    const haystack = haystackParts.join('\n');
-    for (const c of cardsWithWaypoints) {
-      const missing = c.waypoints.filter((w) => !haystack.includes(String(w).toLowerCase()));
-      if (missing.length > 0) {
-        softWaypointWarnings.push({
-          key: c.key,
-          domain: c.domain,
-          missing_waypoints: missing,
-          note: 'Soft signal only — verify against live code before editing or archiving.',
-        });
-      }
+  const focusRow = data.snapshot.focus;
+  let staleFocus = null;
+  if (focusRow) {
+    const ts = Date.parse(focusRow.updated_at || focusRow.created_at || '');
+    if (Number.isFinite(ts) && ts <= cutoffMs) {
+      staleFocus = { key: 'current', updated_at: focusRow.updated_at, summary: focusRow.summary };
     }
   }
 
-  const lines = [`Audit: active=${activeNonFocus} | unpromoted=${unpromoted.length} | stale_hypotheses=${staleHypotheses.length} | waypoint_warnings=${softWaypointWarnings.length}`];
+  const overInlineBudget = data.snapshot.mode === 'index' || data.snapshot.mode === 'folded';
+  const heaviestCards = overInlineBudget
+    ? [...data.snapshot.activeCards]
+        .map((c) => ({ key: c.key, domain: c.domain, body_chars: String(c.body || '').length }))
+        .sort((a, b) => b.body_chars - a.body_chars || a.key.localeCompare(b.key))
+        .slice(0, 3)
+    : [];
+  const handoffInfo = {
+    mode: data.snapshot.mode,
+    lines: data.snapshot.lines,
+    chars: data.snapshot.chars,
+    over_inline_budget: overInlineBudget,
+    heaviest_cards: heaviestCards,
+  };
+
+  // Soft waypoint drift scan (0 LLM, skips oversized/binary files, never marks cards dead).
+  const cardsWithWaypoints = data.active.filter((c) => Array.isArray(c.waypoints) && c.waypoints.length > 0);
+  const softWaypointWarnings = findMissingWaypoints(paths.workspace, cardsWithWaypoints);
+
+  const lines = [
+    `Audit: active=${activeNonFocus} | handoff=${handoffInfo.mode}(${handoffInfo.lines}L/${handoffInfo.chars}B) | unpromoted=${unpromoted.length} | stale_hypotheses=${staleHypotheses.length} | stale_focus=${staleFocus ? 1 : 0} | waypoint_warnings=${softWaypointWarnings.length}`,
+  ];
   if (hygieneOverLimit) {
     lines.push(`- Hygiene: ${activeNonFocus} active cards exceeds threshold ${MAP_HYGIENE_THRESHOLD}.`);
   }
@@ -2423,12 +2683,26 @@ export function auditWorkspace({ workspace, cwd, staleDays = AUDIT_DEFAULT_STALE
   if (staleHypotheses.length > 0) {
     lines.push(`- Stale hypotheses (> ${thresholdDays}d): ${staleHypotheses.map((h) => h.key).join(', ')}`);
   }
+  if (staleFocus) {
+    lines.push(`- Stale focus (> ${thresholdDays}d): ${safeTruncate(staleFocus.summary, 90)}`);
+  }
+  if (handoffInfo.over_inline_budget) {
+    lines.push(
+      `- Handoff overflow (${handoffInfo.mode}): heaviest cards = ${handoffInfo.heaviest_cards.map((c) => `${c.key}(${c.body_chars}B)`).join(', ')}`,
+    );
+  }
   if (softWaypointWarnings.length > 0) {
     for (const w of softWaypointWarnings) {
       lines.push(`- Waypoint drift (soft): ${w.key} missing [${w.missing_waypoints.join(', ')}] — verify against live code.`);
     }
   }
-  if (!hygieneOverLimit && unpromoted.length === 0 && staleHypotheses.length === 0 && softWaypointWarnings.length === 0) {
+  if (
+    !hygieneOverLimit &&
+    unpromoted.length === 0 &&
+    staleHypotheses.length === 0 &&
+    !staleFocus &&
+    softWaypointWarnings.length === 0
+  ) {
     lines.push('- Clean: no hygiene, promotion, hypothesis, or waypoint warnings.');
   }
 
@@ -2439,24 +2713,270 @@ export function auditWorkspace({ workspace, cwd, staleDays = AUDIT_DEFAULT_STALE
     hygiene_over_limit: hygieneOverLimit,
     unpromoted,
     stale_hypotheses: staleHypotheses,
+    stale_focus: staleFocus,
+    handoff: handoffInfo,
     soft_waypoint_warnings: softWaypointWarnings,
     formatted: lines.join('\n'),
   };
 }
 
+function collectPrepSkeleton(rootDir) {
+  const out = [];
+  let topEntries = [];
+  try {
+    topEntries = readdirSync(rootDir, { withFileTypes: true }).filter((e) => !AUDIT_SKIP_DIRS.has(e.name));
+  } catch {
+    return out;
+  }
+  topEntries.sort((a, b) => {
+    const da = a.isDirectory() ? 0 : 1;
+    const db = b.isDirectory() ? 0 : 1;
+    if (da !== db) return da - db;
+    return a.name.localeCompare(b.name);
+  });
+  for (const e of topEntries.slice(0, 25)) {
+    if (e.isDirectory()) {
+      let children = [];
+      try {
+        children = readdirSync(path.join(rootDir, e.name), { withFileTypes: true })
+          .filter((c) => !AUDIT_SKIP_DIRS.has(c.name))
+          .sort((a, b) => {
+            const da = a.isDirectory() ? 0 : 1;
+            const db = b.isDirectory() ? 0 : 1;
+            if (da !== db) return da - db;
+            return a.name.localeCompare(b.name);
+          });
+      } catch {
+        children = [];
+      }
+      const shown = children.slice(0, 6).map((c) => (c.isDirectory() ? `${c.name}/` : c.name));
+      if (children.length > 6) shown.push(`+${children.length - 6}`);
+      out.push({ name: `${e.name}/`, type: 'dir', children: shown });
+    } else {
+      out.push({ name: e.name, type: 'file', children: [] });
+    }
+  }
+  return out;
+}
+
+function collectPrepManifests(rootDir) {
+  const found = [];
+  const pkgPath = path.join(rootDir, 'package.json');
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+      const scripts = pkg.scripts && typeof pkg.scripts === 'object' ? Object.keys(pkg.scripts).slice(0, 8) : [];
+      const entries = [];
+      if (typeof pkg.main === 'string') entries.push(`main=${pkg.main}`);
+      if (typeof pkg.bin === 'string') entries.push(`bin=${pkg.bin}`);
+      else if (pkg.bin && typeof pkg.bin === 'object') entries.push(`bin=${Object.keys(pkg.bin).slice(0, 4).join(',')}`);
+      if (pkg.exports && typeof pkg.exports === 'object') entries.push(`exports=${Object.keys(pkg.exports).slice(0, 4).join(',')}`);
+      found.push({
+        file: 'package.json',
+        name: typeof pkg.name === 'string' ? pkg.name : null,
+        scripts,
+        entries,
+      });
+    } catch {
+      found.push({ file: 'package.json', name: null, scripts: [], entries: [] });
+    }
+  }
+  for (const name of ['pyproject.toml', 'Cargo.toml', 'go.mod', 'Makefile', 'tsconfig.json']) {
+    if (existsSync(path.join(rootDir, name))) {
+      found.push({ file: name, name: null, scripts: [], entries: [] });
+    }
+  }
+  return found;
+}
+
+function collectPrepDocs(rootDir) {
+  const docs = [];
+  try {
+    for (const e of readdirSync(rootDir, { withFileTypes: true })) {
+      if (!e.isFile()) continue;
+      if (/^(?:README(?:[._-][A-Za-z0-9-]+)?\.md|AGENTS\.md|CLAUDE\.md|ARCHITECTURE\.md|CONTRIBUTING\.md)$/i.test(e.name)) {
+        docs.push(e.name);
+      }
+    }
+  } catch {
+    // Ignore unreadable root.
+  }
+  const docsDir = path.join(rootDir, 'docs');
+  if (existsSync(docsDir)) {
+    try {
+      const sub = readdirSync(docsDir, { withFileTypes: true })
+        .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.md'))
+        .map((e) => `docs/${e.name}`)
+        .sort()
+        .slice(0, 10);
+      docs.push(...sub);
+    } catch {
+      // Ignore unreadable docs dir.
+    }
+  }
+  return docs.sort();
+}
+
+function collectPrepGit(rootDir) {
+  if (!existsSync(path.join(rootDir, '.git'))) {
+    return { git_available: false, hotspots: [], recent_fixes: [] };
+  }
+  try {
+    const filesRes = spawnSync('git', ['log', '-n', '100', '--name-only', '--pretty=format:'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (filesRes.error || filesRes.status !== 0) {
+      return { git_available: false, hotspots: [], recent_fixes: [] };
+    }
+    const counts = new Map();
+    for (const raw of String(filesRes.stdout || '').split(/\r?\n/)) {
+      const rel = raw.trim().replace(/\\/g, '/');
+      if (!rel) continue;
+      const parts = rel.split('/');
+      if (parts.some((p) => AUDIT_SKIP_DIRS.has(p))) continue;
+      if (PREP_LOCKFILES.has(parts[parts.length - 1])) continue;
+      counts.set(rel, (counts.get(rel) || 0) + 1);
+    }
+    const hotspots = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 8)
+      .map(([file, commits]) => ({ file, commits }));
+
+    const fixesRes = spawnSync('git', ['log', '-n', '100', '--oneline', '--grep=fix\\|revert', '-i'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const recentFixes =
+      !fixesRes.error && fixesRes.status === 0
+        ? String(fixesRes.stdout || '')
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .slice(0, 6)
+        : [];
+    return { git_available: true, hotspots, recent_fixes: recentFixes };
+  } catch {
+    return { git_available: false, hotspots: [], recent_fixes: [] };
+  }
+}
+
+export function prepWorkspace({ workspace, cwd } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: false });
+  if (error) return error;
+  const rootDir = paths.workspace;
+  if (!existsSync(rootDir)) {
+    return fail('NOT_FOUND', `Workspace directory not found: ${rootDir}`);
+  }
+
+  const skeleton = collectPrepSkeleton(rootDir);
+  const manifests = collectPrepManifests(rootDir);
+  const docs = collectPrepDocs(rootDir);
+  const git = collectPrepGit(rootDir);
+
+  let activeCards = 0;
+  if (paths.hasPrivate) {
+    try {
+      activeCards = withDb(paths.dbPath, { readOnly: true }, (db) => {
+        const row = db.prepare("SELECT COUNT(*) AS cnt FROM cards WHERE status = 'active' AND category != 'focus'").get();
+        return row ? row.cnt : 0;
+      });
+    } catch {
+      activeCards = 0;
+    }
+  }
+  const lavatory = {
+    initialized: paths.hasPrivate,
+    has_public_menu: paths.hasPublic,
+    active_cards: activeCards,
+  };
+
+  const lines = [];
+  lines.push(`# Repo Prep: ${path.basename(rootDir)}`);
+  lines.push(`Lavatory: initialized=${lavatory.initialized} | active_cards=${lavatory.active_cards} | public_menu=${lavatory.has_public_menu}`);
+
+  if (manifests.length > 0) {
+    lines.push('');
+    lines.push('## Manifests');
+    for (const m of manifests) {
+      const parts = [m.file];
+      if (m.name) parts.push(`name=${m.name}`);
+      if (m.scripts.length > 0) parts.push(`scripts=[${m.scripts.join(',')}]`);
+      if (m.entries.length > 0) parts.push(m.entries.join(' '));
+      lines.push(`- ${parts.join(' | ')}`);
+    }
+  }
+
+  if (docs.length > 0) {
+    lines.push('');
+    lines.push(`## Docs (${docs.length})`);
+    lines.push(docs.join(', '));
+  }
+
+  if (skeleton.length > 0) {
+    lines.push('');
+    lines.push('## Skeleton');
+    for (const s of skeleton) {
+      lines.push(s.children.length > 0 ? `- ${s.name} ${s.children.join(', ')}` : `- ${s.name}`);
+    }
+  }
+
+  if (git.git_available) {
+    if (git.hotspots.length > 0) {
+      lines.push('');
+      lines.push('## Git Hotspots (last 100 commits)');
+      for (const h of git.hotspots) {
+        lines.push(`- ${h.file} (${h.commits})`);
+      }
+    }
+    if (git.recent_fixes.length > 0) {
+      lines.push('');
+      lines.push('## Recent Fix/Revert Subjects');
+      for (const subj of git.recent_fixes) {
+        lines.push(`- ${safeTruncate(subj, 100)}`);
+      }
+    }
+  } else {
+    lines.push('');
+    lines.push('Git: unavailable (no .git or git failed)');
+  }
+
+  let formatted = lines.join('\n');
+  if (formatted.length > PREP_MAX_CHARS) {
+    formatted = `${formatted.slice(0, PREP_MAX_CHARS - 20).trimEnd()}\n… [truncated]`;
+  }
+
+  return {
+    ok: true,
+    workspace: rootDir,
+    lavatory,
+    skeleton,
+    manifests,
+    docs,
+    git_available: git.git_available,
+    hotspots: git.hotspots,
+    recent_fixes: git.recent_fixes,
+    formatted,
+  };
+}
+
 const ONBOARD_PROMPT = [
   'Onboard this repository into Agent Lavatory in ONE atomic write call:',
-  '1. Inspect README, top-level structure, and key entry modules (do not read .lavatory/.internal/).',
+  '1. Run `node .lavatory/tools/lav.mjs prep` (0-LLM skeleton, manifests & git hotspots) and inspect key entry modules (do not read .lavatory/.internal/).',
   '2. Distill only durable, code-decoupled understanding (no line numbers, no absolute paths, no secrets):',
   '   - 1 global concept ("what this project is")',
   '   - 2-5 domain concepts or key decisions ("what each part is" and "why A over B")',
   '   - any verified mechanism watchouts (epistemic="negative", with a 1-step recheck procedure)',
   '   - 1 current focus summary + next steps',
-  '3. Write ALL cards and focus together via ONE call:',
-  '   node .lavatory/tools/lav.mjs apply --stdin <<\'EOF\'',
+  '3. Write ALL cards and focus together via ONE strict-gated call:',
+  '   node .lavatory/tools/lav.mjs apply --stdin --strict <<\'EOF\'',
   '   {"cards":[{"key":"project-identity","category":"concept","domain":"global","title":"...","summary":"<=120 chars","body":"...","waypoints":["..."]}],"focus":{"summary":"...","nextSteps":["..."]}}',
   '   EOF',
-  '   (On Windows PowerShell, write the JSON to a temp file and pass: --file <path>)',
+  '   (On Windows PowerShell, write the JSON to a temp file and pass: --file <path> --strict)',
   '4. Verify with: node .lavatory/tools/lav.mjs audit',
 ].join('\n');
 
@@ -2513,8 +3033,9 @@ const WRITE_HELP = [
   '',
   'Usage:',
   '  lav init [--project <id>] [--summary <text>] [--domain <name:desc> ...] [--force] [--json]',
-  '  lav apply (--stdin | --file <path>) [--json]    Atomic 1-call batch (focus + cards + archive)',
-  '  lav audit [--stale-days <n>] [--json]           0-LLM hygiene, unpromoted & soft waypoint check',
+  '  lav prep [--json]                               0-LLM repo skeleton, manifests & git hotspots',
+  '  lav apply (--stdin | --file <path>) [--strict] [--json]  Atomic 1-call batch (focus + cards + archive)',
+  '  lav audit [--stale-days <n>] [--json]           0-LLM hygiene, unpromoted, focus, handoff & waypoint check',
   '  lav onboard-prompt                              Print 1-shot cold-start onboarding prompt',
   '  lav focus --summary <text> [--body <t> | --body-file <p> | --stdin] [--next <t> ...] [--json]',
   '  lav save --key <k> --category <concept|decision|note|focus> --title <t> --summary <s>',
@@ -2596,7 +3117,7 @@ function printResult(res, { json = false, text = null } = {}) {
     process.stderr.write(`${res.code}: ${res.message}\n`);
     if (Array.isArray(res.findings)) {
       for (const f of res.findings) {
-        process.stderr.write(`  - [${f.key}.${f.field}] ${f.code}: ${f.match}\n`);
+        process.stderr.write(`  - [${f.key}.${f.field}] ${f.code}: ${f.match || f.message}\n`);
       }
     }
   } else if (typeof text === 'string') {
@@ -2728,11 +3249,19 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
           focus: payload.focus,
           cards: payload.cards ?? [],
           archive: payload.archive ?? [],
+          strict: flags.strict === true,
         });
+        const handoffTag = res.handoff ? `, handoff=${res.handoff.mode}` : '';
+        const warnTag = res.quality_warnings?.length ? ` (warnings=${res.quality_warnings.length})` : '';
         const txt = res.ok
-          ? `Applied batch: saved=${res.saved.length}, archived=${res.archived.length}, superseded=${res.superseded.length}, focus=${res.focus ? `v${res.focus.version}` : 'unchanged'}`
+          ? `Applied batch: saved=${res.saved.length}, archived=${res.archived.length}, superseded=${res.superseded.length}, focus=${res.focus ? `v${res.focus.version}` : 'unchanged'}${handoffTag}${warnTag}`
           : null;
         printResult(res, { json, text: txt });
+        return res.ok ? 0 : 1;
+      }
+      case 'prep': {
+        res = prepWorkspace({ workspace: workspace || process.cwd() });
+        printResult(res, { json, text: res.formatted });
         return res.ok ? 0 : 1;
       }
       case 'menu': {
