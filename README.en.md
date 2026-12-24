@@ -28,7 +28,7 @@ node .lavatory/tools/lav.mjs read --all
 
 ## Features & Two-Half Split
 
-> *"The one making the mess may later clean it up, but never in the same breath."*
+> **Read lightly while coding; write back only when wrapping up—splitting reads from maintenance keeps everyday work fast.**
 
 **Honest cost ledger**: In default CLI mode, MCP schema tax = 0 and background LLM cost = 0, but rules (`217B`), `HANDOFF.md`, and on-demand writes still carry small context costs—and stale cards can mislead agents. No large-sample A/B benchmark is claimed yet; test it on a real repo.
 
