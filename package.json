@@ -1,6 +1,6 @@
 {
   "name": "agent-lavatory",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Stop your coding agent from scattering PLAN.md/TODO.md everywhere — zero-tax project read funnel, sunk single-file .lavatory, and pure-static .restaurant.",
   "license": "MIT",
   "keywords": [
@@ -27,7 +27,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=22.13",
+    "node": ">=24.15.0",
     "dsh": ">=0.1.5"
   },
   "bin": {
@@ -51,7 +51,7 @@
     },
     "compatibility": {
       "dsh": ">=0.1.5",
-      "node": ">=22.13",
+      "node": ">=24.15.0",
       "profiles": [
         "web",
         "desktop",
@@ -61,11 +61,17 @@
   },
   "files": [
     "README.md",
+    "README.en.md",
     ".claude-plugin",
     ".agents",
     "plugin",
     "src",
+    "!src/cli/passive-replay.mjs",
+    "!bench",
+    "!test",
+    "!.lavatory",
     "docs",
+    "!assets/hero.jpg",
     ".restaurant"
   ],
   "scripts": {

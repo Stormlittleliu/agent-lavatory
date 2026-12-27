@@ -1,61 +1,63 @@
 **简体中文** | [English](README.en.md)
 
-# 你的 Agent 又在项目仓库里到处拉屎了？
+# 你的 Agent 又在项目仓库里到处拉 shit.md 了？
 
-[![DSH Market](https://raw.githubusercontent.com/2BingLing/dsh-market/master/assets/readme/badge-listed-zh.svg)](https://dsh.market/?q=Stormlittleliu%2Fagent-lavatory)
-[![npm](https://img.shields.io/npm/v/agent-lavatory?style=flat-square&color=cb3837)](https://www.npmjs.com/package/agent-lavatory)
-[![Node](https://img.shields.io/badge/node-%3E%3D22.13-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
-[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](https://github.com/Stormlittleliu/agent-lavatory/blob/main/LICENSE)
+把项目决策与交接笔记放进 Git 忽略的 `.lavatory/`（入口 `HANDOFF.md`），别再让临时文档铺满仓库根目录。
 
-![Agent Lavatory](assets/hero.jpg)
+**先说边界：** 写入是**显式的**（`init` 不自动抓取）；可选钩子仅软提醒部分写文件工具，不阻断，不覆盖 shell 重定向；CLI 不调额外模型。
 
-修个 bug，它顺手留下 `PLAN.md`、`TODO.md`；第二天上下文压缩，又把旧文档重读一遍、把踩过的坑再踩一遍。
-
-**Agent Lavatory v0.3.1** 给 Agent 修了个私有「公共厕所」(`.lavatory/`) 与公开菜单 (`.restaurant/`)：只留两个解耦事实——**「项目是什么」** 与 **「各部分是什么」**。零后台模型，零核心外部依赖。先看样板？打开 [`.restaurant/MENU.md`](.restaurant/MENU.md)。
-
-## 快速开始
-
-需要 **Node.js >= 22.13**（内置 `node:sqlite`，核心引擎零外部依赖、无需额外配置）。
-
-```sh
-dsh plugin --profile web add agent-lavatory
-dsh plugin --profile desktop add agent-lavatory
-npx -y -p agent-lavatory lavatory init
-node .lavatory/tools/lav.mjs read --all
-```
-
-`.lavatory/` 自动写入 `.gitignore`；`tools/lav.mjs` 仅 `248B`（4 行薄垫片），引擎隔离在 `.internal/`。
-
-## 功能与两半场设计
-
-> **干活时轻装读记忆，收尾时再按需写记录——读写拆成两半场，日常改码不背维护负担。**
-
-**真实账本**：纯 CLI 下 MCP 税与后台模型为 0，规则（`234B`）、`HANDOFF.md` 与维护写入仍有小额开销；卡片腐烂会误导 Agent。尚无大样本基准，建议实仓试用。
-
-| 维度 | 前半场：低税读取与卫生 | 后半场：按需维护 |
-| :--- | :--- | :--- |
-| **开销** | MCP 税 0（规则与快照按需小额） | 仅维护时触发 |
-| **能力** | 自适应 `HANDOFF.md`（大仓生成 `views/<domain>.md`）、`read --all --exclude-domain`、`map`/`search`/`menu`、`.md` 软提醒（`exit 0`）、可选只读 MCP | `prep`、原子 `apply --stdin [--strict]`、`audit`、`onboard-prompt`、`focus`/`save`/`patch`/`archive`、`promote` |
-| **入口** | `lav --help`（仅读） | `lav help write`（写） |
-
-## 示例与宿主配置
-
-复制下面这段发给任意 Agent（无需 MCP）：
+## 使用前后（示意）
 
 ```text
-先读 .lavatory/HANDOFF.md（小项目已内联正文，读完即止）。
-按域跳过无关内容：node .lavatory/tools/lav.mjs read --all --exclude-domain <d1,d2>
-不要读 .lavatory/.internal/，也不要在仓库根目录散落 PLAN.md / TODO.md。
-日常改代码无需更新记忆；仅在决策或交接焦点变化时用 apply --stdin 原子写入。
+Before (根目录散落)         After (干净仓库 + 私有记忆)
+|- PLAN.md  TODO.md        |- src/  migrations/  docs/
+|- shit.md  HANDOFF_v2.md  `- .lavatory/       (Git 忽略)
+`- src/  migrations/          |- HANDOFF.md    (新 Agent 先读)
+                              |- tools/lav.mjs (项目垫片)
+                              `- .internal/    (SQLite，勿读)
 ```
 
-老仓库冷启动：`node .lavatory/tools/lav.mjs onboard-prompt`（先 `prep`，再 `apply --stdin --strict`）。
+## 真实决策示例与新 Agent 提问
 
-- **4 宿主差异**：Antigravity 全通；Claude Code 支持 Skill/Hook(`Write`)/只读 MCP（规则自挂 `CLAUDE.md`）；Codex `0.167.0` 已移除插件 Hook；DSH 原生双插件在 Phase 2。详见 [宿主接入](docs/hosts.md)。
-- **平滑降级（非无损）与边界**：无 Shell 且超出内联阈值时读不到 SQLite 正文；`.md` Hook 为事中软提醒（不拦重定向写文件）；**别用场景**：Node < 22.13、短命脚本、多 Agent 同目录并发写焦点。
+- **已存决策（`test-db-migration`）：** 测试库启动重建，直接改表会丢；修复写进 `migrations/`，重启后确认变更保留（需人工确认）。
+- **新 Agent 读 `.lavatory/HANDOFF.md` 即答：** 手改表为何消失（启动重建）· 修哪（`migrations/`）· 怎么验（重启后确认迁移变更保留）。
 
-> v0.2.x 会话采集与 `history_*` 保留在标签 `0.2.1`。
+## 本地 0.4.0 安装（未发布）
+
+仅本地预发布（**未上 npm**，勿用 `npx`）。需 **Node.js >= 24.15.0** 且内置 **SQLite FTS5**（缺 FTS5 则 `init` 拒绝）。CLI 为 `lavatory`，垫片为 `node .lavatory/tools/lav.mjs`。
+
+已有产物 `.tgz` 直接在产物目录安装（无需打包）；从源码则先 `cd` 源码打包再全局安装。逐行执行（Windows PowerShell 5.1 不支持 `&&`）；演示需源码仓库。
+
+```sh
+# 1. 源码先打包再安装（已有 .tgz 跳过前两行，在产物目录安装）：
+cd /path/to/agent-lavatory
+npm pack --ignore-scripts
+npm install -g ./agent-lavatory-0.4.0.tgz
+lavatory --version
+
+# 2. 确认 0.4.0 后切入目标项目，先核对目录再 init：
+cd /path/to/your-project
+pwd
+lavatory init
+lavatory doctor --json
+
+# 3. 显式写入；新会话先读 .lavatory/HANDOFF.md：
+lavatory save --key test-db-migration --category decision --title "测试库重建走迁移" --summary "测试库启动重建，改表会丢；修在 migrations/" --body "验证：写迁移进 migrations/，重启后确认变更保留。" --expected-version 0
+lavatory read --all
+```
+
+## 可复制助手提示（备份、安装与验证）
+
+```text
+安装/升级前停写并把已有 .lavatory/ 备到仓库外；逐行执行（Windows PowerShell 5.1 勿用 &&）。
+产物 .tgz：在产物目录直接 npm install -g ./agent-lavatory-0.4.0.tgz（无需打包）。
+从源码：先 cd 源码目录，运行 npm pack --ignore-scripts，再 npm install -g ./agent-lavatory-0.4.0.tgz。
+运行 lavatory --version 确认 0.4.0，再 cd 目标项目、先 pwd 核对目录，执行 lavatory init 和 lavatory doctor --json（查全部字段，勿只看 ok:true）。
+后续先读 .lavatory/HANDOFF.md，按需 lavatory read --all（或 node .lavatory/tools/lav.mjs read --all）；勿读 .internal/，勿散落 PLAN.md/TODO.md，仅决策变化时写入。
+```
+
+- 详见 [演示](docs/demo.md)（需源码）、[宿主接入](docs/hosts.md) 与 [DSH 接入](docs/dsh.md)（MCP 默认 `readonly`，DSH 仅可选，卸载留数据）；v0.2.x 见标签 `0.2.1`。
 
 ---
 
-[公开菜单](.restaurant/MENU.md) · [架构与降级](docs/architecture.md) · [参考文档](docs/reference.md) · [Restaurant 规范](docs/restaurant.md) · [宿主接入](docs/hosts.md) · [更新日志](docs/CHANGELOG.md) · [贡献](docs/CONTRIBUTING.md) · [隐私](docs/PRIVACY.md) · [安全](docs/SECURITY.md)
+[菜单](.restaurant/MENU.md) · [演示](docs/demo.md) · [宿主](docs/hosts.md) · [DSH](docs/dsh.md) · [架构](docs/architecture.md) · [参考](docs/reference.md) · [Restaurant](docs/restaurant.md) · [日志](docs/CHANGELOG.md) · [贡献](docs/CONTRIBUTING.md) · [隐私](docs/PRIVACY.md) · [安全](docs/SECURITY.md)

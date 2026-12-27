@@ -1,77 +1,56 @@
-# 架构与认知门禁模型
+# 架构与产品边界
 
-Agent Lavatory v0.3 是一个极简的**项目伴生认知门禁与仓库卫生层**。它只服务于两个与代码解耦的持久事实：
+Agent Lavatory `0.4.0`（预发布准备，版本以 `package.json` 为准；尚未发布到 npm）是一个可选的本地离线项目记忆与仓库卫生工具：把项目事实保存在本机私有库，再通过只读视图、本地已安装 CLI/薄垫片或默认只读的可选本地 MCP 提供给 Agent。它不替代源码和正式文档，也不承诺上线、支持计划、性能或收益提升；记忆过期或写错时可能误导 Agent，最终事实以源码与测试为准。
 
-- **这个项目是什么**（`project_summary` + 全局 `concept` / `decision`）
-- **各部分是什么**（`domains` + 各域 `concept` / `decision` / 机制级 `note`）
+## 1. 产品模块
 
-## 1. 五环链路
+| 模块 | 代码位置 | 职责与边界 |
+| :--- | :--- | :--- |
+| **核心** | `src/core/lav-engine.mjs`、`src/cli/cli.mjs` | 单文件、零外部依赖、可独立下沉的引擎（`ENGINE_VERSION='0.4.0'`，`SCHEMA_VERSION=3` 保持不变）；要求 Node.js >= 24.15.0，使用内置 `node:sqlite` 且须含 FTS5；本地离线 CLI 只是薄入口 |
+| **项目私有数据与只读投影** | `<project>/.lavatory/` | 私有 SQLite、下沉薄垫片/引擎、`inbox/`；`HANDOFF.md` 与 `views/*.md` 是从私有数据派生的只读投影，可重建，不是事实源 |
+| **正式文档与公开层** | 仓库根正式文档、`<project>/.restaurant/` | 正式文档留在项目仓库，由项目维护；`.restaurant/` 只由显式 `lavatory promote --apply` 单向生成公开静态内容，不自动生成、不反向写回私有库 |
+| **接入** | `src/mcp/launcher.mjs`、`src/mcp/server.mjs` | 可选只读优先 MCP 接入；裸启动默认 `readonly`（只暴露 3 个读工具），显式 `--mode full` 或 `LAVATORY_MODE=full` 才注册写工具；launcher 将 CLI 子命令（含 `prep`、`doctor`、`rebuild`）和未知首个位置命令转交 CLI |
+| **宿主层** | `src/hosts/*`、`src/hooks/md-nudge.mjs`、`plugin/*`，以及宿主观察辅助模块 `src/core/passive*.mjs` | 可选软提醒/规则与宿主适配；软提醒 exit 0 不阻断写入；DSH 插件默认不观察，只有显式 `shadow: true` 且 workspace 为绝对路径时才启用本地观察，且只统计不注入上下文、不改工具结果 |
+| **开发实验** | `bench/**`、`test/**`、`src/cli/passive-replay.mjs` | 评估、回放与测试工具，不随 npm 包发布；实验报告不构成产品收益承诺 |
+
+依赖方向保持单向：
 
 ```text
-低成本接入 → 知情 Agent → 意图先行核验源码 → 三级读取漏斗 → 五阶平滑降级
+核心引擎 (src/core/lav-engine.mjs，仅依赖 node: 内置模块；ENGINE_VERSION='0.4.0'，SCHEMA_VERSION=3)
+  ↑
+  ├─ CLI (src/cli/cli.mjs) / 项目内下沉引擎 (.lavatory/.internal/lav-engine.mjs) 与薄垫片 (.lavatory/tools/lav.mjs)
+  ├─ launcher → CLI 或 MCP server (src/mcp/server.mjs)
+  ├─ 可选宿主观察/软提醒 (src/hosts/*, src/core/passive*.mjs, src/hooks/*)
+  └─ 开发实验/回放/测试 (bench/*, test/*, src/cli/passive-replay.mjs)
+
+核心不得反向依赖 MCP、宿主插件、bench、test 或 node_modules。
+.restaurant/ 只能由私有库单向显式 promote 生成；不提供云同步或并发多机同步承诺。
 ```
 
-1. **低成本接入**：`lavatory init` 下沉 4 行自解释薄垫片 `.lavatory/tools/lav.mjs`（`248B`，`<= 250B`），并将完整零依赖引擎隔离在 `.lavatory/.internal/lav-engine.mjs`（元数据入库 `lavatory.sqlite` 的 `project_meta` 表，不留 `project.json`）；静态仓库仅需 `.restaurant/MENU.md`。
-2. **知情 Agent**：先看 1 屏 `HANDOFF.md` 或 `map`，明确项目边界和已有决策再动手。
-3. **意图先行核验源码**：记忆提供「意图与约束」，不镜像代码细节；改代码前仍以源码为最终事实源。
-4. **三级读取漏斗**：逐层收敛上下文，杜绝一次性把所有笔记灌进窗口。
-5. **五阶平滑降级**：任何能力缺失或信息过期都有明确的保底出口，不中断主任务（非「无损」：无 Shell 且超出微型库内联阈值时读不到 SQLite 正文）。
+## 2. 关键约束
 
-## 2. 二维记忆模型（4 类 × Domains）
+- **无自动会话采集、无旧正文历史与无自动注入**：`0.4.0` 不包含 R1 自动会话采集 hooks、`history_*` 取证库或旧正文历史快照；更新卡片会覆盖当前正文，版本号仅用于乐观并发控制而非历史回放。工具不自动向模型注入提示或上下文：宿主层完全可选，DSH 默认不注册观察监听，显式 `shadow: true` 时仅本地统计且不注入上下文、不改工具结果，预取默认关闭。
+- **显式离线本地安装 CLI**：日常通过本地已安装的 `lavatory` CLI、项目内薄垫片 `node .lavatory/tools/lav.mjs` 或本地启动的可选 MCP 使用（不依赖 `npx` 远端拉取）；已安装后完全离线运行，不调用额外模型。
+- **无授权不改项目规则**：`init` 只在项目内创建/更新 `.lavatory/` 与 `.gitignore` 条目；不会改写用户 `AGENTS.md`、`README.md`、正式文档，也不会自动创建 `.restaurant/`。
+- **Git 私有边界与拒绝风险**：`init` 会检查 `.lavatory/` 是否被 Git 忽略；若检测到私有文件已被 Git 跟踪、`.gitignore` 存在明确否定规则（例如重新纳入 `.lavatory/` 的规则），或忽略规则写入失败，则返回 `ok:false`、`code:GIT_PRIVACY_UNSAFE`，且不创建私有文件、不修改旧库。`.gitignore` 只防误提交，不是访问控制或加密；手动强制添加或提交私有文件仍会泄露，本工具不承诺云同步或并发多机同步。
+- **引擎降级保护（`ENGINE_DOWNGRADE_BLOCKED`）**：若项目内已下沉的 `.lavatory/.internal/lav-engine.mjs` 版本高于当前运行的 CLI 引擎版本，`init` 返回 `ok:false`、`code:ENGINE_DOWNGRADE_BLOCKED`，拒绝静默降级且不覆写现有引擎、薄垫片或旧库。
+- **FTS5 运行时门禁（拒绝且不落盘）**：要求 Node.js >= 24.15.0 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。缺少 FTS5 时 `init` 返回 `ok:false`、`code:SQLITE_FTS5_UNAVAILABLE`，在落盘前拒绝，不创建私有文件、不修改旧库或旧 `.lavatory/`；升级办法是先停写并备份整个 `.lavatory/`，安装/切换到 Node.js >= 24.15.0 官方构建后重开进程，只用本地已安装的 `lavatory init` 重试。
+- **项目内引擎与 MCP 只读默认**：引擎随项目下沉到 `.lavatory/.internal/lav-engine.mjs`，`.lavatory/tools/lav.mjs` 是薄垫片；`init` 即使不加 `--force` 也会在缺失或内容不同时刷新生成的引擎与薄垫片，因此升级前先停写并备份整个 `.lavatory/`，勿用旧薄垫片自升级；`shim --version` 输出包含引擎版本。MCP 默认 `readonly`（3 个读工具），显式 `--mode full` 或 `LAVATORY_MODE=full` 才暴露写工具，显式 `--mode` 优先；Agent 不应直接读取 `.lavatory/.internal/`。
+- **诊断与重建契约**：`doctor --json` 只返回 `ok`、`version`、`engine_version`、`project_engine_version`（`string|null`）、`schema_version`（`number|null`）、`node_version`、`initialized`、`git_privacy`（`ignored` / `tracked` / `not_ignored` / `not_git` / `unknown`）、`handoff`（`present` / `missing`），不输出任何项目标识、路径、正文或环境变量；`ok:true` 只表示诊断成功执行，必须逐项核对各字段（版本、Schema、Git 隐私与 handoff）。`rebuild --json` 从私有库重建 `HANDOFF.md` 与视图投影，不修改 `.restaurant/`。
+- **写入一致性与焦点语义**：普通卡片禁止使用保留 key `current`；同一批 `apply` 中出现多个/重复 focus 会被拒绝；已有同名普通卡不会在未提供显式版本时自动覆盖（冲突返回 `VERSION_CONFLICT`）。`focus.expectedVersion` / `expected_version` 与 `focus --expected-version` 可选，显式版本冲突返回 `VERSION_CONFLICT`；未提供版本的旧焦点用法保持最后写入者胜。写入事务已提交但 `HANDOFF.md` 刷新失败时，返回 `ok:true`、`committed:true`、`projection_warning:'HANDOFF_REFRESH_FAILED'`，文本提示已提交勿重试，并可用 `rebuild --json` 重建。
+- **本地存储不等于绝不外发**：工具自身不主动上传，但当宿主或 Agent 使用 CLI、MCP 或读文件时，用户/Agent 主动读出的项目内容可能进入宿主及模型服务上下文，受宿主与模型服务商策略约束；不要在记忆中存放高敏感凭据。
+- **兼容与旧结论以源码为准**：旧文档、历史卡片或兼容结论若与当前实现冲突，以当前源码与测试为准；卡片中的路径、约束和结论使用前应回到源码核验。
+- **模式与公开内容显式优先**：MCP 模式优先级为显式 `--mode` > `LAVATORY_MODE` > `readonly`，保留 `full` 与非法模式报错；公开 `.restaurant/` 只在显式执行 promote 时更新，不自动上传或发布到远端。
 
-| 类别 (`category`) | 语义 | 默认可晋升 (`promotable`) | 约束 |
-| :--- | :--- | :--- | :--- |
-| `concept` | 持久概念与模块职责 | 是 | 绑定 `domain`，与易碎行号解耦 |
-| `decision` | 架构/方案取舍与原因 | 是 | 支持 `supersedes` 显式淘汰旧决策 |
-| `note` | 经验观察、假设、踩坑否定判断 | 否（可显式开启） | 必带 `epistemic`（见下） |
-| `focus` | 当前会话交接焦点 | 否 | 单槽位覆写（固定 `key='current'`、`domain='global'`），绝不堆叠 |
+## 3. 高层验收表
 
-`note` 的认知标签（`epistemic`）：
-
-- `observation`：低成本事实观察（默认）。
-- `hypothesis`：待验证假设，**强制要求**非空 `recheck` 步骤（否则 `RECHECK_REQUIRED`）。
-- `negative`：已验证的踩坑/否定判断，**强制要求**非空 `recheck` 步骤（否则 `RECHECK_REQUIRED`），避免变成永不过期的盲目禁令。
-
-## 3. 三级读取漏斗
-
-| 层级 | 入口 | 预算与作用 |
+| 边界 | 高层验收标准 | 主要回归证据 |
 | :--- | :--- | :--- |
-| **L0 门牌** | `.lavatory/HANDOFF.md` | 三级自适应：**Inline 模式**（`<= 12` 张活跃非 focus 卡、正文总计 `<= 4200` 字符，最终文档 `<= 120` 行且 `<= 6400` 字符）直接内联完整正文并带明确停止信号（0 次额外读），同时自动移除 `.lavatory/views/`；**Index 模式**（`<= 18` 张，但超出 Inline 预算）内联全部兄弟卡片的 key 与摘要（方便直接排除无关项）；**Folded 模式**（`> 18` 张）折叠为域计数 + 最多 5 条关键决策。Index / Folded 模式严格 `<= 50` 行，并将 `## Watchouts`（`note:negative`，最多 5 条）紧随 `## Focus` 之后输出，确保踩坑提醒不被行数上限或折叠截断；同时确定性生成 `.lavatory/views/<domain>.md`（`global` + 该域卡片，watchouts 优先），供无 Shell 的 `read_file` 零调用读取。`.restaurant/MENU.md` 页脚**仅在该文件实际存在时**显示 |
-| **L1 地图/检索** | `lav map` / `lav search` | 默认地图控制在 `<= 1500` 字符（超限时自动折叠为域级概览）；检索返回 FTS5/CJK 子串片段，不含正文 |
-| **L2 排除层读 / 批量精读** | `lav read --all --exclude-domain <d1,d2>` / `lav read <k1..k5>` | **首选 1-call 排除层读**：支持 `--all`、`--domain <name>`、`--exclude-domain <d1,d2>`、`--exclude <k1,k2>`，默认 `max_chars=12000`（`1000..100000`），头部附 `Layer Read: returned=... \| excluded=... \| deferred=...` 透明回执；超预算条目列在 `## Deferred` 摘要中，指定 `--domain` 时附 `Other domains:` 页脚。仍支持直接 `read <k1..k5>` 精读（`<!-- details -->` 或 `4000` 字符渐进截断，`--full` 展开全文） |
-
-## 4. 五阶平滑降级表
-
-| 触发场景 | 降级路径 | 保证 |
-| :--- | :--- | :--- |
-| 未知领域名（`--domain` 无卡片） | 回退展示全局卡片 + `available_domains` 列表 | 不空手返回、不静默失败 |
-| 宿主无插件 / 无 MCP | 调用薄垫片 `node .lavatory/tools/lav.mjs`（转发至 `.lavatory/.internal/lav-engine.mjs`） | 零 `node_modules`，只需 Node `>= 22.13`，误读垫片不炸上下文 |
-| 宿主无 shell 执行能力 | 读 1 屏 `HANDOFF.md` / `.restaurant/MENU.md`，草稿投递 `.lavatory/inbox/*.md` | 纯文件可读可交接 |
-| 记忆可能过期 / 含否定判断 | 读取 Epistemic Header 中的 `waypoints` 与 `recheck` 回源码核验 | 不把旧结论当永久铁律 |
-| Agent 忽视卫生规则乱写 `.md` | `PreToolUse` exit-0 软提醒指向 `.lavatory/` | 不阻断正常工作，低摩擦纠偏 |
-
-## 5. 双层存储与物理隔离
-
-### L1：私有门禁库与内部引擎（`.lavatory/.internal/`）
-
-- `lavatory.sqlite` 依赖 Node.js `>= 22.13` 内置 `node:sqlite`，**零原生编译、零外部包**。项目元数据（`project_id`、`project_summary`、`domains`、`schema_version`）直接存储在 `project_meta` 表中；旧版 `.internal/project.json` 在 `init` 时自动迁移并删除，因此 `.lavatory/.internal/` **仅保留 `lavatory.sqlite` 与 `lav-engine.mjs`**。
-- **防误读自解释薄垫片（Defused Thin Shim）**：`.lavatory/tools/lav.mjs` 仅保留 **4 行（`248B`，`<= 250B`）** 转发代码（含单行 `Usage:` 提示），完整零依赖引擎（约 `103KB`）置于 `.lavatory/.internal/lav-engine.mjs`，避免 Agent 误调 `read_file` 时把整份引擎源码灌入上下文。
-- **短连接事务模型**：每次调用按需打开、设置 `PRAGMA busy_timeout = 3000` 与 `PRAGMA journal_mode = DELETE`、`finally` 中立即关闭。彻底消除 Windows 上的持久化 WAL/SHM 文件锁，可随时删除整个 `.lavatory/`。
-- **1-Call 原子批量写入**：`lav apply --stdin | --file <path>` 在单个 SQLite `BEGIN IMMEDIATE` 事务中一次性校验并提交 `cards`（含 `supersedes`）、`archive` 与 `focus`，任一校验/版本冲突即整批回滚，成功时仅刷新 1 次 `HANDOFF.md`。
-- **物理防吸尘器屏障**：`HANDOFF.md` 明确提示禁止直接读取 `.lavatory/.internal/`。已归档（`archived`）与被取代（`superseded`）的卡片只留在库内，默认 `map` 与 `search` 均不可见，防止 Agent 用 grep 把过期噪音吸进上下文。
-
-### L2：公开静态层（`.restaurant/`）
-
-- 100% 纯静态 Markdown（`MENU.md`、`concepts/<domain>.md`、`decisions/<key>.md`、`watchouts.md`），**零脚本、零运行时依赖**。
-- 作为仓库默认对外分享与免安装阅读产物，受 Git 管理。
-- 由确定性 **0-LLM** 命令 `lav promote --dry-run | --apply` 从 L1 可晋升卡片单向生成，经过隐私与解耦 Lint 门禁；不会从 `.restaurant/` 反向写回 L1。
-
-## 6. 时间相位拆分与真实开销边界
-
-- **前半场（低税读取与卫生）**：以 **Tier-0「零 MCP 纯下沉 + 软提醒」** 为默认基线（MCP Schema 常驻税 = 0，后台模型成本 = 0）——静态 `.restaurant/`、自适应 `HANDOFF.md`（Inline `<= 12` 卡且正文 `<= 4200` 字符、最终 `<= 120` 行/`<= 6400` 字符内联正文；Index `<= 18` 卡且超内联预算；Folded `> 18` 卡；后两者严格 `<= 50` 行并确定性生成 `.lavatory/views/<domain>.md`，watchouts 紧随 Focus 保留）、1-call 排除层读 `lav read --all --exclude-domain`、只读 `lav` 命令、窄匹配 exit-0 `.md` 软提醒（不阻断本次写入，带 `workspace+session` 每会话 1 次冷却）。面向无 shell 或偏好 MCP 的场景，提供 **Tier-1 可选 `--mode readonly` MCP**（单条紧凑纯文本返回，零写工具 schema 税）。默认 `lav --help` 只暴露读命令，降低新会话误写噪音。
-- **后半场（按需语义维护）**：`lav help write` 暴露维护命令；0-LLM `lav prep` 可在 `init` 前后生成 `<= 2200` 字符仓库预检摘要（深度 2 骨架、清单、文档，可选 git 热点与近期 fix/revert 主题；无 git 时优雅回退）；冷启动可用 `lav onboard-prompt` 获取 1-shot 建库提示词（引导先 `lav prep`，再以 `lav apply --stdin --strict` 写入，PowerShell 使用 `--file <path> --strict`）；日常写入优先使用 `lav apply --stdin` 1 次原子提交，`--strict` 在触碰 SQLite 前运行 0-LLM 确定性质量门禁，命中 `SECRET_TOKEN`、`SCRIPT_CONTENT`、`ABS_WINDOWS_PATH`、`ABS_POSIX_PATH`、`SOURCE_LINE_ANCHOR` 或 `MISSING_WAYPOINT` 时以 `QUALITY_GATE_FAILED` 拒绝并返回 `findings[]`，非 strict 模式则提交并返回 `quality_warnings` 与 `handoff` 元数据；0-LLM `lav audit` 检查卫生阈值、未晋升增量、陈旧假设、陈旧焦点（`stale_focus`）与 `handoff: { mode, lines, chars, over_inline_budget, heaviest_cards }`，并解析有效仓库相对路径、裸仓库文件名与源码符号子串以减少 waypoint 误报（仍报告缺失、跳过目录与 `../` 越界路径；跳过二进制与超限文件，上限 500 文件；检不出路标仍在但语义已变的腐烂）。仅在项目语义、决策或交接焦点真正变化时按需写入并执行 `promote`。
-- **真实开销与风险**：规则文本（`234B`）指示 Agent 先读 `.lavatory/HANDOFF.md`（可与代码搜索并行、零 shell 启动），仅在需要时用 `node .lavatory/tools/lav.mjs read --all --exclude-domain <d>` 加深；Skill 元数据、首读 `HANDOFF.md` 与按需维护写入仍有小额 token 成本；如果卡片长期不更新或写错，最坏情况是**负收益**（误导 Agent），因此源码与测试永远是最终事实源。
-
-## 7. v0.3 主线裁剪说明
-
-v0.2.x 中的 R1 多宿主会话采集 hooks、`history_*` 取证工具、四宿主重型构建器与离线 zip 包已从 v0.3 主线剥离，完整代码与文档保留在 Git 标签 `0.2.1`。Phase 2 将规划面向 DSH 的原生 Cordis 双插件拆分。
+| 核心独立下沉 | 真实 CLI `init` 在隔离临时工作区生成私有库后，工作区脱离安装目录且无 `node_modules`，仅靠下沉工具即可跨进程写入、读取并重建 `HANDOFF.md`；不额外创建根目录文档或 `.restaurant/`，不改用户 `AGENTS.md`/`README.md` | `test/core/product-boundary.test.mjs`、`test/cli/cli.test.mjs` |
+| 私有数据与投影 | `.lavatory/` 为本地私有状态，可整体删除；`HANDOFF.md`/`views` 可重建；公开层只能由显式 promote 单向生成 | `test/e2e/degradation.test.mjs`、`test/restaurant/promote.test.mjs` |
+| CLI 与下沉工具 | `init`/`focus`/`save`/`read`/`map`/`prep` 等命令可独立运行；读帮助与维护帮助分相位；非法首位置命令快速报错不挂起 | `test/cli/cli.test.mjs`、`test/core/lav-engine.test.mjs` |
+| MCP 接入 | 无模式默认只读 3 工具且不建库；显式 `full` 暴露 5 工具；显式 `--mode` > `LAVATORY_MODE` > `readonly`；非法模式快速报错；无参数及 `--mode`/`--workspace` 入口可用 | `test/mcp/mcp.test.mjs`、`test/cli/cli.test.mjs` |
+| 版本与诊断 | `package.json`、引擎 `ENGINE_VERSION` 与插件清单一致为 `0.4.0`，`SCHEMA_VERSION=3`；`shim --version` 含引擎版本；`init` 对高于当前引擎的项目库返回 `ENGINE_DOWNGRADE_BLOCKED`；`doctor --json` 仅输出契约安全字段，`rebuild --json` 可重建投影 | `test/mcp/mcp.test.mjs`、`test/hosts/plugin-manifests.test.mjs` |
+| 写入与投影恢复 | 普通卡 `current` 拒绝、同批重复焦点拒绝、已有同名普通卡不自动覆盖；`focus` 可选显式版本冲突返回 `VERSION_CONFLICT`；已提交但交接刷新失败返回 `projection_warning:'HANDOFF_REFRESH_FAILED'` 且不要求重试 | `test/mcp/mcp.test.mjs`、`test/core/maintenance.test.mjs` |
+| 宿主层可选性 | 软提醒 exit 0 不阻断、不改写用户文件；DSH 默认不观察，显式 shadow 只记录统计不注入上下文；无自动会话采集 | `test/hooks/md-nudge.test.mjs`、`test/hosts/passive-dsh.test.mjs`、`test/hosts/passive-timing.test.mjs` |
+| 开发实验隔离 | `bench/`、`test/`、`passive-replay` 不进入发布包；评估与回放仅用于实验验证，不承诺产品收益 | `package.json` 发布白名单、`bench/README.md` |

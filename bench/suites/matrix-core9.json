@@ -1,0 +1,63 @@
+{
+  "title": "Agent Lavatory v0.3.1 — Clean pytest Fail-to-Pass 2D Matrix (Official DSH 0.3.0-rc.4, 3 Parallel Reps / Cell)",
+  "suite": "./core-9-v1.json",
+  "tasks": [
+    "pytest-dev-pytest-S-3850",
+    "pytest-dev-pytest-S-8265",
+    "pytest-dev-pytest-M-4389",
+    "pytest-dev-pytest-L-14004"
+  ],
+  "reps": 3,
+  "taskReps": {
+    "pytest-dev-pytest-S-3850": 3,
+    "pytest-dev-pytest-S-8265": 3,
+    "pytest-dev-pytest-M-4389": 1,
+    "pytest-dev-pytest-L-14004": 1
+  },
+  "parallelPerCell": 3,
+  "builders": [
+    {
+      "id": "none",
+      "label": "No Memory (none)",
+      "kind": "none",
+      "version": "0",
+      "buildCostUSD": 0
+    },
+    {
+      "id": "llm-agents-md",
+      "label": "Auto AGENTS.md (DeepSeek)",
+      "kind": "llm-agents-md",
+      "version": "v1",
+      "timeoutSec": 300
+    },
+    {
+      "id": "lavatory-onboard",
+      "label": "Lavatory Onboard (v0.3.1+Layout)",
+      "kind": "lavatory-onboard",
+      "version": "0.3.1",
+      "timeoutSec": 360
+    }
+  ],
+  "consumers": [
+    {
+      "id": "bare",
+      "label": "Official DSH (bare)",
+      "kind": "bare",
+      "version": "0",
+      "profileName": "bench-bare",
+      "plugins": [],
+      "forbiddenPluginIds": ["mcp-agent-lavatory", "mcp-agent-lavatory-mcp"]
+    },
+    {
+      "id": "lav-plugin-local",
+      "label": "Official DSH + Lavatory (local)",
+      "kind": "dsh-plugin",
+      "version": "0.3.1",
+      "profileName": "bench-lav-local",
+      "plugins": [{ "kind": "local-pack", "repoDir": "../.." }],
+      "expectedPluginIds": ["mcp-agent-lavatory"],
+      "conditionalDisabledWhenAbsentIds": ["mcp-agent-lavatory-mcp"],
+      "injectMode": "agents-md"
+    }
+  ]
+}

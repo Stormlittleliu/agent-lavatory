@@ -4,16 +4,15 @@
       config: {}
     - id: mcp-agent-lavatory-mcp
       name: '@deepseek-ai/dsh-mcp-client'
+      disabled: !!js "(() => { try { const fs = process.getBuiltinModule('node:fs'); const path = process.getBuiltinModule('node:path'); const launcher = process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-lavatory/launcher.mjs'); if (!launcher || !fs.existsSync(launcher)) return true; if (process.env.LAVATORY_MCP === '1') return false; const raw = typeof process.env.LAVATORY_WORKSPACE === 'string' ? process.env.LAVATORY_WORKSPACE.trim() : ''; const root = path.resolve(process.cwd(), raw); return !fs.existsSync(path.join(root, '.lavatory', 'views')); } catch { return true; } })()"
       config:
         serverName: mcp-agent-lavatory
         transport: stdio
         # Prefer the copy installed beside this profile (same package/version
-        # as the bundle) and fall back to the pinned npm runtime. The Loader
-        # evaluates these expressions against the row context, where baseUrl
-        # is the profile directory; this is the same resolution pattern DSH
-        # uses for its own shipped bundles.
-        command: !!js "(() => { try { process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-lavatory/launcher.mjs'); return process.execPath } catch { return 'npx' } })()"
-        args: !!js "(() => { try { return [process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-lavatory/launcher.mjs'), '--mode', 'readonly'] } catch { return ['-y', 'agent-lavatory@0.3.1', '--mode', 'readonly'] } })()"
+        # as the bundle). Never download fallback; if the launcher is missing,
+        # disabled evaluates to true so MCP stays off.
+        command: !!js "(() => { try { const fs = process.getBuiltinModule('node:fs'); const launcher = process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-lavatory/launcher.mjs'); return launcher && fs.existsSync(launcher) ? process.execPath : ''; } catch { return ''; } })()"
+        args: !!js "(() => { try { const fs = process.getBuiltinModule('node:fs'); const path = process.getBuiltinModule('node:path'); const launcher = process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-lavatory/launcher.mjs'); if (!launcher || !fs.existsSync(launcher)) return []; const raw = typeof process.env.LAVATORY_WORKSPACE === 'string' ? process.env.LAVATORY_WORKSPACE.trim() : ''; const root = path.resolve(process.cwd(), raw); return [launcher, '--workspace', root, '--mode', 'readonly']; } catch { return []; } })()"
         env:
           ELECTRON_RUN_AS_NODE: '1'
         failOnStartupError: false

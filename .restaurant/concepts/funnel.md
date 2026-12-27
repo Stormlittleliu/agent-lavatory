@@ -4,8 +4,8 @@
 
 ## Adaptive HANDOFF, Domain Views & 5-Rung Degradation (`read-funnel-degradation`)
 
-> Budget-driven inline HANDOFF with watchouts first; larger repos emit views/<domain>.md plus 1-call exclusion reads.
+> Inline HANDOFF with 0-LLM Layout; larger repos fold to views/<domain>.md and gate MCP on views.
 
-Small/medium repos (<=12 cards, <=4200 body chars, <=120L, <=6400 chars) inline full bodies in HANDOFF with a stop signal and zero shell calls. Larger repos pin Watchouts under Focus, generate static views/<domain>.md, and support 1-call exclusion reads (read --all --exclude-domain) with a Deferred list. Missing context degrades gracefully (not losslessly) across 5 rungs.
+Small/medium repos (<=12 cards, <=4200 body chars, <=120L, <=6400 chars) inline full bodies plus a compact 0-LLM ## Layout directory summary inside HANDOFF.md with a stop signal and zero shell calls, emitting no views directory so views-gated MCP stays disabled with zero schema tax. When the budget overflows, HANDOFF pins Watchouts under Focus, emits static views/<domain>.md files (activating MCP when needed), and supports 1-call exclusion reads (read --all --exclude-domain) with a Deferred list. Missing context degrades gracefully across 5 rungs.
 
-Waypoints: `readCards`, `HANDOFF`, `views`, `deferred`
+Waypoints: `readCards`, `HANDOFF`, `views`, `collectCompactLayoutLines`

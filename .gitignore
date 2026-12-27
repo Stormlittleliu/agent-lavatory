@@ -3,3 +3,8 @@ node_modules
 *.sqlite*
 .env
 .lavatory/
+.bench-work/
+.pytest_cache/
+coverage/
+bench/reports/v0.3.1-dec26-synthesis.md
+bench/reports/core-9-v1-catalog.md

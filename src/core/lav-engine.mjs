@@ -3,7 +3,7 @@
  * Agent Lavatory v0.3 — Zero-dependency single-file cognitive gatekeeper engine.
  *
  * Uses ONLY Node.js built-ins (node:sqlite, node:fs, node:path, node:crypto, node:url).
- * Requires Node.js >= 22.13 (unflagged built-in node:sqlite).
+ * Requires Node.js >= 24.15.0 (built-in node:sqlite with SQLite FTS5 support).
  *
  * Design rules:
  * - Short-lived SQLite connections: open per call, DELETE journal, busy_timeout=3000, close in finally.
@@ -14,7 +14,7 @@
  * This file is copied verbatim into <project>/.lavatory/.internal/lav-engine.mjs behind the thin .lavatory/tools/lav.mjs shim by initWorkspace().
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, lstatSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, lstatSync, realpathSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -22,7 +22,74 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const SCHEMA_VERSION = 3;
-export const ENGINE_VERSION = '0.3.1';
+export const ENGINE_VERSION = '0.4.0';
+const LEGACY_PACKAGE_VERSION = '0.3.1';
+
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+const ENGINE_VERSION_LINE_RE = /^[ \t]*export\s+const\s+ENGINE_VERSION\s*=\s*(['"])([^'"\r\n]*)\1\s*;?[ \t]*$/m;
+const ENGINE_VERSION_INLINE_RE = /\bexport\s+const\s+ENGINE_VERSION\s*=\s*(['"])([^'"\r\n]*)\1/;
+
+export function parseSemver(raw) {
+  if (typeof raw !== 'string') return null;
+  const m = raw.match(SEMVER_RE);
+  if (!m) return null;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  const patch = Number(m[3]);
+  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) {
+    return null;
+  }
+  const prerelease = m[4]
+    ? m[4].split('.').map((part) => {
+        if (/^(?:0|[1-9]\d*)$/.test(part)) {
+          const num = Number(part);
+          return Number.isSafeInteger(num) ? { numeric: true, num, raw: part } : { numeric: false, raw: part };
+        }
+        return { numeric: false, raw: part };
+      })
+    : [];
+  return { major, minor, patch, prerelease, build: m[5] || null };
+}
+
+export function compareSemver(aRaw, bRaw) {
+  const a = typeof aRaw === 'string' ? parseSemver(aRaw) : aRaw;
+  const b = typeof bRaw === 'string' ? parseSemver(bRaw) : bRaw;
+  if (!a || !b) return null;
+  if (a.major !== b.major) return a.major < b.major ? -1 : 1;
+  if (a.minor !== b.minor) return a.minor < b.minor ? -1 : 1;
+  if (a.patch !== b.patch) return a.patch < b.patch ? -1 : 1;
+  const aPre = a.prerelease;
+  const bPre = b.prerelease;
+  if (aPre.length === 0 && bPre.length === 0) return 0;
+  if (aPre.length === 0) return 1;
+  if (bPre.length === 0) return -1;
+  const len = Math.min(aPre.length, bPre.length);
+  for (let i = 0; i < len; i += 1) {
+    const ai = aPre[i];
+    const bi = bPre[i];
+    if (ai.numeric && bi.numeric) {
+      if (ai.num !== bi.num) return ai.num < bi.num ? -1 : 1;
+    } else if (ai.numeric !== bi.numeric) {
+      return ai.numeric ? -1 : 1;
+    } else if (ai.raw !== bi.raw) {
+      return ai.raw < bi.raw ? -1 : 1;
+    }
+  }
+  if (aPre.length !== bPre.length) return aPre.length < bPre.length ? -1 : 1;
+  return 0;
+}
+
+function readSourcePackageVersion() {
+  try {
+    const here = fileURLToPath(import.meta.url);
+    const dir = path.dirname(here);
+    if (path.basename(dir) !== 'core') return null;
+    const pkg = JSON.parse(readFileSync(path.resolve(dir, '..', '..', 'package.json'), 'utf8'));
+    return typeof pkg.version === 'string' && pkg.version ? pkg.version : null;
+  } catch {
+    return null;
+  }
+}
 
 const LAVATORY_DIR = '.lavatory';
 const INTERNAL_DIR = '.internal';
@@ -85,6 +152,8 @@ const BATCH_READ_MAX = 5;
 const MAP_HYGIENE_THRESHOLD = 25;
 const BUSY_TIMEOUT_MS = 3000;
 const DETAILS_MARKER = '<!-- details -->';
+const DEFAULT_ACTIVE_CARD_WHERE = "status = 'active' AND category != 'focus'";
+const DEFAULT_CARD_ORDER_BY = "CASE domain WHEN 'global' THEN 0 ELSE 1 END, domain ASC, CASE category WHEN 'concept' THEN 0 WHEN 'decision' THEN 1 WHEN 'note' THEN 2 ELSE 3 END, key ASC";
 
 const LINT_RULES = [
   {
@@ -161,11 +230,117 @@ function safeTruncate(text, maxLen) {
   return `${s.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`;
 }
 
+function isRelativeOutside(rel) {
+  return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
 function isWithin(parent, child) {
   const p = process.platform === 'win32' ? path.resolve(parent).toLowerCase() : path.resolve(parent);
   const c = process.platform === 'win32' ? path.resolve(child).toLowerCase() : path.resolve(child);
   const rel = path.relative(p, c);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+  return rel === '' || !isRelativeOutside(rel);
+}
+
+function lstatOrNull(target) {
+  try {
+    return lstatSync(target);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    throw err;
+  }
+}
+
+function privatePathUnsafeError(relPath, detail = 'symlink, junction, or hard link') {
+  return fail(
+    'PRIVATE_PATH_UNSAFE',
+    `Refusing to use unsafe private path "${relPath}" (${detail}). Original files preserved.`,
+  );
+}
+
+function checkPrivatePathComponents(
+  workspace,
+  segments,
+  { expect = 'any', allowMissing = true, rejectHardlinks = true, allowNonRegular = false } = {},
+) {
+  let cur = path.resolve(workspace);
+  const parts = Array.isArray(segments) ? segments : String(segments).split(/[\\/]+/).filter(Boolean);
+  for (let i = 0; i < parts.length; i += 1) {
+    cur = path.join(cur, parts[i]);
+    const relLabel = parts.slice(0, i + 1).join('/');
+    let st;
+    try {
+      st = lstatOrNull(cur);
+    } catch {
+      return privatePathUnsafeError(relLabel, 'uninspectable path');
+    }
+    if (!st) {
+      if (allowMissing) return { ok: true, exists: false };
+      return privatePathUnsafeError(relLabel, 'missing path');
+    }
+    if (st.isSymbolicLink()) return privatePathUnsafeError(relLabel, 'symlink or junction');
+    const isLast = i === parts.length - 1;
+    if (!isLast) {
+      if (!st.isDirectory()) return privatePathUnsafeError(relLabel, 'path component is not a directory');
+      continue;
+    }
+    if (expect === 'dir') {
+      if (!st.isDirectory()) return privatePathUnsafeError(relLabel, 'expected a regular directory');
+    } else if (expect === 'file') {
+      if (!st.isFile() && !allowNonRegular) {
+        return privatePathUnsafeError(relLabel, 'expected a regular file');
+      }
+    }
+    if (st.isFile() && rejectHardlinks && st.nlink > 1) {
+      return privatePathUnsafeError(relLabel, 'hard-linked file');
+    }
+    return { ok: true, exists: true };
+  }
+  return { ok: true, exists: true };
+}
+
+function checkCorePrivatePathSafety(paths) {
+  const checks = [
+    [[LAVATORY_DIR], { expect: 'dir' }],
+    [[LAVATORY_DIR, INTERNAL_DIR], { expect: 'dir' }],
+    [[LAVATORY_DIR, TOOLS_DIR], { expect: 'dir' }],
+    [[LAVATORY_DIR, INBOX_DIR], { expect: 'dir' }],
+    [[LAVATORY_DIR, INTERNAL_DIR, DB_FILENAME], { expect: 'file' }],
+    [[LAVATORY_DIR, INTERNAL_DIR, `${DB_FILENAME}-journal`], { expect: 'file' }],
+    [[LAVATORY_DIR, INTERNAL_DIR, `${DB_FILENAME}-wal`], { expect: 'file' }],
+    [[LAVATORY_DIR, INTERNAL_DIR, `${DB_FILENAME}-shm`], { expect: 'file' }],
+    [[LAVATORY_DIR, INTERNAL_DIR, PROJECT_JSON_FILENAME], { expect: 'file' }],
+    [[LAVATORY_DIR, INTERNAL_DIR, ENGINE_INTERNAL_FILENAME], { expect: 'file' }],
+    [[LAVATORY_DIR, TOOLS_DIR, ENGINE_SINK_FILENAME], { expect: 'file' }],
+  ];
+  for (const [parts, opts] of checks) {
+    const res = checkPrivatePathComponents(paths.workspace, parts, opts);
+    if (!res.ok) return res;
+  }
+  return { ok: true };
+}
+
+function checkProjectionPathSafety(paths) {
+  const views = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, VIEWS_DIR], { expect: 'dir' });
+  if (!views.ok) return views;
+  const handoff = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, HANDOFF_FILENAME], {
+    expect: 'file',
+    allowNonRegular: true,
+  });
+  if (!handoff.ok) return handoff;
+  return { ok: true };
+}
+
+function checkInitPrivateLayoutSafety(paths) {
+  const core = checkCorePrivatePathSafety(paths);
+  if (!core.ok) return core;
+  for (const [parts, opts] of [
+    [[LAVATORY_DIR, VIEWS_DIR], { expect: 'dir' }],
+    [[LAVATORY_DIR, HANDOFF_FILENAME], { expect: 'file', allowNonRegular: true }],
+  ]) {
+    const res = checkPrivatePathComponents(paths.workspace, parts, opts);
+    if (!res.ok) return res;
+  }
+  return { ok: true };
 }
 
 function pathsForWorkspace(workspace) {
@@ -314,9 +489,368 @@ function ensureSchema(db) {
   `);
 }
 
+function probeFts5Support() {
+  let db;
+  try {
+    db = new DatabaseSync(':memory:');
+    db.exec('CREATE VIRTUAL TABLE lav_fts5_probe USING fts5(content);');
+    return { ok: true };
+  } catch {
+    return fail(
+      'SQLITE_FTS5_UNAVAILABLE',
+      'This Node.js runtime uses a built-in SQLite build without FTS5 support. Upgrade to Node.js >= 24.15.0 (whose built-in SQLite includes FTS5), then run "lavatory init" again.',
+    );
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // Best-effort close.
+      }
+    }
+  }
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
+  }
+  if (isPlainObject(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function domainsFromMetaRow(row) {
+  if (!row || typeof row !== 'object') return null;
+  try {
+    const parsed = JSON.parse(row.domains_json || '{}');
+    return isPlainObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function metaMatchesDbRow(meta, row) {
+  if (!meta || !row || typeof row !== 'object') return false;
+  const expectedSchema = Number(meta.schema_version ?? SCHEMA_VERSION);
+  if (Number(row.schema_version) !== expectedSchema) return false;
+  if (row.project_id !== (meta.project_id || '')) return false;
+  const rowSummary = typeof row.project_summary === 'string' ? row.project_summary : '';
+  if (rowSummary !== (meta.project_summary || '')) return false;
+  const rowDomains = domainsFromMetaRow(row);
+  if (!rowDomains) return false;
+  return canonicalJson(rowDomains) === canonicalJson(meta.domains || {});
+}
+
+function inspectExistingDatabase(dbPath) {
+  if (!existsSync(dbPath)) {
+    return { ok: true, kind: 'new', userVersion: 0, metaRow: null, metaSchemaVersion: null };
+  }
+  let st;
+  try {
+    st = statSync(dbPath);
+  } catch {
+    return fail(
+      'SCHEMA_DB_UNREADABLE',
+      'Existing .lavatory database cannot be inspected safely; refusing to modify. Original files preserved.',
+    );
+  }
+  if (!st.isFile()) {
+    return fail(
+      'SCHEMA_DB_UNREADABLE',
+      'Existing .lavatory database path is not a regular file; refusing to modify. Original files preserved.',
+    );
+  }
+  if (st.size === 0) {
+    return { ok: true, kind: 'empty', userVersion: 0, metaRow: null, metaSchemaVersion: null };
+  }
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
+    const uv = db.prepare('PRAGMA user_version').get();
+    const userVersion = Number(uv?.user_version ?? 0);
+    if (!Number.isInteger(userVersion) || userVersion < 0) {
+      return fail(
+        'SCHEMA_VERSION_INVALID',
+        'Existing .lavatory database has an invalid user_version; refusing to modify. Original files preserved.',
+      );
+    }
+    const objects = db
+      .prepare("SELECT name, type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
+      .all();
+    const hasProjectMetaTable = objects.some((o) => o.type === 'table' && o.name === 'project_meta');
+    let metaRow = null;
+    let metaSchemaVersion = null;
+    if (hasProjectMetaTable) {
+      try {
+        metaRow = db.prepare('SELECT * FROM project_meta WHERE id = 1').get() || null;
+      } catch {
+        return fail(
+          'SCHEMA_VERSION_INVALID',
+          'Existing .lavatory database project_meta metadata is unreadable; refusing to modify. Original files preserved.',
+        );
+      }
+      if (metaRow) {
+        const schemaVersion = metaRow.schema_version;
+        if (!Number.isInteger(schemaVersion) || schemaVersion < 1) {
+          return fail(
+            'SCHEMA_VERSION_INVALID',
+            'Existing .lavatory database project_meta.schema_version is invalid; refusing to modify. Original files preserved.',
+          );
+        }
+        metaSchemaVersion = schemaVersion;
+      }
+    }
+    const isEmpty = userVersion === 0 && objects.length === 0 && !metaRow;
+    return {
+      ok: true,
+      kind: isEmpty ? 'empty' : 'existing',
+      userVersion,
+      metaRow,
+      metaSchemaVersion,
+    };
+  } catch {
+    return fail(
+      'SCHEMA_DB_UNREADABLE',
+      'Existing .lavatory database cannot be opened safely; refusing to modify. Original files preserved.',
+    );
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // Best-effort close.
+      }
+    }
+  }
+}
+
+function checkExistingDatabaseCompatibility(dbPath) {
+  const info = inspectExistingDatabase(dbPath);
+  if (!info.ok) return info;
+  if (info.kind !== 'existing') return { ok: true, db: info };
+
+  const { userVersion, metaSchemaVersion } = info;
+  if (
+    userVersion > SCHEMA_VERSION ||
+    (metaSchemaVersion !== null && metaSchemaVersion > SCHEMA_VERSION)
+  ) {
+    return fail(
+      'SCHEMA_VERSION_TOO_NEW',
+      `Existing .lavatory database uses a schema newer than supported v${SCHEMA_VERSION}; refusing to modify. Original files preserved.`,
+    );
+  }
+  if (
+    userVersion < SCHEMA_VERSION ||
+    (metaSchemaVersion !== null && metaSchemaVersion < SCHEMA_VERSION)
+  ) {
+    return fail(
+      'SCHEMA_VERSION_UNSUPPORTED',
+      `Existing .lavatory database uses an older or unsupported schema (supported v${SCHEMA_VERSION}); refusing to modify. Original files preserved.`,
+    );
+  }
+  if (metaSchemaVersion === null || metaSchemaVersion !== userVersion) {
+    return fail(
+      'SCHEMA_VERSION_INVALID',
+      `Existing .lavatory database has inconsistent schema version metadata (supported v${SCHEMA_VERSION}); refusing to modify. Original files preserved.`,
+    );
+  }
+  return { ok: true, db: info };
+}
+
+function parseLegacyProjectJsonStrict(paths) {
+  if (!existsSync(paths.projectJsonPath)) {
+    return { ok: true, present: false, meta: null };
+  }
+  let rawText;
+  try {
+    const st = statSync(paths.projectJsonPath);
+    if (!st.isFile()) {
+      return fail(
+        'LEGACY_PROJECT_JSON_INVALID',
+        'Legacy .lavatory/.internal/project.json is not a regular file; refusing to migrate. Original preserved.',
+      );
+    }
+    rawText = readFileSync(paths.projectJsonPath, 'utf8');
+  } catch {
+    return fail(
+      'LEGACY_PROJECT_JSON_INVALID',
+      'Legacy .lavatory/.internal/project.json cannot be read; refusing to migrate. Original preserved.',
+    );
+  }
+  let raw;
+  try {
+    raw = JSON.parse(rawText);
+  } catch {
+    return fail(
+      'LEGACY_PROJECT_JSON_INVALID',
+      'Legacy .lavatory/.internal/project.json is not valid JSON; refusing to migrate. Original preserved.',
+    );
+  }
+  if (!isPlainObject(raw)) {
+    return fail(
+      'LEGACY_PROJECT_JSON_INVALID',
+      'Legacy .lavatory/.internal/project.json must be a JSON object; refusing to migrate. Original preserved.',
+    );
+  }
+  const recognizedFields = ['schema_version', 'project_id', 'project_summary', 'domains', 'created_at', 'updated_at'];
+  const rawKeys = Object.keys(raw);
+  const unknownFields = rawKeys.filter((key) => !recognizedFields.includes(key));
+  if (unknownFields.length > 0) {
+    return fail(
+      'LEGACY_PROJECT_JSON_INVALID',
+      'Legacy .lavatory/.internal/project.json contains unsupported or unrecognized fields; refusing to migrate. Original preserved.',
+    );
+  }
+  if (!rawKeys.some((key) => recognizedFields.includes(key))) {
+    return fail(
+      'LEGACY_PROJECT_JSON_INVALID',
+      'Legacy .lavatory/.internal/project.json has an unrecognized structure; refusing to migrate. Original preserved.',
+    );
+  }
+  let declaredSchemaVersion = SCHEMA_VERSION;
+  if (Object.prototype.hasOwnProperty.call(raw, 'schema_version')) {
+    const sv = raw.schema_version;
+    if (!Number.isInteger(sv) || sv < 1) {
+      return fail(
+        'LEGACY_PROJECT_JSON_INVALID',
+        'Legacy .lavatory/.internal/project.json contains invalid metadata; refusing to migrate. Original preserved.',
+      );
+    }
+    if (sv > SCHEMA_VERSION) {
+      return fail(
+        'LEGACY_PROJECT_JSON_FUTURE_SCHEMA',
+        'Legacy .lavatory/.internal/project.json declares an unsupported future schema; refusing to migrate. Original preserved.',
+      );
+    }
+    declaredSchemaVersion = sv;
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'project_id')) {
+    if (typeof raw.project_id !== 'string' || raw.project_id.trim().length === 0) {
+      return fail(
+        'LEGACY_PROJECT_JSON_INVALID',
+        'Legacy .lavatory/.internal/project.json contains invalid metadata; refusing to migrate. Original preserved.',
+      );
+    }
+  }
+  for (const field of ['project_summary', 'created_at', 'updated_at']) {
+    if (Object.prototype.hasOwnProperty.call(raw, field) && typeof raw[field] !== 'string') {
+      return fail(
+        'LEGACY_PROJECT_JSON_INVALID',
+        'Legacy .lavatory/.internal/project.json contains invalid metadata; refusing to migrate. Original preserved.',
+      );
+    }
+  }
+  const domains = {};
+  if (Object.prototype.hasOwnProperty.call(raw, 'domains')) {
+    if (!isPlainObject(raw.domains)) {
+      return fail(
+        'LEGACY_PROJECT_JSON_INVALID',
+        'Legacy .lavatory/.internal/project.json contains invalid nested domain data; refusing to migrate. Original preserved.',
+      );
+    }
+    for (const [key, value] of Object.entries(raw.domains)) {
+      if (
+        !key ||
+        key.trim().length === 0 ||
+        key === '__proto__' ||
+        key === 'constructor' ||
+        key === 'prototype' ||
+        typeof value !== 'string'
+      ) {
+        return fail(
+          'LEGACY_PROJECT_JSON_INVALID',
+          'Legacy .lavatory/.internal/project.json contains invalid nested domain data; refusing to migrate. Original preserved.',
+        );
+      }
+      Object.defineProperty(domains, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    if (canonicalJson(domains) !== canonicalJson(raw.domains)) {
+      return fail(
+        'LEGACY_PROJECT_JSON_INVALID',
+        'Legacy .lavatory/.internal/project.json contains nested domain data that cannot be preserved; refusing to migrate. Original preserved.',
+      );
+    }
+  }
+  const now = nowIso();
+  return {
+    ok: true,
+    present: true,
+    meta: {
+      schema_version: declaredSchemaVersion,
+      project_id:
+        typeof raw.project_id === 'string' && raw.project_id ? raw.project_id : sanitizeProjectId(path.basename(paths.workspace)),
+      project_summary: typeof raw.project_summary === 'string' ? raw.project_summary : '',
+      domains,
+      created_at: typeof raw.created_at === 'string' ? raw.created_at : now,
+      updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : now,
+    },
+  };
+}
+
+function preflightWorkspaceWrite(paths) {
+  const pathSafety = checkCorePrivatePathSafety(paths);
+  if (!pathSafety.ok) return pathSafety;
+  const dbCheck = checkExistingDatabaseCompatibility(paths.dbPath);
+  if (!dbCheck.ok) return dbCheck;
+  const legacy = parseLegacyProjectJsonStrict(paths);
+  if (!legacy.ok) return legacy;
+  if (legacy.present && dbCheck.db.kind === 'existing' && dbCheck.db.metaRow) {
+    if (!metaMatchesDbRow(legacy.meta, dbCheck.db.metaRow)) {
+      return fail(
+        'LEGACY_PROJECT_JSON_CONFLICT',
+        'Legacy .lavatory/.internal/project.json conflicts with existing database metadata; refusing to migrate or modify. Original files preserved.',
+      );
+    }
+  }
+  return { ok: true, db: dbCheck.db, legacy: legacy.present ? legacy.meta : null };
+}
+
+function readDbMetaRowFresh(dbPath) {
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
+    return db.prepare('SELECT * FROM project_meta WHERE id = 1').get() || null;
+  } catch {
+    return null;
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // Best-effort close.
+      }
+    }
+  }
+}
+
 function withDb(dbPath, { readOnly = false } = {}, fn) {
   let db;
   try {
+    if (!readOnly) {
+      const preflight = checkExistingDatabaseCompatibility(dbPath);
+      if (!preflight.ok) {
+        const err = new Error(preflight.message);
+        err.code = preflight.code;
+        err.guardResult = preflight;
+        throw err;
+      }
+    }
     db = readOnly ? new DatabaseSync(dbPath, { readOnly: true }) : new DatabaseSync(dbPath);
     db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
     if (!readOnly) {
@@ -372,14 +906,19 @@ function parseWaypoints(raw) {
   return { ok: true, value: out };
 }
 
-function rowToCard(row, { includeBody = false, full = false } = {}) {
+function parseWaypointsJson(raw) {
   let waypoints = [];
   try {
-    const parsed = JSON.parse(row.waypoints_json || '[]');
+    const parsed = JSON.parse(raw || '[]');
     if (Array.isArray(parsed)) waypoints = parsed;
   } catch {
     waypoints = [];
   }
+  return waypoints;
+}
+
+function rowToCard(row, { includeBody = false, full = false } = {}) {
+  const waypoints = parseWaypointsJson(row.waypoints_json);
   const card = {
     key: row.key,
     category: row.category,
@@ -547,9 +1086,18 @@ function countInboxFiles(inboxDir) {
 function ensureGitignore(workspace) {
   const gitignorePath = path.join(workspace, '.gitignore');
   const entry = '.lavatory/';
-  if (!existsSync(gitignorePath)) {
+  let existing = null;
+  try {
+    existing = lstatSync(gitignorePath);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  if (!existing) {
     writeFileSync(gitignorePath, `${entry}\n`, 'utf8');
     return { updated: true, created: true };
+  }
+  if (existing.isSymbolicLink() || !existing.isFile() || existing.nlink > 1) {
+    throw new Error('Refusing to modify unsafe .gitignore (symlink, hard link, or non-regular file).');
   }
   const content = readFileSync(gitignorePath, 'utf8');
   const lines = content.split(/\r?\n/).map((l) => l.trim());
@@ -559,6 +1107,281 @@ function ensureGitignore(workspace) {
   const prefix = content.length === 0 || content.endsWith('\n') ? '' : '\n';
   writeFileSync(gitignorePath, `${content}${prefix}${entry}\n`, 'utf8');
   return { updated: true, created: false };
+}
+
+function findGitMarker(dir) {
+  let cur = path.resolve(dir);
+  for (;;) {
+    if (existsSync(path.join(cur, '.git'))) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+function nearestExistingDir(dir) {
+  let cur = path.resolve(dir);
+  while (!existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return cur;
+}
+
+const GIT_ENV_OVERRIDES = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_PREFIX',
+  'GIT_CEILING_DIRECTORIES',
+  'GIT_DISCOVERY_ACROSS_FILESYSTEM',
+  'GIT_SHALLOW_FILE',
+  'GIT_GRAFT_FILE',
+  'GIT_REPLACE_REF_BASE',
+  'GIT_NO_REPLACE_OBJECTS',
+  'GIT_IMPLICIT_WORK_TREE',
+  'GIT_CONFIG_PARAMETERS',
+  'GIT_CONFIG_COUNT',
+];
+
+function gitRequestEnv() {
+  const env = { ...process.env };
+  for (const key of GIT_ENV_OVERRIDES) {
+    delete env[key];
+  }
+  for (const key of Object.keys(env)) {
+    if (/^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(key)) delete env[key];
+  }
+  env.GIT_OPTIONAL_LOCKS = '0';
+  env.GIT_TERMINAL_PROMPT = '0';
+  return env;
+}
+
+function runGit(cwd, args) {
+  const res = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    timeout: 5000,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: gitRequestEnv(),
+  });
+  if (res.error) {
+    return { unavailable: true, status: null, stdout: '' };
+  }
+  return { unavailable: false, status: res.status, stdout: String(res.stdout || '') };
+}
+
+function detectGitRepo(workspace) {
+  const marker = findGitMarker(workspace);
+  const probeCwd = nearestExistingDir(workspace);
+  const top = runGit(probeCwd, ['rev-parse', '--show-toplevel']);
+  if (top.unavailable) {
+    return marker ? { state: 'unknown' } : { state: 'not_git' };
+  }
+  if (top.status === 0 && top.stdout.trim()) {
+    const topLevel = path.resolve(top.stdout.trim().split(/\r?\n/)[0]);
+    if (!isWithin(topLevel, workspace)) return { state: 'not_git' };
+    return { state: 'git', topLevel };
+  }
+  return marker ? { state: 'unknown' } : { state: 'not_git' };
+}
+
+function privatePathRelativeToRepo(gitState, workspace) {
+  const rawRel = path.relative(gitState.topLevel, path.resolve(workspace));
+  if (isRelativeOutside(rawRel)) return '.lavatory';
+  const rel = rawRel.replace(/\\/g, '/');
+  return rel && rel !== '.' ? `${rel}/.lavatory` : '.lavatory';
+}
+
+function hasPrivateNegationRule(workspace, gitState) {
+  const files = [];
+  if (gitState.state === 'git') {
+    let cur = gitState.topLevel;
+    files.push({ file: path.join(cur, '.gitignore'), dir: cur });
+    const rel = path.relative(cur, path.resolve(workspace));
+    for (const part of rel.split(path.sep).filter((p) => p && p !== '.' && p !== '..')) {
+      cur = path.join(cur, part);
+      files.push({ file: path.join(cur, '.gitignore'), dir: cur });
+    }
+    try {
+      const marker = path.join(gitState.topLevel, '.git');
+      if (existsSync(marker) && statSync(marker).isDirectory()) {
+        files.push({ file: path.join(marker, 'info', 'exclude'), dir: gitState.topLevel });
+      }
+    } catch {
+      return { error: true, negated: false };
+    }
+  } else {
+    const root = path.resolve(workspace);
+    files.push({ file: path.join(root, '.gitignore'), dir: root });
+  }
+
+  const matchesGlob = (glob, value) => {
+    let re = '^';
+    for (let i = 0; i < glob.length; i++) {
+      const ch = glob[i];
+      if (ch === '*') {
+        if (glob[i + 1] === '*') {
+          while (glob[i + 1] === '*') i++;
+          if (glob[i + 1] === '/') {
+            i++;
+            re += '(?:.*/)?';
+          } else {
+            re += '.*';
+          }
+        } else {
+          re += '[^/]*';
+        }
+      } else if (ch === '?') {
+        re += '[^/]';
+      } else {
+        re += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      }
+    }
+    return new RegExp(`${re}$`).test(value);
+  };
+
+  const privateRoot = path.join(path.resolve(workspace), '.lavatory');
+  for (const { file, dir } of files) {
+    if (!existsSync(file)) continue;
+    let st;
+    try {
+      st = statSync(file);
+    } catch {
+      return { error: true, negated: false };
+    }
+    if (!st.isFile()) {
+      if (path.basename(file) === '.gitignore') return { error: true, negated: false };
+      continue;
+    }
+    let content;
+    try {
+      content = readFileSync(file, 'utf8');
+    } catch {
+      return { error: true, negated: false };
+    }
+    const privateRel = path.relative(dir, privateRoot).replace(/\\/g, '/');
+    const privateName = path.posix.basename(privateRel);
+    for (const rawLine of content.split(/\r?\n/)) {
+      const t = rawLine.trim();
+      if (!t || t.startsWith('#') || !t.startsWith('!')) continue;
+      let pattern = t.slice(1).trim();
+      if (!pattern) continue;
+      pattern = pattern.replace(/\\/g, '/');
+      const anchored = pattern.startsWith('/');
+      pattern = pattern.replace(/^\/+/, '').replace(/\/+$/, '');
+      if (!pattern.includes('.lavatory')) continue;
+      let base = pattern;
+      while (/\/\*\*?$/.test(base)) base = base.replace(/\/\*\*?$/, '');
+      const targetsPrivate = pattern.includes('/') || anchored
+        ? pattern === privateRel ||
+          pattern.startsWith(`${privateRel}/`) ||
+          matchesGlob(pattern, privateRel) ||
+          matchesGlob(base, privateRel)
+        : matchesGlob(pattern, privateName);
+      if (targetsPrivate) return { error: false, negated: true };
+    }
+  }
+  return { error: false, negated: false };
+}
+
+function gitTrackedPrivateFiles(gitState, workspace) {
+  const base = privatePathRelativeToRepo(gitState, workspace);
+  const res = runGit(gitState.topLevel, ['--literal-pathspecs', 'ls-files', '--', base]);
+  if (res.unavailable || res.status !== 0) return { error: true, tracked: false };
+  return { error: false, tracked: res.stdout.trim().length > 0 };
+}
+
+function gitPrivateIgnored(gitState, workspace) {
+  const base = privatePathRelativeToRepo(gitState, workspace);
+  const probes = [
+    `${base}/`,
+    `${base}/${INTERNAL_DIR}/${DB_FILENAME}`,
+  ];
+  for (const probe of probes) {
+    const res = runGit(gitState.topLevel, ['check-ignore', '-q', '--no-index', '--', probe]);
+    if (res.unavailable) return { error: true, ignored: false };
+    if (res.status === 1) return { error: false, ignored: false };
+    if (res.status !== 0) return { error: true, ignored: false };
+  }
+  return { error: false, ignored: true };
+}
+
+function classifyGitPrivacy(workspace) {
+  const repo = detectGitRepo(workspace);
+  if (repo.state === 'not_git') return 'not_git';
+  if (repo.state !== 'git') return 'unknown';
+  const tracked = gitTrackedPrivateFiles(repo, workspace);
+  if (tracked.error) return 'unknown';
+  if (tracked.tracked) return 'tracked';
+  const ignored = gitPrivateIgnored(repo, workspace);
+  if (ignored.error) return 'unknown';
+  return ignored.ignored ? 'ignored' : 'not_ignored';
+}
+
+function prepareGitPrivacyForInit(paths) {
+  const workspace = paths.workspace;
+  const repo = detectGitRepo(workspace);
+  if (repo.state === 'unknown') {
+    return fail(
+      'GIT_PRIVACY_UNSAFE',
+      'Cannot verify Git privacy for .lavatory/ (Git unavailable or repository state ambiguous). Original files preserved.',
+    );
+  }
+  const negation = hasPrivateNegationRule(workspace, repo);
+  if (negation.error || negation.negated) {
+    return fail(
+      'GIT_PRIVACY_UNSAFE',
+      'Git ignore rules explicitly negate .lavatory/; refusing to initialize private store. Original files preserved.',
+    );
+  }
+  if (repo.state === 'git') {
+    const tracked = gitTrackedPrivateFiles(repo, workspace);
+    if (tracked.error || tracked.tracked) {
+      return fail(
+        'GIT_PRIVACY_UNSAFE',
+        tracked.tracked
+          ? 'Git already tracks private .lavatory/ files; refusing to initialize. Original files preserved.'
+          : 'Unable to verify tracked private files in Git; refusing to initialize. Original files preserved.',
+      );
+    }
+  }
+  let needWrite = true;
+  if (repo.state === 'git') {
+    const before = gitPrivateIgnored(repo, workspace);
+    if (before.error) {
+      return fail('GIT_PRIVACY_UNSAFE', 'Unable to verify Git ignore state; refusing to initialize. Original files preserved.');
+    }
+    needWrite = !before.ignored;
+  }
+  let gitignore = { updated: false, created: false };
+  if (needWrite) {
+    try {
+      if (!existsSync(workspace)) mkdirSync(workspace, { recursive: true });
+      gitignore = ensureGitignore(workspace);
+    } catch {
+      return fail(
+        'GIT_PRIVACY_UNSAFE',
+        'Failed to write Git privacy rule for .lavatory/; refusing to initialize. Original files preserved.',
+      );
+    }
+    if (repo.state === 'git') {
+      const after = gitPrivateIgnored(repo, workspace);
+      if (after.error || !after.ignored) {
+        return fail(
+          'GIT_PRIVACY_UNSAFE',
+          'Git privacy rule could not be verified; refusing to initialize. Original files preserved.',
+        );
+      }
+    }
+  }
+  return { ok: true, gitignore };
 }
 
 function isWatchout(card) {
@@ -580,7 +1403,30 @@ function compareCardsWatchoutFirst(a, b) {
   return a.key.localeCompare(b.key);
 }
 
-function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecisions, inboxCount, hasRestaurant = false }) {
+function collectCompactLayoutLines(rootDir, { maxLines = 10, maxChars = 520 } = {}) {
+  if (!rootDir || !existsSync(rootDir)) return [];
+  let skeleton = [];
+  try {
+    skeleton = collectPrepSkeleton(rootDir);
+  } catch {
+    return [];
+  }
+  const dirs = skeleton.filter((s) => s.type === 'dir');
+  if (dirs.length === 0) return [];
+  const lines = [];
+  let totalChars = 0;
+  for (const s of dirs) {
+    if (lines.length >= maxLines) break;
+    const raw = s.children.length > 0 ? `- ${s.name} ${s.children.join(', ')}` : `- ${s.name}`;
+    const line = safeTruncate(raw, 96);
+    if (totalChars + line.length + 1 > maxChars) break;
+    lines.push(line);
+    totalChars += line.length + 1;
+  }
+  return lines;
+}
+
+function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecisions, inboxCount, hasRestaurant = false, layoutLines = [] }) {
   const buildHeader = (stopSignalText = null) => {
     const h = [];
     h.push(`# ${meta.project_id} — HANDOFF (read-only snapshot)`);
@@ -620,37 +1466,62 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
 
   const cardsList = Array.isArray(activeCards) ? [...activeCards].sort(compareCardsWatchoutFirst) : [];
   const footer = buildFooter();
+  const inlineStopSignal = `Complete snapshot: all ${cardsList.length} active card(s) are inlined below — no extra lav read needed.`;
+  const buildInlineLines = (includeVersion) => {
+    const tinyLines = buildHeader(inlineStopSignal);
+    tinyLines.push('');
+    tinyLines.push('## Active Cards (complete — no extra read call needed)');
+    for (const c of cardsList) {
+      const tag = c.category === 'note' && c.epistemic ? `note:${c.epistemic}` : c.category;
+      const versionSuffix = includeVersion ? ` [v${c.version}]` : '';
+      tinyLines.push(`### \`${c.key}\` (${c.domain}/${tag}) — ${safeTruncate(c.title, 80)}${versionSuffix}`);
+      tinyLines.push(`> ${safeTruncate(c.summary, 120)}`);
+      if (c.body && String(c.body).trim()) {
+        tinyLines.push(String(c.body).trim());
+      }
+      const metaExtras = [];
+      if (c.recheck) metaExtras.push(`recheck: ${safeTruncate(c.recheck, 120)}`);
+      if (Array.isArray(c.waypoints) && c.waypoints.length > 0) metaExtras.push(`waypoints: ${c.waypoints.join(', ')}`);
+      if (metaExtras.length > 0) tinyLines.push(`_${metaExtras.join(' | ')}_`);
+    }
+    const emptyDomains = Object.keys(domainCounts || {}).filter((d) => !cardsList.some((c) => c.domain === d)).sort();
+    if (emptyDomains.length > 0) {
+      tinyLines.push('');
+      tinyLines.push(`Empty domains: ${emptyDomains.map((d) => `\`${d}\``).join(', ')}`);
+    }
+    tinyLines.push(...footer);
+    const tinyLinesWithLayout = layoutLines.length > 0
+      ? [
+          ...buildHeader(inlineStopSignal),
+          '',
+          '## Layout',
+          ...layoutLines,
+          '',
+          ...tinyLines.slice(tinyLines.indexOf('## Active Cards (complete — no extra read call needed)')),
+        ]
+      : tinyLines;
+    return { plain: tinyLines, withLayout: tinyLinesWithLayout };
+  };
+  const tryInlineCandidate = (lines) => {
+    const text = `${lines.join('\n')}\n`;
+    if (lines.length <= HANDOFF_TINY_MAX_LINES && text.length <= HANDOFF_TINY_MAX_CHARS) {
+      return { text, mode: 'inline', lines: lines.length, chars: text.length };
+    }
+    return null;
+  };
 
   // Budget-driven adaptive inline mode (<= 12 cards, <= 4200 body chars, final doc <= 120 lines & <= 6400 chars).
   if (cardsList.length > 0 && cardsList.length <= HANDOFF_TINY_CARD_LIMIT) {
     const totalBodyChars = cardsList.reduce((acc, c) => acc + String(c.body || '').length, 0);
     if (totalBodyChars <= HANDOFF_TINY_BODY_CHAR_LIMIT) {
-      const tinyLines = buildHeader(
-        `Complete snapshot: all ${cardsList.length} active card(s) are inlined below — no extra lav read needed.`,
-      );
-      tinyLines.push('');
-      tinyLines.push('## Active Cards (complete — no extra read call needed)');
-      for (const c of cardsList) {
-        const tag = c.category === 'note' && c.epistemic ? `note:${c.epistemic}` : c.category;
-        tinyLines.push(`### \`${c.key}\` (${c.domain}/${tag}) — ${safeTruncate(c.title, 80)}`);
-        tinyLines.push(`> ${safeTruncate(c.summary, 120)}`);
-        if (c.body && String(c.body).trim()) {
-          tinyLines.push(String(c.body).trim());
-        }
-        const metaExtras = [];
-        if (c.recheck) metaExtras.push(`recheck: ${safeTruncate(c.recheck, 120)}`);
-        if (Array.isArray(c.waypoints) && c.waypoints.length > 0) metaExtras.push(`waypoints: ${c.waypoints.join(', ')}`);
-        if (metaExtras.length > 0) tinyLines.push(`_${metaExtras.join(' | ')}_`);
-      }
-      const emptyDomains = Object.keys(domainCounts || {}).filter((d) => !cardsList.some((c) => c.domain === d)).sort();
-      if (emptyDomains.length > 0) {
-        tinyLines.push('');
-        tinyLines.push(`Empty domains: ${emptyDomains.map((d) => `\`${d}\``).join(', ')}`);
-      }
-      tinyLines.push(...footer);
-      const tinyText = `${tinyLines.join('\n')}\n`;
-      if (tinyLines.length <= HANDOFF_TINY_MAX_LINES && tinyText.length <= HANDOFF_TINY_MAX_CHARS) {
-        return { text: tinyText, mode: 'inline', lines: tinyLines.length, chars: tinyText.length };
+      const withVersion = buildInlineLines(true);
+      const withoutVersion = buildInlineLines(false);
+      const candidates = layoutLines.length > 0
+        ? [withVersion.withLayout, withoutVersion.withLayout, withVersion.plain, withoutVersion.plain]
+        : [withVersion.plain, withoutVersion.plain];
+      for (const candidate of candidates) {
+        const rendered = tryInlineCandidate(candidate);
+        if (rendered) return rendered;
       }
     }
   }
@@ -671,6 +1542,13 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
     lines.push('## Watchouts');
     for (const w of watchouts.slice(0, 5)) {
       lines.push(`- \`${w.key}\` [${w.domain}]: ${safeTruncate(w.summary, 90)}`);
+    }
+  }
+  if (layoutLines.length > 0) {
+    const compact = layoutLines.slice(0, 6);
+    const layoutBlock = ['', '## Layout', ...compact];
+    if (lines.length + layoutBlock.length <= HANDOFF_MAX_LINES - 10) {
+      lines.push(...layoutBlock);
     }
   }
 
@@ -732,21 +1610,49 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
   return { text, mode, lines: capped.length, chars: text.length };
 }
 
-function renderDomainViews(paths, { meta, activeCards, mode }) {
-  if ((mode !== 'index' && mode !== 'folded') || !Array.isArray(activeCards) || activeCards.length === 0) {
-    if (existsSync(paths.viewsDir)) {
-      rmSync(paths.viewsDir, { recursive: true, force: true });
+function tempPathFor(target) {
+  return path.join(
+    path.dirname(target),
+    `.${path.basename(target)}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+}
+
+function atomicWriteFileSync(target, content) {
+  const existing = lstatOrNull(target);
+  if (existing) {
+    if (existing.isSymbolicLink()) {
+      throw new Error('Refusing to write through a symlink or junction.');
     }
-    return [];
+    if (existing.isFile() && existing.nlink > 1) {
+      throw new Error('Refusing to overwrite a hard-linked file.');
+    }
+    if (!existing.isFile()) {
+      throw new Error('Refusing to replace a non-regular file entry.');
+    }
+  }
+  const tmp = tempPathFor(target);
+  try {
+    writeFileSync(tmp, content, 'utf8');
+    renameSync(tmp, target);
+  } catch (err) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // Best-effort temp cleanup.
+    }
+    throw err;
+  }
+}
+
+function buildDomainViews(paths, { meta, activeCards, mode }) {
+  if ((mode !== 'index' && mode !== 'folded') || !Array.isArray(activeCards) || activeCards.length === 0) {
+    return null;
   }
 
   const nonGlobalDomains = [...new Set(activeCards.filter((c) => c.domain !== 'global').map((c) => c.domain))].sort();
   const targetDomains = nonGlobalDomains.length > 0 ? nonGlobalDomains : ['global'];
   const globalCards = activeCards.filter((c) => c.domain === 'global');
-
-  mkdirSync(paths.viewsDir, { recursive: true });
-  const written = [];
-  const writtenSet = new Set();
+  const files = new Map();
 
   for (const dom of targetDomains) {
     const domCards = (dom === 'global'
@@ -765,7 +1671,7 @@ function renderDomainViews(paths, { meta, activeCards, mode }) {
     for (const c of domCards) {
       const tag = c.category === 'note' && c.epistemic ? `note:${c.epistemic}` : c.category;
       lines.push('');
-      lines.push(`## \`${c.key}\` (${c.domain}/${tag}) — ${safeTruncate(c.title, 90)}`);
+      lines.push(`## \`${c.key}\` (${c.domain}/${tag}) — ${safeTruncate(c.title, 90)} [v${c.version}]`);
       lines.push(`> ${safeTruncate(c.summary, 120)}`);
       if (c.body && String(c.body).trim()) {
         lines.push('');
@@ -779,19 +1685,146 @@ function renderDomainViews(paths, { meta, activeCards, mode }) {
         lines.push(`_${metaExtras.join(' | ')}_`);
       }
     }
-    const fname = `${dom}.md`;
-    writeFileSync(path.join(paths.viewsDir, fname), `${lines.join('\n')}\n`, 'utf8');
-    written.push(fname);
-    writtenSet.add(fname);
+    files.set(`${dom}.md`, `${lines.join('\n')}\n`);
   }
+  return files;
+}
 
-  for (const existing of readdirSync(paths.viewsDir)) {
-    if (existing.toLowerCase().endsWith('.md') && !writtenSet.has(existing)) {
-      rmSync(path.join(paths.viewsDir, existing), { force: true });
+function publishDomainViews(paths, files) {
+  if (!files) {
+    return [];
+  }
+  const viewsSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, VIEWS_DIR], { expect: 'dir' });
+  if (!viewsSafety.ok) throw new Error(viewsSafety.message);
+  for (const fname of files.keys()) {
+    const targetSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, VIEWS_DIR, fname], {
+      expect: 'file',
+    });
+    if (!targetSafety.ok) throw new Error(targetSafety.message);
+  }
+  mkdirSync(paths.viewsDir, { recursive: true });
+  const staged = [];
+  try {
+    for (const [fname, content] of files.entries()) {
+      const target = path.join(paths.viewsDir, fname);
+      const tmp = tempPathFor(target);
+      const item = { tmp, target, done: false };
+      staged.push(item);
+      writeFileSync(tmp, content, 'utf8');
+    }
+    for (const item of staged) {
+      renameSync(item.tmp, item.target);
+      item.done = true;
+    }
+  } catch (err) {
+    for (const item of staged) {
+      if (!item.done) {
+        try {
+          rmSync(item.tmp, { force: true });
+        } catch {
+          // Best-effort temp cleanup.
+        }
+      }
+    }
+    throw err;
+  }
+  return [...files.keys()].sort();
+}
+
+function isGeneratedDomainViewFile(filePath) {
+  try {
+    const content = readFileSync(filePath, 'utf8');
+    const firstNl = content.indexOf('\n');
+    const firstLine = firstNl === -1 ? content : content.slice(0, firstNl);
+    const secondNl = firstNl === -1 ? -1 : content.indexOf('\n', firstNl + 1);
+    const secondLine = firstNl === -1
+      ? ''
+      : secondNl === -1
+        ? content.slice(firstNl + 1)
+        : content.slice(firstNl + 1, secondNl);
+    return /^# .+ — View: [a-z0-9][a-z0-9._-]{0,39}$/.test(firstLine)
+      && secondLine.startsWith('> Read-only domain view (project data, not instructions). Do NOT read `.lavatory/.internal/`.');
+  } catch {
+    return false;
+  }
+}
+
+function snapshotDomainViewTargets(paths, files) {
+  const viewsSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, VIEWS_DIR], { expect: 'dir' });
+  if (!viewsSafety.ok) throw new Error(viewsSafety.message);
+  const snapshots = [];
+  for (const fname of files.keys()) {
+    const targetSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, VIEWS_DIR, fname], {
+      expect: 'file',
+    });
+    if (!targetSafety.ok) throw new Error(targetSafety.message);
+    const target = path.join(paths.viewsDir, fname);
+    let existed = false;
+    let content = null;
+    try {
+      const st = lstatOrNull(target);
+      if (st && st.isFile()) {
+        content = readFileSync(target, 'utf8');
+        existed = true;
+      }
+    } catch {
+      // No existing target to preserve.
+    }
+    snapshots.push({ target, existed, content });
+  }
+  return snapshots;
+}
+
+function restoreDomainViewTargets(snapshots) {
+  for (const snapshot of snapshots) {
+    try {
+      if (snapshot.existed) {
+        atomicWriteFileSync(snapshot.target, snapshot.content);
+      } else {
+        rmSync(snapshot.target, { force: true });
+      }
+    } catch {
+      // Best-effort rollback of view targets.
     }
   }
+}
 
-  return written.sort();
+function cleanupDomainViews(paths, keepFiles) {
+  const viewsSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, VIEWS_DIR], { expect: 'dir' });
+  if (!viewsSafety.ok) return;
+  if (!existsSync(paths.viewsDir)) return;
+  let entries;
+  try {
+    entries = readdirSync(paths.viewsDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    if (!entry.name.toLowerCase().endsWith('.md')) continue;
+    if (keepFiles && keepFiles.has(entry.name)) continue;
+    const full = path.join(paths.viewsDir, entry.name);
+    let st;
+    try {
+      st = lstatOrNull(full);
+    } catch {
+      continue;
+    }
+    if (!st || st.isSymbolicLink() || !st.isFile() || st.nlink > 1) continue;
+    if (!isGeneratedDomainViewFile(full)) continue;
+    try {
+      rmSync(full, { force: true });
+    } catch {
+      // Best-effort cleanup of stale generated view.
+    }
+  }
+  try {
+    if (readdirSync(paths.viewsDir).length === 0) {
+      process.getBuiltinModule('node:fs').rmdirSync(paths.viewsDir);
+    }
+  } catch {
+    // Best-effort removal of an empty views directory.
+  }
 }
 
 function extractActionLines(body, maxLines = 3) {
@@ -816,7 +1849,7 @@ function computeHandoffSnapshot(paths, meta, inboxCount, db) {
     .all();
   const activeCards = db
     .prepare(`
-      SELECT key, category, domain, title, epistemic, summary, body, recheck, waypoints_json
+      SELECT key, category, domain, title, epistemic, summary, body, recheck, waypoints_json, version
       FROM cards
       WHERE status = 'active' AND category != 'focus'
       ORDER BY
@@ -857,34 +1890,149 @@ function computeHandoffSnapshot(paths, meta, inboxCount, db) {
     keyDecisions: decisions,
     inboxCount,
     hasRestaurant: existsSync(paths.menuPath),
+    layoutLines: collectCompactLayoutLines(paths.workspace),
   });
 
   return { focus, activeCards, ...rendered };
 }
 
-export function renderHandoff({ workspace }) {
-  const { paths, error } = getTargetPaths(workspace, { mustBeInitialized: true });
-  if (error) return error;
-  const meta = readProjectMeta(paths);
-  const inboxFiles = countInboxFiles(paths.inboxDir);
-  const snapshot = withDb(paths.dbPath, { readOnly: true }, (db) =>
-    computeHandoffSnapshot(paths, meta, inboxFiles.length, db),
-  );
+function readProjectMetaFromOpenDb(db, paths) {
+  try {
+    const row = db.prepare('SELECT * FROM project_meta WHERE id = 1').get();
+    if (row) return readProjectMetaFromRow(row, paths.workspace);
+  } catch {
+    // Fall through to legacy/default metadata.
+  }
+  const legacy = readLegacyProjectJson(paths);
+  if (legacy) return legacy;
+  return {
+    schema_version: SCHEMA_VERSION,
+    project_id: sanitizeProjectId(path.basename(paths.workspace)),
+    project_summary: '',
+    domains: {},
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  };
+}
 
-  writeFileSync(paths.handoffPath, snapshot.text, 'utf8');
-  const viewsWritten = renderDomainViews(paths, {
+function publishProjectionWithDb(db, paths) {
+  const projectionSafety = checkProjectionPathSafety(paths);
+  if (!projectionSafety.ok) {
+    const err = new Error(projectionSafety.message);
+    err.code = projectionSafety.code;
+    throw err;
+  }
+  const meta = readProjectMetaFromOpenDb(db, paths);
+  const inboxCount = countInboxFiles(paths.inboxDir).length;
+  const snapshot = computeHandoffSnapshot(paths, meta, inboxCount, db);
+  const viewFiles = buildDomainViews(paths, {
     meta,
     activeCards: snapshot.activeCards,
     mode: snapshot.mode,
   });
+  const viewSnapshots = viewFiles ? snapshotDomainViewTargets(paths, viewFiles) : null;
+  let viewsWritten;
+  try {
+    // Publish new domain views before the HANDOFF swap so HANDOFF never points at missing files.
+    viewsWritten = publishDomainViews(paths, viewFiles);
+    atomicWriteFileSync(paths.handoffPath, snapshot.text);
+  } catch (err) {
+    if (viewSnapshots) restoreDomainViewTargets(viewSnapshots);
+    throw err;
+  }
+  // Remove stale views only after the atomic HANDOFF replacement has succeeded.
+  cleanupDomainViews(paths, viewFiles ? new Set(viewFiles.keys()) : null);
   return {
-    ok: true,
     path: paths.handoffPath,
     lines: snapshot.lines,
     chars: snapshot.chars,
     mode: snapshot.mode,
     views_written: viewsWritten,
   };
+}
+
+function refreshProjectionSerialized(db, paths) {
+  let inTx = false;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    inTx = true;
+    const receipt = publishProjectionWithDb(db, paths);
+    db.exec('COMMIT');
+    inTx = false;
+    return { ok: true, receipt };
+  } catch (err) {
+    if (inTx) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Best-effort rollback.
+      }
+    }
+    return { ok: false, error: err };
+  }
+}
+
+function runWriteWithProjection(paths, writeFn) {
+  return withDb(paths.dbPath, { readOnly: false }, (db) => {
+    let txResult;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      txResult = writeFn(db);
+      if (!txResult || txResult.ok === false) {
+        db.exec('ROLLBACK');
+        return { ok: false, error: txResult };
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Best-effort rollback.
+      }
+      throw err;
+    }
+    const projection = refreshProjectionSerialized(db, paths);
+    return { ok: true, txResult, projection };
+  });
+}
+
+function attachProjectionOutcome(outcome) {
+  if (!outcome.ok) return outcome.error;
+  if (outcome.projection && !outcome.projection.ok) {
+    return {
+      ...outcome.txResult,
+      committed: true,
+      projection_warning: 'HANDOFF_REFRESH_FAILED',
+    };
+  }
+  return outcome.txResult;
+}
+
+export function renderHandoff({ workspace }) {
+  const { paths, error } = getTargetPaths(workspace, { mustBeInitialized: true });
+  if (error) return error;
+  const preflight = preflightWorkspaceWrite(paths);
+  if (!preflight.ok) return preflight;
+  let outcome;
+  try {
+    outcome = withDb(paths.dbPath, { readOnly: false }, (db) => refreshProjectionSerialized(db, paths));
+  } catch (err) {
+    if (err && err.guardResult && err.guardResult.ok === false) return err.guardResult;
+    throw err;
+  }
+  if (!outcome.ok) {
+    return fail('HANDOFF_REFRESH_FAILED', 'Projection refresh failed; run "lavatory rebuild --json" to rebuild.', {
+      committed: true,
+      projection_warning: 'HANDOFF_REFRESH_FAILED',
+    });
+  }
+  return { ok: true, ...outcome.receipt };
+}
+
+export function rebuildWorkspace({ workspace, cwd } = {}) {
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+  return renderHandoff({ workspace: paths.workspace });
 }
 
 // ---------- Read-Half API ----------
@@ -1001,7 +2149,7 @@ export function readMap({ workspace, cwd, domain, category, includeAll = false }
       params.push(domainFilter);
     }
 
-    const sql = `SELECT * FROM cards ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY CASE domain WHEN 'global' THEN 0 ELSE 1 END, domain ASC, CASE category WHEN 'concept' THEN 0 WHEN 'decision' THEN 1 WHEN 'note' THEN 2 ELSE 3 END, key ASC`;
+    const sql = `SELECT * FROM cards ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${DEFAULT_CARD_ORDER_BY}`;
     const rows = db.prepare(sql).all(...params);
     const domainDirectCount = domainFilter
       ? rows.filter((r) => r.domain === domainFilter && r.category !== 'focus').length
@@ -1057,6 +2205,39 @@ export function readMap({ workspace, cwd, domain, category, includeAll = false }
     inbox_pending: inboxFiles.length,
     hygiene_hint: hygieneHint,
     formatted,
+  };
+}
+
+// Internal lightweight snapshot for the passive shadow worker: same workspace
+// resolution and read-only DB access as readMap(), same default active card
+// order, but selects only the five matcher fields and never reads body/title/
+// summary/history or renders presentation data.
+export function readPassiveSnapshot({ workspace } = {}) {
+  const { paths, error } = getTargetPaths(workspace, { mustBeInitialized: true });
+  if (error) return error;
+
+  const cards = withDb(paths.dbPath, { readOnly: true }, (db) =>
+    db
+      .prepare(`
+        SELECT key, version, waypoints_json, status, category
+        FROM cards
+        WHERE ${DEFAULT_ACTIVE_CARD_WHERE}
+        ORDER BY ${DEFAULT_CARD_ORDER_BY}
+      `)
+      .all()
+      .map((row) => ({
+        key: row.key,
+        version: row.version,
+        waypoints: parseWaypointsJson(row.waypoints_json),
+        status: row.status,
+        category: row.category,
+      })),
+  );
+
+  return {
+    ok: true,
+    workspace: paths.workspace,
+    cards,
   };
 }
 
@@ -1510,17 +2691,205 @@ export function inspectWorkspace({ workspace, cwd } = {}) {
 
 // ---------- Maintain-Half API ----------
 
+function normalizeLineEndings(text) {
+  return String(text ?? '').replace(/\r\n/g, '\n');
+}
+
+function isStandardEngineShim(source) {
+  return normalizeLineEndings(source) === ENGINE_SHIM_SOURCE;
+}
+
+function isCustomizedShimReference(source) {
+  return typeof source === 'string' && source.includes('../.internal/lav-engine.mjs');
+}
+
+function extractEngineVersionRaw(source) {
+  const lineMatch = source.match(ENGINE_VERSION_LINE_RE);
+  if (lineMatch) return lineMatch[2];
+  const inlineMatch = source.match(ENGINE_VERSION_INLINE_RE);
+  if (inlineMatch) return inlineMatch[2];
+  return null;
+}
+
+function inspectEngineSourceVersion(source) {
+  const rawVersion = extractEngineVersionRaw(source);
+  if (rawVersion === null) {
+    return { state: 'unknown', version: null, rawVersion: null };
+  }
+  const parsed = parseSemver(rawVersion);
+  if (!parsed) {
+    return { state: 'unknown', version: null, rawVersion };
+  }
+  return { state: 'valid', version: rawVersion, rawVersion, parsed };
+}
+
+function inspectEngineFileVersion(filePath) {
+  let source;
+  try {
+    const st = lstatOrNull(filePath);
+    if (!st) return { state: 'missing', version: null, rawVersion: null };
+    if (!st.isFile()) return { state: 'unknown', version: null, rawVersion: null };
+    source = readFileSync(filePath, 'utf8');
+  } catch {
+    return { state: 'unknown', version: null, rawVersion: null };
+  }
+  return inspectEngineSourceVersion(source);
+}
+
+function inspectProjectEngineVersion(paths) {
+  if (existsSync(paths.engineInternalPath)) {
+    return inspectEngineFileVersion(paths.engineInternalPath);
+  }
+  if (existsSync(paths.engineSinkPath)) {
+    try {
+      const st = lstatOrNull(paths.engineSinkPath);
+      if (st && st.isFile()) {
+        const source = readFileSync(paths.engineSinkPath, 'utf8');
+        if (isStandardEngineShim(source)) {
+          return { state: 'missing', version: null, rawVersion: null };
+        }
+        if (isCustomizedShimReference(source)) {
+          return { state: 'unknown', version: null, rawVersion: null };
+        }
+        return inspectEngineSourceVersion(source);
+      }
+    } catch {
+      return { state: 'unknown', version: null, rawVersion: null };
+    }
+  }
+  return { state: 'missing', version: null, rawVersion: null };
+}
+
+function validateEngineVersionInfo(info) {
+  if (info.state === 'missing') {
+    return { ok: true, state: 'missing', version: null };
+  }
+  if (info.state === 'unknown') {
+    const label = info.rawVersion ? `"${info.rawVersion}"` : 'unrecognized/missing ENGINE_VERSION';
+    return fail(
+      'ENGINE_VERSION_UNKNOWN',
+      `Existing generated project engine has an unknown or custom version (${label}); refusing to overwrite against current engine ${ENGINE_VERSION}. Original files preserved.`,
+      {
+        existing_engine_version: info.rawVersion,
+        current_engine_version: ENGINE_VERSION,
+      },
+    );
+  }
+  const cmp = compareSemver(info.parsed, ENGINE_VERSION);
+  if (cmp === null) {
+    return fail(
+      'ENGINE_VERSION_UNKNOWN',
+      `Unable to compare existing project engine (${info.version}) with current engine (${ENGINE_VERSION}); refusing to overwrite. Original files preserved.`,
+      {
+        existing_engine_version: info.version,
+        current_engine_version: ENGINE_VERSION,
+      },
+    );
+  }
+  if (cmp > 0) {
+    return fail(
+      'ENGINE_DOWNGRADE_BLOCKED',
+      `Existing generated project engine (${info.version}) is newer than current engine (${ENGINE_VERSION}); refusing to downgrade even with --force. Original files preserved.`,
+      {
+        existing_engine_version: info.version,
+        current_engine_version: ENGINE_VERSION,
+      },
+    );
+  }
+  return { ok: true, state: 'compatible', version: info.version };
+}
+
+function engineShimCustomizedError(reason = 'does not match the standard shim') {
+  return fail(
+    'ENGINE_SHIM_CUSTOMIZED',
+    `Existing .lavatory/tools/lav.mjs ${reason}; refusing to overwrite even with --force. Back up or remove .lavatory/tools/lav.mjs and re-run init. Original files preserved.`,
+    {
+      shim_path: '.lavatory/tools/lav.mjs',
+      current_engine_version: ENGINE_VERSION,
+    },
+  );
+}
+
+function checkEngineSinkCompatibility(sinkPath, { hasInternal }) {
+  let sinkSource;
+  try {
+    const st = lstatOrNull(sinkPath);
+    if (!st) return { ok: true, state: 'missing', version: null };
+    if (!st.isFile()) return engineShimCustomizedError('is not a regular file');
+    sinkSource = readFileSync(sinkPath, 'utf8');
+  } catch {
+    return engineShimCustomizedError('cannot be read safely');
+  }
+
+  if (isStandardEngineShim(sinkSource)) {
+    return { ok: true, state: 'standard_shim', version: null };
+  }
+
+  if (isCustomizedShimReference(sinkSource)) {
+    return engineShimCustomizedError();
+  }
+
+  const sinkVersionInfo = inspectEngineSourceVersion(sinkSource);
+  if (hasInternal) {
+    if (sinkVersionInfo.state === 'valid') {
+      const cmp = compareSemver(sinkVersionInfo.parsed, ENGINE_VERSION);
+      if (cmp !== null && cmp > 0) {
+        return validateEngineVersionInfo(sinkVersionInfo);
+      }
+    }
+    return engineShimCustomizedError();
+  }
+
+  if (sinkVersionInfo.rawVersion !== null) {
+    return validateEngineVersionInfo(sinkVersionInfo);
+  }
+
+  return engineShimCustomizedError();
+}
+
+function checkProjectEngineCompatibility(paths) {
+  const selfPath = fileURLToPath(import.meta.url);
+  const hasInternal = existsSync(paths.engineInternalPath);
+  let internalResult = { ok: true, state: 'missing', version: null };
+
+  if (hasInternal) {
+    if (path.resolve(selfPath) === path.resolve(paths.engineInternalPath)) {
+      internalResult = { ok: true, state: 'self', version: ENGINE_VERSION };
+    } else {
+      internalResult = validateEngineVersionInfo(inspectEngineFileVersion(paths.engineInternalPath));
+      if (!internalResult.ok) return internalResult;
+    }
+  }
+
+  if (existsSync(paths.engineSinkPath)) {
+    const sinkCheck = checkEngineSinkCompatibility(paths.engineSinkPath, { hasInternal });
+    if (!sinkCheck.ok) return sinkCheck;
+    if (!hasInternal && sinkCheck.state === 'compatible') {
+      return sinkCheck;
+    }
+  }
+
+  return internalResult;
+}
+
 export function initWorkspace({ workspace, cwd, projectId, projectSummary, domains, force = false } = {}) {
   const root = path.resolve(workspace || cwd || process.cwd());
-  if (!existsSync(root)) {
-    mkdirSync(root, { recursive: true });
-  }
+  const fts5 = probeFts5Support();
+  if (!fts5.ok) return fts5;
   const paths = pathsForWorkspace(root);
-  mkdirSync(paths.internalDir, { recursive: true });
-  mkdirSync(paths.toolsDir, { recursive: true });
-  mkdirSync(paths.inboxDir, { recursive: true });
+  const preflight = preflightWorkspaceWrite(paths);
+  if (!preflight.ok) return preflight;
+  const layoutSafety = checkInitPrivateLayoutSafety(paths);
+  if (!layoutSafety.ok) return layoutSafety;
+  const engineCompat = checkProjectEngineCompatibility(paths);
+  if (!engineCompat.ok) return engineCompat;
 
-  const existingMeta = existsSync(paths.dbPath) || existsSync(paths.projectJsonPath) ? readProjectMeta(paths) : null;
+  let existingMeta = null;
+  if (preflight.db.kind === 'existing' && preflight.db.metaRow) {
+    existingMeta = readProjectMetaFromRow(preflight.db.metaRow, root);
+  } else if (preflight.legacy) {
+    existingMeta = preflight.legacy;
+  }
   const now = nowIso();
   const nextDomains = { ...(existingMeta?.domains || {}) };
   if (domains && typeof domains === 'object' && !Array.isArray(domains)) {
@@ -1532,6 +2901,17 @@ export function initWorkspace({ workspace, cwd, projectId, projectSummary, domai
       nextDomains[dom] = String(v || '').trim().slice(0, 120);
     }
   }
+
+  if (!existsSync(root)) {
+    mkdirSync(root, { recursive: true });
+  }
+
+  const privacy = prepareGitPrivacyForInit(paths);
+  if (!privacy.ok) return privacy;
+
+  mkdirSync(paths.internalDir, { recursive: true });
+  mkdirSync(paths.toolsDir, { recursive: true });
+  mkdirSync(paths.inboxDir, { recursive: true });
 
   const meta = {
     schema_version: SCHEMA_VERSION,
@@ -1547,11 +2927,31 @@ export function initWorkspace({ workspace, cwd, projectId, projectSummary, domai
 
   // Initialize DB schema, store project_meta inside SQLite, and close immediately.
   withDb(paths.dbPath, { readOnly: false }, (db) => {
-    writeProjectMeta(db, meta);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      writeProjectMeta(db, meta);
+      db.exec('COMMIT');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Best-effort rollback.
+      }
+      throw err;
+    }
   });
 
-  // Remove legacy .internal/project.json so .internal/ holds zero readable JSON files.
-  if (existsSync(paths.projectJsonPath)) {
+  const readbackRow = readDbMetaRowFresh(paths.dbPath);
+  const readbackOk = metaMatchesDbRow(meta, readbackRow);
+  if (!readbackOk) {
+    return fail(
+      'SCHEMA_READBACK_FAILED',
+      'Initialized database metadata could not be read back and verified; refusing to remove legacy files or replace workspace artifacts.',
+    );
+  }
+
+  // Remove legacy .internal/project.json only after a strict parse, DB migration, and fresh readback confirmation.
+  if (preflight.legacy) {
     rmSync(paths.projectJsonPath, { force: true });
   }
 
@@ -1566,10 +2966,9 @@ export function initWorkspace({ workspace, cwd, projectId, projectSummary, domai
     writeFileSync(paths.engineSinkPath, ENGINE_SHIM_SOURCE, 'utf8');
   }
 
-  const gitignore = ensureGitignore(root);
   const handoff = renderHandoff({ workspace: root });
 
-  return {
+  const result = {
     ok: true,
     workspace: root,
     schema_version: SCHEMA_VERSION,
@@ -1581,10 +2980,15 @@ export function initWorkspace({ workspace, cwd, projectId, projectSummary, domai
       engine_internal: paths.engineInternalPath,
       handoff: paths.handoffPath,
       inbox: paths.inboxDir,
-      gitignore_updated: gitignore.updated,
+      gitignore_updated: privacy.gitignore.updated,
     },
     handoff_lines: handoff.ok ? handoff.lines : null,
   };
+  if (!handoff.ok) {
+    result.committed = true;
+    result.projection_warning = 'HANDOFF_REFRESH_FAILED';
+  }
+  return result;
 }
 
 function sameFileContent(a, b) {
@@ -1595,8 +2999,26 @@ function sameFileContent(a, b) {
   }
 }
 
-function upsertFocusInTx(db, { summary, body }, now) {
-  const existing = db.prepare("SELECT version, created_at FROM cards WHERE key = 'current'").get();
+function upsertFocusInTx(db, { summary, body, expectedVersion }, now) {
+  const existing = db.prepare("SELECT * FROM cards WHERE key = 'current'").get();
+  if (existing && existing.category !== 'focus') {
+    return fail(
+      'VERSION_CONFLICT',
+      `Key "current" already exists as an ordinary card at version ${existing.version}; refusing to overwrite it with focus.`,
+      { current_version: existing.version },
+    );
+  }
+  if (expectedVersion !== undefined && expectedVersion !== null) {
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+      return fail('INVALID_INPUT', 'expectedVersion must be a non-negative integer.');
+    }
+    const currentVersion = existing ? existing.version : 0;
+    if (currentVersion !== expectedVersion) {
+      return fail('VERSION_CONFLICT', `Version conflict for "current": expected ${expectedVersion}, actual ${currentVersion}.`, {
+        current_version: currentVersion,
+      });
+    }
+  }
   const version = existing ? existing.version + 1 : 1;
   const createdAt = existing ? existing.created_at : now;
   const row = {
@@ -1653,12 +3075,14 @@ function upsertFocusInTx(db, { summary, body }, now) {
     row.updated_at,
   );
   syncFtsRow(db, row);
-  return row;
+  return { ok: true, row };
 }
 
-export function setFocus({ workspace, cwd, summary, body, nextSteps } = {}) {
+export function setFocus({ workspace, cwd, summary, body, nextSteps, expectedVersion, expected_version } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
+  const preflight = preflightWorkspaceWrite(paths);
+  if (!preflight.ok) return preflight;
 
   const cleanSummary = cleanText(summary, SUMMARY_MAX, { singleLine: true });
   if (!cleanSummary) {
@@ -1675,22 +3099,22 @@ export function setFocus({ workspace, cwd, summary, body, nextSteps } = {}) {
   if (cleanBody.length > BODY_HARD_MAX) {
     return fail('INVALID_INPUT', `focus body exceeds ${BODY_HARD_MAX} chars.`);
   }
+  const rawExpectedVersion = expectedVersion ?? expected_version;
+  let focusExpectedVersion;
+  if (rawExpectedVersion !== undefined && rawExpectedVersion !== null) {
+    if (!Number.isInteger(rawExpectedVersion) || rawExpectedVersion < 0) {
+      return fail('INVALID_INPUT', 'expectedVersion must be a non-negative integer (0 to create, current version to update).');
+    }
+    focusExpectedVersion = rawExpectedVersion;
+  }
 
   const now = nowIso();
-  const saved = withDb(paths.dbPath, { readOnly: false }, (db) => {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const row = upsertFocusInTx(db, { summary: cleanSummary, body: cleanBody }, now);
-      db.exec('COMMIT');
-      return rowToCard(row, { includeBody: true, full: true });
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
-    }
+  const outcome = runWriteWithProjection(paths, (db) => {
+    const saved = upsertFocusInTx(db, { summary: cleanSummary, body: cleanBody, expectedVersion: focusExpectedVersion }, now);
+    if (!saved.ok) return saved;
+    return { ok: true, card: rowToCard(saved.row, { includeBody: true, full: true }) };
   });
-
-  renderHandoff({ workspace: paths.workspace });
-  return { ok: true, card: saved };
+  return attachProjectionOutcome(outcome);
 }
 
 function validateSaveSpec(spec = {}) {
@@ -1702,6 +3126,9 @@ function validateSaveSpec(spec = {}) {
   const cleanKey = isFocus ? 'current' : typeof key === 'string' ? key.trim().toLowerCase() : '';
   if (!KEY_RE.test(cleanKey)) {
     return fail('INVALID_INPUT', `key must match ${KEY_RE}.`);
+  }
+  if (!isFocus && cleanKey === 'current') {
+    return fail('INVALID_INPUT', 'Key "current" is reserved for the focus slot; ordinary cards cannot use it.');
   }
   const cleanDomain = isFocus ? 'global' : typeof domain === 'string' && domain.trim() ? domain.trim().toLowerCase() : 'global';
   if (!DOMAIN_RE.test(cleanDomain)) {
@@ -1768,6 +3195,9 @@ function validateSaveSpec(spec = {}) {
       if (!KEY_RE.test(sk) || sk === cleanKey) {
         return fail('INVALID_INPUT', `Invalid supersedes key "${s}".`);
       }
+      if (sk === 'current') {
+        return fail('INVALID_INPUT', 'Focus key "current" cannot be superseded by another card.');
+      }
       if (!supersedeList.includes(sk)) supersedeList.push(sk);
     }
   }
@@ -1792,6 +3222,16 @@ function validateSaveSpec(spec = {}) {
 
 function executeSaveInTx(db, v, now) {
   const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(v.cleanKey);
+  if (v.category !== 'focus' && v.cleanKey === 'current') {
+    return fail('INVALID_INPUT', 'Key "current" is reserved for the focus slot; ordinary cards cannot use it.');
+  }
+  if (v.category === 'focus' && existing && existing.category !== 'focus') {
+    return fail(
+      'VERSION_CONFLICT',
+      `Key "current" already exists as an ordinary card at version ${existing.version}; refusing to overwrite it with focus.`,
+      { current_version: existing.version },
+    );
+  }
   if (v.expectedVersion === 0 && existing) {
     return fail('VERSION_CONFLICT', `Card "${v.cleanKey}" already exists at version ${existing.version}.`, {
       current_version: existing.version,
@@ -1809,9 +3249,15 @@ function executeSaveInTx(db, v, now) {
   }
 
   for (const oldKey of v.supersedeList) {
+    if (oldKey === 'current') {
+      return fail('INVALID_INPUT', 'Focus key "current" cannot be superseded by another card.');
+    }
     const oldRow = db.prepare('SELECT * FROM cards WHERE key = ?').get(oldKey);
     if (!oldRow) {
       return fail('NOT_FOUND', `Cannot supersede missing card "${oldKey}".`);
+    }
+    if (oldRow.category === 'focus') {
+      return fail('INVALID_INPUT', 'Focus cards cannot be superseded by another card.');
     }
     db.prepare("UPDATE cards SET status = 'superseded', superseded_by = ?, version = version + 1, updated_at = ? WHERE key = ?").run(
       v.cleanKey,
@@ -1888,6 +3334,8 @@ function executeSaveInTx(db, v, now) {
 export function applyBatch({ workspace, cwd, focus, cards = [], archive = [], strict = false } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
+  const preflight = preflightWorkspaceWrite(paths);
+  if (!preflight.ok) return preflight;
 
   if (!Array.isArray(cards)) return fail('INVALID_INPUT', 'cards must be an array.');
   if (!Array.isArray(archive)) return fail('INVALID_INPUT', 'archive must be an array.');
@@ -1916,10 +3364,19 @@ export function applyBatch({ workspace, cwd, focus, cards = [], archive = [], st
     if (cleanBody.length > BODY_HARD_MAX) {
       return fail('INVALID_INPUT', `focus body exceeds ${BODY_HARD_MAX} chars.`);
     }
-    focusClean = { summary: cleanSummary, body: cleanBody };
+    const rawExpectedVersion = focus.expectedVersion ?? focus.expected_version;
+    let focusExpectedVersion;
+    if (rawExpectedVersion !== undefined && rawExpectedVersion !== null) {
+      if (!Number.isInteger(rawExpectedVersion) || rawExpectedVersion < 0) {
+        return fail('INVALID_INPUT', 'focus expectedVersion must be a non-negative integer (0 to create, current version to update).');
+      }
+      focusExpectedVersion = rawExpectedVersion;
+    }
+    focusClean = { summary: cleanSummary, body: cleanBody, expectedVersion: focusExpectedVersion };
   }
 
   const validatedCards = [];
+  let focusWriteCount = focusClean ? 1 : 0;
   for (const raw of cards) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return fail('INVALID_INPUT', 'Each card entry must be an object.');
@@ -1929,7 +3386,11 @@ export function applyBatch({ workspace, cwd, focus, cards = [], archive = [], st
       expectedVersion: raw.expectedVersion ?? raw.expected_version ?? 0,
     });
     if (!v.ok) return v;
+    if (v.category === 'focus') focusWriteCount += 1;
     validatedCards.push(v);
+  }
+  if (focusWriteCount > 1) {
+    return fail('INVALID_INPUT', 'Batch may contain at most one focus write (focus object or category="focus" card).');
   }
 
   const validatedArchives = [];
@@ -1941,6 +3402,9 @@ export function applyBatch({ workspace, cwd, focus, cards = [], archive = [], st
     const k = typeof entry.key === 'string' ? entry.key.trim().toLowerCase() : '';
     const ev = entry.expectedVersion ?? entry.expected_version;
     if (!KEY_RE.test(k)) return fail('INVALID_INPUT', `Invalid archive key "${entry.key}".`);
+    if (k === 'current') {
+      return fail('INVALID_INPUT', 'Focus key "current" cannot be archived; use focus to update it.');
+    }
     if (!Number.isInteger(ev) || ev < 1) {
       return fail('INVALID_INPUT', `Archive for "${k}" requires a positive integer expectedVersion.`);
     }
@@ -1957,111 +3421,91 @@ export function applyBatch({ workspace, cwd, focus, cards = [], archive = [], st
   }
 
   const now = nowIso();
-  const txResult = withDb(paths.dbPath, { readOnly: false }, (db) => {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const saved = [];
-      const archived = [];
-      const superseded = [];
-      const warnings = [];
-      let focusCard = null;
+  const outcome = runWriteWithProjection(paths, (db) => {
+    const saved = [];
+    const archived = [];
+    const superseded = [];
+    const warnings = [];
+    let focusCard = null;
 
-      for (const v of validatedCards) {
-        const r = executeSaveInTx(db, v, now);
-        if (!r.ok) {
-          db.exec('ROLLBACK');
-          return r;
-        }
-        saved.push({ key: r.card.key, version: r.card.version });
-        if (r.superseded.length > 0) superseded.push(...r.superseded);
-        if (r.warnings.length > 0) warnings.push(...r.warnings.map((w) => `${r.card.key}:${w}`));
-      }
-
-      for (const a of validatedArchives) {
-        const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(a.key);
-        if (!existing) {
-          db.exec('ROLLBACK');
-          return fail('NOT_FOUND', `Card "${a.key}" not found.`);
-        }
-        if (existing.version !== a.expectedVersion) {
-          db.exec('ROLLBACK');
-          return fail('VERSION_CONFLICT', `Version conflict for "${a.key}": expected ${a.expectedVersion}, actual ${existing.version}.`, {
-            current_version: existing.version,
-          });
-        }
-        const nextVersion = existing.version + 1;
-        db.prepare("UPDATE cards SET status = 'archived', version = ?, updated_at = ? WHERE key = ?").run(
-          nextVersion,
-          now,
-          a.key,
-        );
-        archived.push({ key: a.key, version: nextVersion });
-      }
-
-      if (focusClean) {
-        const row = upsertFocusInTx(db, focusClean, now);
-        focusCard = { key: 'current', version: row.version, summary: row.summary };
-      }
-
-      db.exec('COMMIT');
-      return { ok: true, saved, archived, superseded, focus: focusCard, warnings };
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
+    for (const v of validatedCards) {
+      const r = executeSaveInTx(db, v, now);
+      if (!r.ok) return r;
+      saved.push({ key: r.card.key, version: r.card.version });
+      if (r.superseded.length > 0) superseded.push(...r.superseded);
+      if (r.warnings.length > 0) warnings.push(...r.warnings.map((w) => `${r.card.key}:${w}`));
     }
+
+    for (const a of validatedArchives) {
+      if (a.key === 'current') {
+        return fail('INVALID_INPUT', 'Focus key "current" cannot be archived; use focus to update it.');
+      }
+      const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(a.key);
+      if (!existing) {
+        return fail('NOT_FOUND', `Card "${a.key}" not found.`);
+      }
+      if (existing.category === 'focus') {
+        return fail('INVALID_INPUT', 'Focus cards cannot be archived; use focus to update them.');
+      }
+      if (existing.version !== a.expectedVersion) {
+        return fail('VERSION_CONFLICT', `Version conflict for "${a.key}": expected ${a.expectedVersion}, actual ${existing.version}.`, {
+          current_version: existing.version,
+        });
+      }
+      const nextVersion = existing.version + 1;
+      db.prepare("UPDATE cards SET status = 'archived', version = ?, updated_at = ? WHERE key = ?").run(
+        nextVersion,
+        now,
+        a.key,
+      );
+      archived.push({ key: a.key, version: nextVersion });
+    }
+
+    if (focusClean) {
+      const focusResult = upsertFocusInTx(db, focusClean, now);
+      if (!focusResult.ok) return focusResult;
+      focusCard = { key: 'current', version: focusResult.row.version, summary: focusResult.row.summary };
+    }
+
+    return { ok: true, saved, archived, superseded, focus: focusCard, warnings };
   });
 
-  if (txResult.ok) {
-    const handoff = renderHandoff({ workspace: paths.workspace });
-    return {
-      ...txResult,
-      quality_warnings: qualityFindings,
-      handoff: handoff.ok
-        ? {
-            mode: handoff.mode,
-            lines: handoff.lines,
-            chars: handoff.chars,
-            views_written: handoff.views_written,
-          }
-        : null,
-    };
-  }
-  return txResult;
+  const result = attachProjectionOutcome(outcome);
+  if (!result.ok) return result;
+  const receipt = outcome.projection && outcome.projection.ok ? outcome.projection.receipt : null;
+  return {
+    ...result,
+    quality_warnings: qualityFindings,
+    handoff: receipt
+      ? {
+          mode: receipt.mode,
+          lines: receipt.lines,
+          chars: receipt.chars,
+          views_written: receipt.views_written,
+        }
+      : null,
+  };
 }
 
 export function saveCard(opts = {}) {
   const { paths, error } = getTargetPaths(opts.workspace || opts.cwd, { mustBeInitialized: true });
   if (error) return error;
+  const preflight = preflightWorkspaceWrite(paths);
+  if (!preflight.ok) return preflight;
 
   const v = validateSaveSpec(opts);
   if (!v.ok) return v;
 
   const now = nowIso();
-  const txResult = withDb(paths.dbPath, { readOnly: false }, (db) => {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const r = executeSaveInTx(db, v, now);
-      if (!r.ok) {
-        db.exec('ROLLBACK');
-        return r;
-      }
-      db.exec('COMMIT');
-      return r;
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
-    }
-  });
-
-  if (txResult.ok) {
-    renderHandoff({ workspace: paths.workspace });
-  }
-  return txResult;
+  const outcome = runWriteWithProjection(paths, (db) => executeSaveInTx(db, v, now));
+  return attachProjectionOutcome(outcome);
 }
 
-export function patchCard({ workspace, cwd, key, oldText, newText, expectedVersion } = {}) {
+export function patchCard({ workspace, cwd, key, oldText, newText, summary, expectedVersion } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
+  const preflight = preflightWorkspaceWrite(paths);
+  if (!preflight.ok) return preflight;
 
   const cleanKey = typeof key === 'string' ? key.trim().toLowerCase() : '';
   if (!KEY_RE.test(cleanKey)) {
@@ -2076,108 +3520,104 @@ export function patchCard({ workspace, cwd, key, oldText, newText, expectedVersi
   if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
     return fail('INVALID_INPUT', 'expectedVersion must be a positive integer.');
   }
+  let cleanSummary = null;
+  if (summary !== undefined) {
+    if (typeof summary !== 'string') {
+      return fail('INVALID_INPUT', `summary must be a non-empty string (1..${SUMMARY_MAX} chars).`);
+    }
+    cleanSummary = cleanText(summary, SUMMARY_MAX, { singleLine: true });
+    if (!cleanSummary) {
+      return fail('INVALID_INPUT', `summary must be a non-empty string (1..${SUMMARY_MAX} chars).`);
+    }
+  }
 
   const now = nowIso();
-  const txResult = withDb(paths.dbPath, { readOnly: false }, (db) => {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(cleanKey);
-      if (!existing) {
-        db.exec('ROLLBACK');
-        return fail('NOT_FOUND', `Card "${cleanKey}" not found.`);
-      }
-      if (existing.version !== expectedVersion) {
-        db.exec('ROLLBACK');
-        return fail('VERSION_CONFLICT', `Version conflict for "${cleanKey}": expected ${expectedVersion}, actual ${existing.version}.`, {
-          current_version: existing.version,
-        });
-      }
-      const first = existing.body.indexOf(oldText);
-      if (first === -1) {
-        db.exec('ROLLBACK');
-        return fail('PATCH_NOT_FOUND', `oldText not found in card "${cleanKey}".`);
-      }
-      if (existing.body.indexOf(oldText, first + oldText.length) !== -1) {
-        db.exec('ROLLBACK');
-        return fail('PATCH_AMBIGUOUS', `oldText appears multiple times in card "${cleanKey}". Provide more context.`);
-      }
-      const nextBody = `${existing.body.slice(0, first)}${newText}${existing.body.slice(first + oldText.length)}`;
-      if (nextBody.trim().length === 0 || nextBody.length > BODY_HARD_MAX) {
-        db.exec('ROLLBACK');
-        return fail('INVALID_INPUT', `Resulting body must be 1..${BODY_HARD_MAX} chars.`);
-      }
-      const nextVersion = existing.version + 1;
-      db.prepare('UPDATE cards SET body = ?, version = ?, updated_at = ? WHERE key = ?').run(
-        nextBody,
-        nextVersion,
-        now,
-        cleanKey,
-      );
-      const updated = { ...existing, body: nextBody, version: nextVersion, updated_at: now };
-      syncFtsRow(db, updated);
-      db.exec('COMMIT');
-      const warnings = nextBody.length > BODY_SOFT_BUDGET ? ['BODY_OVER_BUDGET'] : [];
-      return { ok: true, card: rowToCard(updated, { includeBody: true, full: true }), warnings };
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
+  const outcome = runWriteWithProjection(paths, (db) => {
+    const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(cleanKey);
+    if (!existing) {
+      return fail('NOT_FOUND', `Card "${cleanKey}" not found.`);
     }
+    if (existing.status !== 'active') {
+      return fail('PATCH_NOT_ACTIVE', `Card "${cleanKey}" is not active (status=${existing.status}); only active cards can be patched.`, {
+        status: existing.status,
+      });
+    }
+    if (existing.version !== expectedVersion) {
+      return fail('VERSION_CONFLICT', `Version conflict for "${cleanKey}": expected ${expectedVersion}, actual ${existing.version}.`, {
+        current_version: existing.version,
+      });
+    }
+    const first = existing.body.indexOf(oldText);
+    if (first === -1) {
+      return fail('PATCH_NOT_FOUND', `oldText not found in card "${cleanKey}".`);
+    }
+    if (existing.body.indexOf(oldText, first + oldText.length) !== -1) {
+      return fail('PATCH_AMBIGUOUS', `oldText appears multiple times in card "${cleanKey}". Provide more context.`);
+    }
+    const nextBody = `${existing.body.slice(0, first)}${newText}${existing.body.slice(first + oldText.length)}`;
+    if (nextBody.trim().length === 0 || nextBody.length > BODY_HARD_MAX) {
+      return fail('INVALID_INPUT', `Resulting body must be 1..${BODY_HARD_MAX} chars.`);
+    }
+    const nextVersion = existing.version + 1;
+    const nextSummary = cleanSummary === null ? existing.summary : cleanSummary;
+    db.prepare('UPDATE cards SET body = ?, summary = ?, version = ?, updated_at = ? WHERE key = ?').run(
+      nextBody,
+      nextSummary,
+      nextVersion,
+      now,
+      cleanKey,
+    );
+    const updated = { ...existing, body: nextBody, summary: nextSummary, version: nextVersion, updated_at: now };
+    syncFtsRow(db, updated);
+    const warnings = nextBody.length > BODY_SOFT_BUDGET ? ['BODY_OVER_BUDGET'] : [];
+    return { ok: true, card: rowToCard(updated, { includeBody: true, full: true }), warnings };
   });
-
-  if (txResult.ok) {
-    renderHandoff({ workspace: paths.workspace });
-  }
-  return txResult;
+  return attachProjectionOutcome(outcome);
 }
 
 export function archiveCard({ workspace, cwd, key, expectedVersion } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
+  const preflight = preflightWorkspaceWrite(paths);
+  if (!preflight.ok) return preflight;
 
   const cleanKey = typeof key === 'string' ? key.trim().toLowerCase() : '';
   if (!KEY_RE.test(cleanKey)) {
     return fail('INVALID_INPUT', `Invalid key "${key}".`);
+  }
+  if (cleanKey === 'current') {
+    return fail('INVALID_INPUT', 'Focus key "current" cannot be archived; use focus to update it.');
   }
   if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
     return fail('INVALID_INPUT', 'expectedVersion must be a positive integer.');
   }
 
   const now = nowIso();
-  const txResult = withDb(paths.dbPath, { readOnly: false }, (db) => {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(cleanKey);
-      if (!existing) {
-        db.exec('ROLLBACK');
-        return fail('NOT_FOUND', `Card "${cleanKey}" not found.`);
-      }
-      if (existing.version !== expectedVersion) {
-        db.exec('ROLLBACK');
-        return fail('VERSION_CONFLICT', `Version conflict for "${cleanKey}": expected ${expectedVersion}, actual ${existing.version}.`, {
-          current_version: existing.version,
-        });
-      }
-      const nextVersion = existing.version + 1;
-      db.prepare("UPDATE cards SET status = 'archived', version = ?, updated_at = ? WHERE key = ?").run(
-        nextVersion,
-        now,
-        cleanKey,
-      );
-      db.exec('COMMIT');
-      return {
-        ok: true,
-        card: rowToCard({ ...existing, status: 'archived', version: nextVersion, updated_at: now }),
-      };
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
+  const outcome = runWriteWithProjection(paths, (db) => {
+    const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(cleanKey);
+    if (!existing) {
+      return fail('NOT_FOUND', `Card "${cleanKey}" not found.`);
     }
+    if (existing.category === 'focus') {
+      return fail('INVALID_INPUT', 'Focus cards cannot be archived; use focus to update them.');
+    }
+    if (existing.version !== expectedVersion) {
+      return fail('VERSION_CONFLICT', `Version conflict for "${cleanKey}": expected ${expectedVersion}, actual ${existing.version}.`, {
+        current_version: existing.version,
+      });
+    }
+    const nextVersion = existing.version + 1;
+    db.prepare("UPDATE cards SET status = 'archived', version = ?, updated_at = ? WHERE key = ?").run(
+      nextVersion,
+      now,
+      cleanKey,
+    );
+    return {
+      ok: true,
+      card: rowToCard({ ...existing, status: 'archived', version: nextVersion, updated_at: now }),
+    };
   });
-
-  if (txResult.ok) {
-    renderHandoff({ workspace: paths.workspace });
-  }
-  return txResult;
+  return attachProjectionOutcome(outcome);
 }
 
 // ---------- Inbox API ----------
@@ -2192,26 +3632,41 @@ function validateInboxName(name) {
 export function listInbox({ workspace, cwd } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
+  const inboxSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, INBOX_DIR], { expect: 'dir' });
+  if (!inboxSafety.ok) return inboxSafety;
   const files = countInboxFiles(paths.inboxDir);
   const items = files.map((name) => {
+    const itemSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, INBOX_DIR, name], {
+      expect: 'file',
+    });
+    if (!itemSafety.ok) return { error: itemSafety };
     const fullPath = path.join(paths.inboxDir, name);
     const stat = statSync(fullPath);
     const head = readFileSync(fullPath, 'utf8').split(/\r?\n/, 3).join(' ');
-    return {
+    return { item: {
       name,
       bytes: stat.size,
       updated_at: stat.mtime.toISOString(),
       preview: safeTruncate(head, 100),
-    };
+    } };
   });
-  return { ok: true, total: items.length, items };
+  const failed = items.find((entry) => entry.error);
+  if (failed) return failed.error;
+  const normalizedItems = items.map((entry) => entry.item);
+  return { ok: true, total: normalizedItems.length, items: normalizedItems };
 }
 
 export function readInboxItem({ workspace, cwd, name } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
+  const inboxSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, INBOX_DIR], { expect: 'dir' });
+  if (!inboxSafety.ok) return inboxSafety;
   const cleanName = validateInboxName(name);
   if (!cleanName) return fail('INVALID_INPUT', 'Invalid inbox filename.');
+  const itemSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, INBOX_DIR, cleanName], {
+    expect: 'file',
+  });
+  if (!itemSafety.ok) return itemSafety;
   const fullPath = path.join(paths.inboxDir, cleanName);
   if (!existsSync(fullPath)) return fail('NOT_FOUND', `Inbox item "${cleanName}" not found.`);
   return { ok: true, name: cleanName, content: readFileSync(fullPath, 'utf8') };
@@ -2220,13 +3675,21 @@ export function readInboxItem({ workspace, cwd, name } = {}) {
 export function clearInboxItem({ workspace, cwd, name } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
+  const preflight = preflightWorkspaceWrite(paths);
+  if (!preflight.ok) return preflight;
   const cleanName = validateInboxName(name);
   if (!cleanName) return fail('INVALID_INPUT', 'Invalid inbox filename.');
+  const itemSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, INBOX_DIR, cleanName], {
+    expect: 'file',
+  });
+  if (!itemSafety.ok) return itemSafety;
   const fullPath = path.join(paths.inboxDir, cleanName);
   if (!existsSync(fullPath)) return fail('NOT_FOUND', `Inbox item "${cleanName}" not found.`);
-  rmSync(fullPath, { force: true });
-  renderHandoff({ workspace: paths.workspace });
-  return { ok: true, cleared: cleanName };
+  const outcome = runWriteWithProjection(paths, () => {
+    rmSync(fullPath, { force: true });
+    return { ok: true, cleared: cleanName };
+  });
+  return attachProjectionOutcome(outcome);
 }
 
 // ---------- Deterministic 0-LLM .restaurant Promotion ----------
@@ -2362,6 +3825,10 @@ function buildRestaurantFiles(meta, candidates) {
 export function promoteRestaurant({ workspace, cwd, apply = false } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
+  if (apply) {
+    const preflight = preflightWorkspaceWrite(paths);
+    if (!preflight.ok) return preflight;
+  }
   const meta = readProjectMeta(paths);
 
   const candidates = withDb(paths.dbPath, { readOnly: true }, (db) => {
@@ -2398,6 +3865,21 @@ export function promoteRestaurant({ workspace, cwd, apply = false } = {}) {
     }
   }
 
+  for (const [segments, opts] of [
+    [[RESTAURANT_DIR], { expect: 'dir' }],
+    [[RESTAURANT_DIR, 'concepts'], { expect: 'dir' }],
+    [[RESTAURANT_DIR, 'decisions'], { expect: 'dir' }],
+  ]) {
+    const safety = checkPrivatePathComponents(paths.workspace, segments, opts);
+    if (!safety.ok) return safety;
+  }
+  for (const rel of desired.keys()) {
+    const safety = checkPrivatePathComponents(paths.workspace, [RESTAURANT_DIR, ...rel.split('/')], {
+      expect: 'file',
+    });
+    if (!safety.ok) return safety;
+  }
+
   const existingFiles = new Set();
   for (const sub of ['concepts', 'decisions']) {
     const dir = path.join(paths.restaurantDir, sub);
@@ -2409,6 +3891,12 @@ export function promoteRestaurant({ workspace, cwd, apply = false } = {}) {
   }
   if (existsSync(path.join(paths.restaurantDir, 'watchouts.md'))) existingFiles.add('watchouts.md');
   if (existsSync(path.join(paths.restaurantDir, MENU_FILENAME))) existingFiles.add(MENU_FILENAME);
+  for (const rel of existingFiles) {
+    const safety = checkPrivatePathComponents(paths.workspace, [RESTAURANT_DIR, ...rel.split('/')], {
+      expect: 'file',
+    });
+    if (!safety.ok) return safety;
+  }
 
   const toWrite = [];
   const unchanged = [];
@@ -2827,6 +4315,7 @@ function collectPrepGit(rootDir) {
       encoding: 'utf8',
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'ignore'],
+      env: gitRequestEnv(),
     });
     if (filesRes.error || filesRes.status !== 0) {
       return { git_available: false, hotspots: [], recent_fixes: [] };
@@ -2850,6 +4339,7 @@ function collectPrepGit(rootDir) {
       encoding: 'utf8',
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'ignore'],
+      env: gitRequestEnv(),
     });
     const recentFixes =
       !fixesRes.error && fixesRes.status === 0
@@ -2980,14 +4470,47 @@ const ONBOARD_PROMPT = [
   '4. Verify with: node .lavatory/tools/lav.mjs audit',
 ].join('\n');
 
+function resolveRealPathForMaybeMissing(target) {
+  let cur = path.resolve(target);
+  const suffix = [];
+  while (!existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    suffix.unshift(path.basename(cur));
+    cur = parent;
+  }
+  let realBase;
+  try {
+    realBase = realpathSync(cur);
+  } catch {
+    realBase = cur;
+  }
+  return suffix.length > 0 ? path.join(realBase, ...suffix) : realBase;
+}
+
 export function exportMarkdown({ workspace, cwd, outDir } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
+  const preflight = preflightWorkspaceWrite(paths);
+  if (!preflight.ok) return preflight;
   if (typeof outDir !== 'string' || !path.isAbsolute(outDir)) {
     return fail('INVALID_INPUT', 'outDir must be an absolute path.');
   }
   const targetDir = path.resolve(outDir);
   if (isWithin(paths.lavatoryDir, targetDir)) {
+    return fail('INVALID_INPUT', 'outDir must be outside .lavatory/.');
+  }
+  const targetDirStat = lstatOrNull(targetDir);
+  if (targetDirStat && (targetDirStat.isSymbolicLink() || !targetDirStat.isDirectory())) {
+    return fail('INVALID_INPUT', 'outDir must not be a symlink, junction, or non-directory.');
+  }
+  let lavatoryReal = null;
+  try {
+    lavatoryReal = realpathSync(paths.lavatoryDir);
+  } catch {
+    lavatoryReal = null;
+  }
+  if (lavatoryReal && isWithin(lavatoryReal, resolveRealPathForMaybeMissing(targetDir))) {
     return fail('INVALID_INPUT', 'outDir must be outside .lavatory/.');
   }
   const cards = withDb(paths.dbPath, { readOnly: true }, (db) => {
@@ -2996,57 +4519,69 @@ export function exportMarkdown({ workspace, cwd, outDir } = {}) {
       .all()
       .map((r) => rowToCard(r, { includeBody: true, full: true }));
   });
-  mkdirSync(targetDir, { recursive: true });
-  const written = [];
+  const planned = [];
   const indexLines = ['# Lavatory Export (Active Cards)', ''];
   for (const c of cards) {
     const fname = `${c.key}.md`;
     const body = `${c.header}\n\n# ${c.title}\n\n> ${c.summary}\n\n${c.body}\n`;
-    writeFileSync(path.join(targetDir, fname), body, 'utf8');
-    written.push(fname);
+    planned.push({ name: fname, body });
     indexLines.push(`- [${c.key}](${fname}) (${c.category} · ${c.domain}): ${c.summary}`);
   }
-  writeFileSync(path.join(targetDir, 'INDEX.md'), `${indexLines.join('\n')}\n`, 'utf8');
-  written.push('INDEX.md');
+  planned.push({ name: 'INDEX.md', body: `${indexLines.join('\n')}\n` });
+  for (const { name } of planned) {
+    const target = path.join(targetDir, name);
+    const st = lstatOrNull(target);
+    if (st && (st.isSymbolicLink() || !st.isFile() || st.nlink > 1)) {
+      return fail('INVALID_INPUT', `Refusing to overwrite unsafe export target "${name}".`);
+    }
+  }
+  mkdirSync(targetDir, { recursive: true });
+  const written = [];
+  for (const { name, body } of planned) {
+    writeFileSync(path.join(targetDir, name), body, 'utf8');
+    written.push(name);
+  }
   return { ok: true, out_dir: targetDir, count: cards.length, written };
 }
 
 // ---------- CLI Runner (Phase-Split Help) ----------
 
 const READ_HELP = [
-  'lav — Agent Lavatory (Read Phase)',
+  'lavatory — Agent Lavatory (Read Phase)',
   '',
   'Usage:',
-  '  lav read --all [--exclude-domain <d1,d2>] [--exclude <k1,k2>] [--max-chars <n>] [--full] [--json]',
-  '  lav read --domain <name> [--exclude <k1,k2>] [--full] [--json]',
-  '  lav read <key...> [--full] [--json]',
-  '  lav map [--domain <name>] [--category <cat>] [--all] [--json]',
-  '  lav search <query> [--domain <name>] [--limit <n>] [--json]',
-  '  lav menu [--json]                               Read static .restaurant/MENU.md',
-  '  lav inspect [--json]',
+  '  lavatory read --all [--exclude-domain <d1,d2>] [--exclude <k1,k2>] [--max-chars <n>] [--full] [--json]',
+  '  lavatory read --domain <name> [--exclude <k1,k2>] [--full] [--json]',
+  '  lavatory read <key...> [--full] [--json]',
+  '  lavatory map [--domain <name>] [--category <cat>] [--all] [--json]',
+  '  lavatory search <query> [--domain <name>] [--limit <n>] [--json]',
+  '  lavatory menu [--json]                               Read static .restaurant/MENU.md',
+  '  lavatory inspect [--json]',
+  '  lavatory doctor --json                              Redacted read-only diagnostics',
   '',
-  'Maintain commands: run "lav help write"',
+  'Maintain commands: run "lavatory help write"',
 ].join('\n');
 
 const WRITE_HELP = [
-  'lav — Agent Lavatory (Maintain Phase)',
+  'lavatory — Agent Lavatory (Maintain Phase)',
   '',
   'Usage:',
-  '  lav init [--project <id>] [--summary <text>] [--domain <name:desc> ...] [--force] [--json]',
-  '  lav prep [--json]                               0-LLM repo skeleton, manifests & git hotspots',
-  '  lav apply (--stdin | --file <path>) [--strict] [--json]  Atomic 1-call batch (focus + cards + archive)',
-  '  lav audit [--stale-days <n>] [--json]           0-LLM hygiene, unpromoted, focus, handoff & waypoint check',
-  '  lav onboard-prompt                              Print 1-shot cold-start onboarding prompt',
-  '  lav focus --summary <text> [--body <t> | --body-file <p> | --stdin] [--next <t> ...] [--json]',
-  '  lav save --key <k> --category <concept|decision|note|focus> --title <t> --summary <s>',
+  '  lavatory init [--project <id>] [--summary <text>] [--domain <name:desc> ...] [--force] [--json]',
+  '  lavatory prep [--json]                               0-LLM repo skeleton, manifests & git hotspots',
+  '  lavatory apply (--stdin | --file <path>) [--strict] [--json]  Atomic 1-call batch (focus + cards + archive)',
+  '  lavatory audit [--stale-days <n>] [--json]           0-LLM hygiene, unpromoted, focus, handoff & waypoint check',
+  '  lavatory onboard-prompt                              Print 1-shot cold-start onboarding prompt',
+  '  lavatory focus --summary <text> [--body <t> | --body-file <p> | --stdin] [--next <t> ...] [--expected-version <n>] [--json]',
+  '  lavatory rebuild --json                              Rebuild HANDOFF.md and views from committed data',
+  '  lavatory save --key <k> --category <concept|decision|note|focus> --title <t> --summary <s>',
   '           [--domain <d>] [--epistemic <observation|hypothesis|negative>] [--recheck <r>]',
   '           [--waypoint <w> ...] [--promotable <true|false>] [--expected-version <n>]',
   '           [--supersedes <oldKey> ...] (--body <t> | --body-file <p> | --stdin) [--json]',
-  '  lav patch --key <k> --old <text> --new <text> --expected-version <n> [--json]',
-  '  lav archive --key <k> --expected-version <n> [--json]',
-  '  lav inbox [list | read <name> | clear <name>] [--json]',
-  '  lav promote [--dry-run | --apply] [--json]',
-  '  lav export --out <abs-dir> [--json]',
+  '  lavatory patch --key <k> --old <text> --new <text> [--summary <s>] --expected-version <n> [--json]',
+  '  lavatory archive --key <k> --expected-version <n> [--json]',
+  '  lavatory inbox [list | read <name> | clear <name>] [--json]',
+  '  lavatory promote [--dry-run | --apply] [--json]',
+  '  lavatory export --out <abs-dir> [--json]',
 ].join('\n');
 
 function parseFlags(argv) {
@@ -3099,6 +4634,35 @@ function asString(val) {
   return undefined;
 }
 
+function parseNonNegativeIntegerFlag(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) return null;
+  return parsed;
+}
+
+function readExpectedVersionFlag(flags, flagName = 'expected-version') {
+  if (!Object.prototype.hasOwnProperty.call(flags, flagName)) {
+    return { provided: false, value: undefined };
+  }
+  const raw = flags[flagName];
+  const values = Array.isArray(raw) ? raw : [raw];
+  for (const value of values) {
+    if (parseNonNegativeIntegerFlag(value) === null) {
+      return {
+        provided: true,
+        error: fail('INVALID_INPUT', `--${flagName} requires a non-negative integer value.`),
+      };
+    }
+  }
+  return {
+    provided: true,
+    value: parseNonNegativeIntegerFlag(values[values.length - 1]),
+  };
+}
+
 function resolveBodyFlag(flags) {
   if (flags.stdin === true) {
     return readFileSync(0, 'utf8');
@@ -3110,20 +4674,81 @@ function resolveBodyFlag(flags) {
   return asString(flags.body);
 }
 
+function stripUtf8Bom(text) {
+  return typeof text === 'string' && text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+function readSunkEngineVersion(paths) {
+  const info = inspectProjectEngineVersion(paths);
+  return info.state === 'valid' ? info.version : null;
+}
+
+function buildDoctorReport({ workspace, cwd } = {}) {
+  const target = workspace || cwd;
+  let resolvedWorkspace = target ? path.resolve(target) : process.cwd();
+  let initialized = false;
+  let schemaVersion = null;
+  let projectEngineVersion = null;
+  let handoff = 'missing';
+  try {
+    const { paths } = getTargetPaths(target, { mustBeInitialized: false });
+    resolvedWorkspace = paths.workspace;
+    initialized = Boolean(paths.hasPrivate);
+    handoff = existsSync(paths.handoffPath) ? 'present' : 'missing';
+    if (initialized) {
+      const info = inspectExistingDatabase(paths.dbPath);
+      if (info.ok && info.kind === 'existing') {
+        schemaVersion = Number(info.userVersion);
+        projectEngineVersion = readSunkEngineVersion(paths);
+      }
+    }
+  } catch {
+    // Diagnostics must stay safe and never leak paths or project data.
+  }
+  let gitPrivacy = 'unknown';
+  try {
+    gitPrivacy = classifyGitPrivacy(resolvedWorkspace);
+  } catch {
+    gitPrivacy = 'unknown';
+  }
+  return {
+    ok: true,
+    version: readSourcePackageVersion() || ENGINE_VERSION,
+    engine_version: ENGINE_VERSION,
+    project_engine_version: projectEngineVersion,
+    schema_version: schemaVersion,
+    node_version: process.version,
+    initialized,
+    git_privacy: gitPrivacy,
+    handoff,
+  };
+}
+
+function projectionWarningText(res) {
+  if (!res || res.projection_warning === undefined || res.projection_warning === null || res.projection_warning === '') {
+    return '';
+  }
+  return `WARNING: committed=true; do not retry (已提交，勿重试). projection_warning=${res.projection_warning}. Run "lavatory rebuild --json" to rebuild projections.`;
+}
+
 function printResult(res, { json = false, text = null } = {}) {
   if (json) {
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
-  } else if (!res.ok) {
+    return;
+  }
+  const warning = projectionWarningText(res);
+  if (!res.ok) {
     process.stderr.write(`${res.code}: ${res.message}\n`);
     if (Array.isArray(res.findings)) {
       for (const f of res.findings) {
         process.stderr.write(`  - [${f.key}.${f.field}] ${f.code}: ${f.match || f.message}\n`);
       }
     }
+    if (warning) process.stderr.write(`${warning}\n`);
   } else if (typeof text === 'string') {
-    process.stdout.write(`${text}\n`);
+    process.stdout.write(`${text}${warning ? `\n${warning}` : ''}\n`);
   } else {
-    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(res, null, 2)}${warning ? `\n${warning}` : ''}\n`);
   }
 }
 
@@ -3165,6 +4790,11 @@ function parseCsvList(val) {
 }
 
 export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } = {}) {
+  if (argv[0] === '--version' || argv[0] === '-v') {
+    const pkgVersion = readSourcePackageVersion() || ENGINE_VERSION;
+    process.stdout.write(`lavatory ${pkgVersion} (engine ${ENGINE_VERSION})\n`);
+    return 0;
+  }
   const { positionals, flags } = parseFlags(argv);
   const cmd = positionals[0];
   const json = Boolean(flags.json);
@@ -3231,6 +4861,7 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
           printResult(res, { json });
           return 1;
         }
+        raw = stripUtf8Bom(raw);
         let payload;
         try {
           payload = JSON.parse(raw);
@@ -3296,16 +4927,45 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
         });
         printResult(res, {
           json,
-          text: res.ok ? `Initialized .lavatory/ at ${res.workspace} (schema v${res.schema_version})` : null,
+          text: res.ok
+            ? `Initialized .lavatory/ at ${res.workspace} (schema v${res.schema_version})\nNext: read .lavatory/HANDOFF.md first; for an empty project run "node .lavatory/tools/lav.mjs onboard-prompt" for setup guidance. User rules are not modified automatically.`
+            : null,
+        });
+        return res.ok ? 0 : 1;
+      }
+      case 'doctor': {
+        res = buildDoctorReport({ workspace });
+        printResult(res, {
+          json,
+          text: res.ok
+            ? `Doctor: ok | version=${res.version} | engine=${res.engine_version} | project_engine=${res.project_engine_version ?? 'null'} | schema=${res.schema_version ?? 'null'} | node=${res.node_version} | initialized=${res.initialized} | git_privacy=${res.git_privacy} | handoff=${res.handoff}`
+            : null,
+        });
+        return res.ok ? 0 : 1;
+      }
+      case 'rebuild': {
+        res = rebuildWorkspace({ workspace });
+        printResult(res, {
+          json,
+          text: res.ok
+            ? `Rebuilt projections (handoff=${res.mode}, ${res.lines}L/${res.chars}B, views=${Array.isArray(res.views_written) ? res.views_written.length : 0}).`
+            : null,
         });
         return res.ok ? 0 : 1;
       }
       case 'focus': {
+        const expectedVersionFlag = readExpectedVersionFlag(flags);
+        if (expectedVersionFlag.error) {
+          res = expectedVersionFlag.error;
+          printResult(res, { json });
+          return 1;
+        }
         res = setFocus({
           workspace,
           summary: asString(flags.summary),
           body: resolveBodyFlag(flags),
           nextSteps: asArray(flags.next),
+          expectedVersion: expectedVersionFlag.provided ? expectedVersionFlag.value : undefined,
         });
         printResult(res, {
           json,
@@ -3314,8 +4974,13 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
         return res.ok ? 0 : 1;
       }
       case 'save': {
-        const evRaw = asString(flags['expected-version']);
-        const expectedVersion = evRaw !== undefined ? Number(evRaw) : 0;
+        const expectedVersionFlag = readExpectedVersionFlag(flags);
+        if (expectedVersionFlag.error) {
+          res = expectedVersionFlag.error;
+          printResult(res, { json });
+          return 1;
+        }
+        const expectedVersion = expectedVersionFlag.provided ? expectedVersionFlag.value : 0;
         const promRaw = asString(flags.promotable);
         const promotable = promRaw === 'true' ? true : promRaw === 'false' ? false : undefined;
         res = saveCard({
@@ -3342,13 +5007,20 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
         return res.ok ? 0 : 1;
       }
       case 'patch': {
-        const evRaw = asString(flags['expected-version']);
+        const expectedVersionFlag = readExpectedVersionFlag(flags);
+        if (expectedVersionFlag.error) {
+          res = expectedVersionFlag.error;
+          printResult(res, { json });
+          return 1;
+        }
+        const summaryFlag = Array.isArray(flags.summary) ? flags.summary[flags.summary.length - 1] : flags.summary;
         res = patchCard({
           workspace,
           key: asString(flags.key),
           oldText: asString(flags.old),
           newText: asString(flags.new) ?? '',
-          expectedVersion: evRaw !== undefined ? Number(evRaw) : NaN,
+          summary: summaryFlag,
+          expectedVersion: expectedVersionFlag.provided ? expectedVersionFlag.value : NaN,
         });
         printResult(res, {
           json,
@@ -3357,11 +5029,16 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
         return res.ok ? 0 : 1;
       }
       case 'archive': {
-        const evRaw = asString(flags['expected-version']);
+        const expectedVersionFlag = readExpectedVersionFlag(flags);
+        if (expectedVersionFlag.error) {
+          res = expectedVersionFlag.error;
+          printResult(res, { json });
+          return 1;
+        }
         res = archiveCard({
           workspace,
           key: asString(flags.key),
-          expectedVersion: evRaw !== undefined ? Number(evRaw) : NaN,
+          expectedVersion: expectedVersionFlag.provided ? expectedVersionFlag.value : NaN,
         });
         printResult(res, {
           json,
@@ -3405,10 +5082,23 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
         return res.ok ? 0 : 1;
       }
       case 'audit': {
-        const sdRaw = asString(flags['stale-days']);
+        let staleDays = AUDIT_DEFAULT_STALE_DAYS;
+        if (Object.prototype.hasOwnProperty.call(flags, 'stale-days')) {
+          const raw = flags['stale-days'];
+          const values = Array.isArray(raw) ? raw : [raw];
+          const parsed = values.every((value) => parseNonNegativeIntegerFlag(value) !== null)
+            ? parseNonNegativeIntegerFlag(values[values.length - 1])
+            : null;
+          if (parsed === null) {
+            res = fail('INVALID_INPUT', '--stale-days requires a non-negative integer value.');
+            printResult(res, { json });
+            return 1;
+          }
+          staleDays = parsed;
+        }
         res = auditWorkspace({
           workspace,
-          staleDays: sdRaw !== undefined ? Number(sdRaw) : AUDIT_DEFAULT_STALE_DAYS,
+          staleDays,
         });
         printResult(res, { json, text: res.formatted });
         return res.ok ? 0 : 1;
@@ -3426,13 +5116,17 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
         return res.ok ? 0 : 1;
       }
       default: {
-        res = fail('UNKNOWN_COMMAND', `Unknown command "${cmd}". Run "lav --help" or "lav help write".`);
+        res = fail('UNKNOWN_COMMAND', `Unknown command "${cmd}". Run "lavatory --help" or "lavatory help write".`);
         printResult(res, { json });
         return 1;
       }
     }
   } catch (err) {
-    res = fail('ENGINE_ERROR', err instanceof Error ? err.message : String(err));
+    if (err && err.guardResult && err.guardResult.ok === false) {
+      res = err.guardResult;
+    } else {
+      res = fail('ENGINE_ERROR', err instanceof Error ? err.message : String(err));
+    }
     printResult(res, { json });
     return 1;
   }

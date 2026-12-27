@@ -1,0 +1,12 @@
+{
+  "npmPackage": "@deepseek-ai/dsh",
+  "version": "0.3.0-rc.4",
+  "model": "deepseek-flash",
+  "provider": "deepseek-official",
+  "pricingUSDPerMTok": {
+    "uncachedInput": 0.28,
+    "cacheRead": 0.028,
+    "cacheWrite": 0.28,
+    "output": 0.42
+  }
+}

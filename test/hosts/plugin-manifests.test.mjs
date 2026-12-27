@@ -5,6 +5,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve('.');
+const PACKAGE = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const VERSION = PACKAGE.version;
+const EXPECTED_VERSION = '0.4.0';
+const EXPECTED_MCP_TEMPLATE = { command: 'agent-lavatory', args: ['--mode', 'readonly'] };
 
 function readText(rel) {
   return fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -14,7 +18,14 @@ function readJson(rel) {
   return JSON.parse(readText(rel));
 }
 
-test('all plugin manifests parse cleanly and report version 0.3.1', () => {
+function stripYamlComments(text) {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n');
+}
+
+test(`all plugin manifests parse cleanly and report version ${VERSION}`, () => {
   const versionedManifests = [
     'plugin/plugin.json',
     'plugin/.claude-plugin/plugin.json',
@@ -22,12 +33,52 @@ test('all plugin manifests parse cleanly and report version 0.3.1', () => {
   ];
   for (const rel of versionedManifests) {
     const data = readJson(rel);
-    assert.equal(data.version, '0.3.1', `${rel} should be version 0.3.1`);
+    assert.equal(data.version, VERSION, `${rel} should be version ${VERSION}`);
   }
 
   for (const rel of ['plugin/mcp_config.json', 'plugin/.mcp.json', 'plugin/hooks.json', 'plugin/hooks/hooks.json']) {
     assert.doesNotThrow(() => readJson(rel), `${rel} should be valid JSON`);
   }
+});
+
+test(`version consistency includes package, lockfile, plugin manifests, templates, and engine constants (${EXPECTED_VERSION})`, async () => {
+  assert.equal(PACKAGE.version, EXPECTED_VERSION);
+  const lock = readJson('package-lock.json');
+  assert.equal(lock.version, EXPECTED_VERSION);
+  assert.equal(lock.packages[''].version, EXPECTED_VERSION);
+
+  for (const rel of [
+    'plugin/plugin.json',
+    'plugin/.claude-plugin/plugin.json',
+    'plugin/.codex-plugin/plugin.json',
+  ]) {
+    assert.equal(readJson(rel).version, EXPECTED_VERSION, `${rel} should report ${EXPECTED_VERSION}`);
+  }
+
+  for (const rel of ['plugin/mcp_config.json', 'plugin/.mcp.json']) {
+    const raw = readText(rel);
+    const server = JSON.parse(raw).mcpServers['mcp-agent-lavatory'];
+    assert.equal(server.command, EXPECTED_MCP_TEMPLATE.command, `${rel} should use ${EXPECTED_MCP_TEMPLATE.command}`);
+    assert.deepEqual(server.args, EXPECTED_MCP_TEMPLATE.args, `${rel} should preserve installed PATH readonly MCP template`);
+    assert.equal(/\bnpx\b/.test(raw), false, `${rel} must not use npx`);
+  }
+  const patchCode = stripYamlComments(readText('plugin/dsh-bundle.patch.yml'));
+  assert.equal(/\bnpx\b/.test(patchCode), false, 'plugin/dsh-bundle.patch.yml must not fall back to npx');
+  assert.equal(patchCode.includes('agent-lavatory@'), false, 'plugin/dsh-bundle.patch.yml must not reference npx version fallback');
+
+  const engine = await import(pathToFileURL(path.join(ROOT, 'src/core/lav-engine.mjs')).href);
+  assert.equal(engine.ENGINE_VERSION, EXPECTED_VERSION);
+  assert.equal(engine.SCHEMA_VERSION, 3);
+});
+
+test('lavatory-workflow SKILL.md reports stable version and uses lavatory CLI instead of stale lav', () => {
+  const skill = readText('plugin/skills/lavatory-workflow/SKILL.md');
+  assert.ok(skill.includes(`Agent Lavatory ${EXPECTED_VERSION}`), `SKILL.md should mention Agent Lavatory ${EXPECTED_VERSION}`);
+  assert.ok(skill.includes(`ENGINE_VERSION='${EXPECTED_VERSION}'`), `SKILL.md should mention ENGINE_VERSION='${EXPECTED_VERSION}'`);
+  assert.equal(skill.includes('0.4.0-rc.1'), false, 'SKILL.md must not reference 0.4.0-rc.1');
+  assert.equal(skill.includes('local candidate'), false, 'SKILL.md must not claim local candidate');
+  assert.equal(/`lav\s+promote\b/.test(skill), false, 'SKILL.md must not use stale lav CLI');
+  assert.ok(skill.includes('`lavatory promote --apply`'), 'SKILL.md should use lavatory promote --apply');
 });
 
 test('plugin manifests, hooks, rules, skill, and dsh patch contain no v0.2 history/residue references', () => {
@@ -52,14 +103,16 @@ test('plugin manifests, hooks, rules, skill, and dsh patch contain no v0.2 histo
   }
 });
 
-test('mcp_config.json and .mcp.json are byte-identical, default to --mode readonly, and omit LAVATORY_HISTORY', () => {
+test('mcp_config.json and .mcp.json are byte-identical, use installed PATH agent-lavatory --mode readonly without npx, and omit LAVATORY_HISTORY', () => {
   const a = readText('plugin/mcp_config.json');
   const b = readText('plugin/.mcp.json');
   assert.equal(a, b, 'plugin/mcp_config.json and plugin/.mcp.json must match exactly');
   assert.equal(a.includes('LAVATORY_HISTORY'), false);
+  assert.equal(/\bnpx\b/.test(a), false, 'MCP template must not use npx');
   const parsed = JSON.parse(a);
   const server = parsed.mcpServers['mcp-agent-lavatory'];
-  assert.deepEqual(server.args, ['-y', 'agent-lavatory', '--mode', 'readonly']);
+  assert.equal(server.command, EXPECTED_MCP_TEMPLATE.command);
+  assert.deepEqual(server.args, EXPECTED_MCP_TEMPLATE.args);
   assert.equal(server.env, undefined);
 });
 
@@ -81,7 +134,7 @@ test('hooks.json and hooks/hooks.json register only PreToolUse with self-contain
   assert.deepEqual(Object.keys(agyEvents), ['PreToolUse']);
   assert.equal(agyEvents.PreToolUse.length, 1);
   assert.notEqual(agyEvents.PreToolUse[0].matcher, '*');
-  assert.equal(agyEvents.PreToolUse[0].matcher, 'write_file|Write|create_file|save_file');
+  assert.equal(agyEvents.PreToolUse[0].matcher, 'write_to_file|write_file|create_file|save_file');
   assert.equal(agyEvents.PreToolUse[0].hooks[0].command, 'node ./hooks/md-nudge.mjs');
 
   const claudeRaw = readText('plugin/hooks/hooks.json');
@@ -94,13 +147,28 @@ test('hooks.json and hooks/hooks.json register only PreToolUse with self-contain
   assert.equal(claude.hooks.PreToolUse[0].hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/hooks/md-nudge.mjs"');
 });
 
-test('dsh-bundle.patch.yml pins fallback to 0.3.1, passes --mode readonly, and references agent-lavatory/dsh-plugin', () => {
-  const patch = readText('plugin/dsh-bundle.patch.yml');
-  assert.match(patch, /agent-lavatory\/dsh-plugin/);
-  assert.match(patch, /agent-lavatory@0\.3\.1/);
-  assert.match(patch, /'--mode',\s*'readonly'/);
-  assert.match(patch, /launcher\.mjs'\),\s*'--mode',\s*'readonly'/);
-  assert.match(patch, /agent-lavatory@0\.3\.1',\s*'--mode',\s*'readonly'/);
+test('dsh-bundle.patch.yml uses local launcher with --mode readonly and explicit --workspace, has no npx fallback, and references agent-lavatory/dsh-plugin', () => {
+  const patchCode = stripYamlComments(readText('plugin/dsh-bundle.patch.yml'));
+  assert.match(patchCode, /agent-lavatory\/dsh-plugin/);
+  assert.match(patchCode, /agent-lavatory\/launcher\.mjs/);
+  assert.match(patchCode, /process\.execPath/);
+  assert.match(patchCode, /['"]--mode['"],\s*['"]readonly['"]/);
+  assert.match(patchCode, /['"]--workspace['"]/);
+  assert.equal(/\bnpx\b/.test(patchCode), false, 'dsh-bundle.patch.yml must not fall back to npx');
+  assert.equal(patchCode.includes('agent-lavatory@'), false, 'dsh-bundle.patch.yml must not pin an npx package fallback');
+});
+
+test('package-lock.json root metadata matches package.json name, version, license, dependencies, bin, and engines', () => {
+  const lock = readJson('package-lock.json');
+  const root = lock.packages[''];
+  assert.equal(lock.name, PACKAGE.name);
+  assert.equal(lock.version, VERSION);
+  assert.equal(root.name, PACKAGE.name);
+  assert.equal(root.version, VERSION);
+  assert.equal(root.license, PACKAGE.license);
+  assert.deepEqual(root.dependencies, PACKAGE.dependencies);
+  assert.deepEqual(root.bin, PACKAGE.bin);
+  assert.deepEqual(root.engines, PACKAGE.engines);
 });
 
 test('dsh-plugin.mjs imports cleanly with no deleted v0.2 references', async () => {

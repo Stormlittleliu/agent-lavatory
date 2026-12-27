@@ -5,7 +5,66 @@ All notable changes to `agent-lavatory` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - prepublication (unpublished)
+
+> Prepublication release notes: prepared in this repository for `0.4.0`, **not yet published to npm**. Do not treat `0.4.0` as already published or live on npm. Use the explicit offline local installed CLI (`lavatory` / thin shim `node .lavatory/tools/lav.mjs` / locally installed `agent-lavatory`) rather than remote `npx` pulls. Historical `[0.4.0-rc.1]` and earlier entries below are preserved as history.
+
+### Added
+
+- **Engine downgrade guard (`ENGINE_DOWNGRADE_BLOCKED`)**: When `lavatory init` detects that a project's sunk `.lavatory/.internal/lav-engine.mjs` is newer than the currently running CLI engine version, `init` fails closed with `ok:false, code:"ENGINE_DOWNGRADE_BLOCKED"` without overwriting the newer engine/shim or modifying the existing store.
+- **Node.js `>= 24.15.0` + FTS5 runtime gate (`SQLITE_FTS5_UNAVAILABLE`)**: Enforces Node.js `>= 24.15.0` with built-in `node:sqlite` FTS5 support. When FTS5 is unavailable (for example, official Windows Node `22.13.0` builds), `init` fails closed before writing anything (`ok:false, code:"SQLITE_FTS5_UNAVAILABLE"`), leaving existing stores untouched.
+- **Redacted diagnostics (`lavatory doctor --json`)**: Read-only JSON contract `{ ok, version, engine_version, project_engine_version, schema_version, node_version, initialized, git_privacy, handoff }` with zero project identifiers, paths, card bodies, or environment variables. `ok:true` indicates diagnostics ran, not overall health or version match.
+- **Git privacy fail-closed guard (`GIT_PRIVACY_UNSAFE`)**: `init` refuses without writing private files or modifying an existing store if `.lavatory/` files are tracked by Git, `.gitignore` explicitly negates the ignore rule, or writing `.gitignore` fails.
+- **Projection failure warning & `rebuild` recovery**: Writes whose SQLite transaction committed while `HANDOFF.md` refresh failed return `ok:true, committed:true, projection_warning:"HANDOFF_REFRESH_FAILED"` (text warns not to retry); `lavatory rebuild --json` rebuilds `HANDOFF.md` and `.lavatory/views/` from committed SQLite data.
+- **Focus optimistic concurrency & key guards**: Optional `focus.expectedVersion` / `focus.expected_version` in `apply` and `lavatory focus --expected-version <n>` return `VERSION_CONFLICT` on mismatch (omitting keeps legacy last-writer-wins). Ordinary cards cannot use reserved key `current`, duplicate focus writes in one batch are rejected, and existing same-key ordinary cards are not silently overwritten.
+- **Engine & shim version contract**: `ENGINE_VERSION='0.4.0'` with `SCHEMA_VERSION=3` unchanged; `node .lavatory/tools/lav.mjs --version` includes engine version `0.4.0`.
+
+### Changed
+
+- **Explicit offline local installed CLI & MCP**: Standardized 0.4.0 documentation on the locally installed offline CLI (`lavatory`, project thin shim `node .lavatory/tools/lav.mjs`, and locally installed `agent-lavatory` / absolute-path `node <abs-path>/src/mcp/launcher.mjs --workspace <abs-path> --mode readonly`), removing stale RC and old `npx` quickstart references while preserving historical entries.
+- **MCP default `readonly`**: Bare MCP startup defaults to `readonly` (3 tools: `lav_map`, `lav_search`, `lav_read`). Configs needing writes must opt in via `--mode full` or `LAVATORY_MODE=full` (explicit `--mode` takes precedence).
+- **Accurate boundaries**: Clarified across docs that the CLI calls no extra model and works offline once installed, there is no automatic session history capture or old-body history, and there is no automatic prompt or context injection (DSH native plugin is optional development-only shadow observation with `shadow: true`, prefetch off by default; `PreToolUse` `.md` nudge is exit-0 non-blocking).
+
+### Known Limitations
+
+- **No automatic history or old-body snapshots**: `save`/`patch`/`apply` overwrite the current card body; `version` is for optimistic concurrency only, not history replay. Legacy v0.2.x session capture and `history_*` remain archived at Git tag `0.2.1`.
+- **No automatic context/prompt injection or write blocking**: DSH shadow observation does not inject prompts or context into the model and does not mutate tool results; `PreToolUse` `.md` nudges are exit-0 soft reminders that do not block writes, do not cover shell redirections, and depend on host hook support.
+- **Node.js `>= 24.15.0` with FTS5 required**: Official Windows Node `22.13.0` builds lack FTS5 and fail `init` with `SQLITE_FTS5_UNAVAILABLE`; builds with `node:sqlite` disabled fail at static import (`ERR_UNKNOWN_BUILTIN_MODULE`) before entering the CLI.
+- **Offline first-install cache prerequisite**: Once installed, `lavatory`, the thin shim, and local MCP run fully offline with zero network calls; initial offline installation from a local tarball still requires dependencies to be present in the local npm cache.
+- **Single-machine local store & manual review**: No cloud or multi-machine concurrent sync; `.gitignore` reduces accidental commits and is not encryption or access control; `promote` / `apply --strict` regex lint is heuristic (not full DLP) and requires human diff review; uninstall preserves `.lavatory/` and leaves any `.gitignore` entry for manual cleanup; legacy `.internal/project.json` migration is best-effort and not guaranteed lossless.
+
+## [0.4.0-rc.1] - local candidate (unpublished)
+
+> Local candidate only: **not published to npm** and **not available via `npx`**. The published npm package remains the old `agent-lavatory@0.3.1`; install this candidate only from a local tgz (`npm install -g ./agent-lavatory-0.4.0-rc.1.tgz`) or local source. The previous `[Unreleased]` notes below are retained as history.
+
+### Added
+
+- **Redacted diagnostics (`lavatory doctor --json`)**: Read-only JSON output with fixed fields `{ ok: true, version, engine_version, project_engine_version, schema_version, node_version, initialized, git_privacy, handoff }`. `git_privacy` is one of `ignored`/`tracked`/`not_ignored`/`not_git`/`unknown`; `handoff` is `present` or `missing`; `project_engine_version` and `schema_version` are `string|null` and `number|null`. Output contains no project identifiers, paths, card body, or environment variables.
+- **Git privacy guard on `init`**: When Git already tracks `.lavatory/` private files, `.gitignore` contains explicit negation rules for the private directory, or writing the ignore rule fails, `init` returns `ok:false` with `code:"GIT_PRIVACY_UNSAFE"` and creates no private files and does not modify an old store/database.
+- **Projection failure warning and recovery**: When the database commit succeeds but `HANDOFF.md` refresh fails, write operations return `ok:true, committed:true, projection_warning:"HANDOFF_REFRESH_FAILED"`; text output states it is already committed and must not be retried. Added `lavatory rebuild --json` (and thin-shim forwarding) to rebuild `HANDOFF.md` and `.lavatory/views/` from committed SQLite data.
+- **Focus optimistic concurrency controls**: Optional `focus.expectedVersion` / `focus.expected_version` in `apply` and optional `lavatory focus --expected-version <n>`. A mismatch returns `VERSION_CONFLICT`; omitting the version preserves legacy last-writer-wins behavior. Ordinary cards using reserved key `current` are rejected, duplicate focus writes in the same batch are rejected, and an existing same-key ordinary card is never auto-overwritten.
+- **Shim version output**: `node .lavatory/tools/lav.mjs --version` includes the engine version `0.4.0-rc.1`.
+- **Engine contract**: `ENGINE_VERSION='0.4.0-rc.1'`, `SCHEMA_VERSION=3` unchanged.
+- **FTS5 runtime gate (fail-closed)**: The current candidate requires Node.js >= 24.15.0 with built-in SQLite FTS5. The official Windows Node 22.13.0 build lacks FTS5 and `init` fails in practice. When FTS5 is unavailable, `init` returns `ok:false` with `code:"SQLITE_FTS5_UNAVAILABLE"` and refuses before writing anything (no private files created, old store/database untouched). Upgrade path: stop all writers, back up the entire `.lavatory/` outside the repo, install/switch to Node.js >= 24.15.0 (official build with FTS5), reopen the process, and retry with the installed `lavatory init`.
+
+### Changed
+
+- **Documentation and quick start**: Updated `README.md`, `README.en.md`, `docs/hosts.md`, and `docs/reference.md` for the local `0.4.0-rc.1` candidate vs the published old `0.3.1`. Added directly runnable PowerShell/sh flow: install from local tgz, `lavatory init`, a first `save` decision example explaining that the test DB rebuilds at startup and direct table edits are lost, so fixes belong in `migrations/` (short title, reason in summary, verification in body; the exact migration file is left to human review), new-process/new-agent read, and a copyable handoff prompt. Clarified that the actual CLI command is `lavatory`, not `lav` (the thin shim remains `node .lavatory/tools/lav.mjs`).
+- **MCP and host boundaries**: MCP samples and guidance require an explicit absolute `--workspace <abs-path>` and local startup via `node <absolute-path>/launcher.mjs` for this candidate (no `npx` RC). Documented default `readonly` (3 tools) and migration to explicit `--mode full` / `LAVATORY_MODE=full`, with explicit `--mode` taking precedence. Clarified DSH is optional and does not auto-take over profiles/config/rules.
+- **Operational boundaries**: Documented that `.lavatory/` has no complete body history (overwrites replace current body; version is optimistic-lock only), same-machine new sessions reuse local data, a new Git clone has no `.lavatory/`, offline use works from local tgz/installed CLI/shim, cross-machine backup requires stopping writers before copying and restoring only a trusted backup, and uninstall preserves data by default while any residual `.lavatory/` `.gitignore` rule is cleaned manually.
+- **Operational clarifications**: `init` refreshes the generated `.lavatory/.internal/lav-engine.mjs` and `.lavatory/tools/lav.mjs` when missing or different even without `--force`, so upgrades require stopping writers and backing up the entire `.lavatory/` first and must not use the old shim to self-update. `doctor --json` `ok:true` only means diagnostics ran; each field must be checked. First offline installation from a local tgz still depends on dependencies already available in the local npm cache; an installed CLI/shim works offline. Historical entries below recording the earlier Node.js >= 22.13 requirement are retained as history.
+- **Legacy history**: Preserved all older changelog sections; v0.2.x session capture and `history_*` remain archived under Git tag `0.2.1`.
+
 ## [Unreleased]
+
+> These changes are in this repository only; they are **not published to npm**. The published `agent-lavatory@0.3.1` package remains unchanged until a release.
+
+### Changed
+
+- **MCP default mode**: Bare MCP startup (no `--mode` and no `LAVATORY_MODE`) now defaults to `readonly` instead of `full`. `readonly` exposes 3 read-only tools (`lav_map`, `lav_search`, `lav_read`); explicit `--mode full` or `LAVATORY_MODE=full` exposes all 5 tools (adding `lav_write`, `lav_focus`). Migrate configs that relied on implicit writes to `--mode full` or `LAVATORY_MODE=full`; when both are provided, `--mode` takes precedence.
+- **Launcher CLI forwarding**: The `launcher` entry now also forwards `prep` in addition to the existing CLI commands.
+- **DSH integration status**: The native DSH plugin remains an optional development-only shadow observer: it does not inject prompts or context into the model, and prefetch is off by default (only explicit `prefetch: true` enables it). The bundled MCP row is disabled by default when `.lavatory/views/` is absent and can be enabled explicitly with `LAVATORY_MCP=1`. Documentation no longer claims automatic reminders are available or that every host is fully supported.
+- **Documentation**: Rewrote the Chinese/English READMEs and host/reference docs around the sole universal quick start `npx -y -p agent-lavatory lavatory init` (local installs may also run `lavatory init`), open `.lavatory/HANDOFF.md` first then use the shim, and copyable first-write → new-session-read and handoff-prompt examples. Clarified that the CLI calls no extra model, private `.lavatory/` memory stays separate from formal docs and public static `.restaurant/`, empty init needs human/agent-provided content, and Lavatory does not promise automatic organization or blocking stray writes. Clarified default read-only access, explicit writes, uninstall that preserves project data, minimal redacted failure feedback without copying the private store, and that legacy format migration is not guaranteed lossless.
 
 ## [0.3.1] - 2026-12-25
 

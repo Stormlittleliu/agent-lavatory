@@ -16,10 +16,10 @@ helpful. How does it fit the local-first, opt-in, preview-first design?
 
 ## Compatibility Impact
 
-- Does this require changes to existing CLI flags, MCP tools, storage schema, or
-  backup format?
+- Does this require changes to existing CLI commands/flags, MCP tools, storage
+  schema, `.lavatory/` layout, or `.restaurant/` static output?
 - Would existing `.lavatory/` data remain readable, or is a migration needed?
-- Any impact on supported platforms or Node.js `>= 24`?
+- Any impact on supported platforms or the runtime requirement Node.js `>= 24.15.0`?
 
 ## Privacy and Security Impact
 
@@ -32,3 +32,5 @@ helpful. How does it fit the local-first, opt-in, preview-first design?
 ## Alternatives Considered
 
 What other approaches did you consider, and why might they be worse?
+
+> **Privacy reminder**: Do not paste raw `.lavatory/` files, `.lavatory/.internal/`, SQLite databases, secrets, tokens, or private local paths. If sharing diagnostics, include manually redacted `lavatory doctor --json` output only.

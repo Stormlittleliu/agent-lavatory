@@ -5,18 +5,45 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { PACKAGE_NAME, PACKAGE_VERSION } from '../../src/core/version.mjs';
+import { ENGINE_VERSION } from '../../src/core/lav-engine.mjs';
 
 const CLI_PATH = path.resolve('src/cli/cli.mjs');
+const LAUNCHER_PATH = path.resolve('src/mcp/launcher.mjs');
 
 function makeTempDir(prefix = 'lav-v03-cli-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function runCli(args, { cwd, input } = {}) {
+function makeChildEnv(overrides = {}) {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value === 'string') env[key] = value;
+  }
+  delete env.LAVATORY_MODE;
+  delete env.LAVATORY_WORKSPACE;
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined) delete env[key];
+    else env[key] = value;
+  }
+  return env;
+}
+
+function runCli(args, { cwd, input, env } = {}) {
   return spawnSync(process.execPath, [CLI_PATH, ...args], {
     cwd,
     input,
     encoding: 'utf8',
+    env: makeChildEnv(env),
+  });
+}
+
+function runLauncher(args, { cwd, input, env, timeout = 5000 } = {}) {
+  return spawnSync(process.execPath, [LAUNCHER_PATH, ...args], {
+    cwd,
+    input,
+    encoding: 'utf8',
+    timeout,
+    env: makeChildEnv(env),
   });
 }
 
@@ -35,20 +62,20 @@ test('cli exposes phase-split help (--help vs help write)', () => {
   const readHelp = runCli(['--help']);
   assert.equal(readHelp.status, 0);
   assert.match(readHelp.stdout, /Read Phase/);
-  assert.match(readHelp.stdout, /\blav map\b/);
-  assert.match(readHelp.stdout, /\blav search\b/);
-  assert.match(readHelp.stdout, /\blav read\b/);
-  assert.match(readHelp.stdout, /lav help write/);
-  assert.doesNotMatch(readHelp.stdout, /\blav save\b/);
-  assert.doesNotMatch(readHelp.stdout, /\blav promote\b/);
+  const command = (name) => new RegExp(`\\b(?:lavatory|lav)\\s+${name}\\b`);
+  assert.match(readHelp.stdout, command('map'));
+  assert.match(readHelp.stdout, command('search'));
+  assert.match(readHelp.stdout, command('read'));
+  assert.match(readHelp.stdout, command('help\\s+write'));
+  assert.doesNotMatch(readHelp.stdout, command('(?:save|promote)'));
 
   const writeHelp = runCli(['help', 'write']);
   assert.equal(writeHelp.status, 0);
   assert.match(writeHelp.stdout, /Maintain Phase/);
-  assert.match(writeHelp.stdout, /\blav init\b/);
-  assert.match(writeHelp.stdout, /\blav focus\b/);
-  assert.match(writeHelp.stdout, /\blav save\b/);
-  assert.match(writeHelp.stdout, /\blav promote\b/);
+  assert.match(writeHelp.stdout, command('init'));
+  assert.match(writeHelp.stdout, command('focus'));
+  assert.match(writeHelp.stdout, command('save'));
+  assert.match(writeHelp.stdout, command('promote'));
 });
 
 test('cli runs init, focus, save, map, read, and promote end-to-end', () => {
@@ -136,8 +163,78 @@ test('cli init installs thin tools/lav.mjs shim (<= 250 bytes) that delegates to
     const viaShim = spawnSync(process.execPath, [shimPath, 'map'], { encoding: 'utf8' });
     assert.equal(viaShim.status, 0, viaShim.stderr);
     assert.match(viaShim.stdout, /# shim-demo/);
+
+    const shimVersion = spawnSync(process.execPath, [shimPath, '--version'], {
+      encoding: 'utf8',
+      cwd: dir,
+    });
+    assert.equal(shimVersion.status, 0, shimVersion.stderr);
+    assert.ok(shimVersion.stdout.includes(ENGINE_VERSION), `shim --version missing ${ENGINE_VERSION}: ${shimVersion.stdout}`);
+    assert.ok(shimVersion.stdout.includes(PACKAGE_VERSION), `shim --version missing ${PACKAGE_VERSION}: ${shimVersion.stdout}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cli cross-session keeps a meaningful convention readable through the project shim after repeated init', () => {
+  const dir = makeTempDir('lav-v03-cli-session-');
+  const foreignCwd = makeTempDir('lav-v03-cli-foreign-');
+  try {
+    const init = runCli([
+      'init',
+      '--workspace', dir,
+      '--project', 'cross-session',
+      '--summary', 'Cross-session convention test',
+      '--domain', 'core:Core logic',
+      '--json',
+    ]);
+    assert.equal(init.status, 0, init.stderr);
+    assert.equal(JSON.parse(init.stdout).ok, true);
+
+    const conventionBody = 'On every handoff, open .lavatory/HANDOFF.md first, then read this convention before editing.';
+    const save = runCli([
+      'save',
+      '--workspace', dir,
+      '--key', 'handoff-first',
+      '--category', 'concept',
+      '--domain', 'core',
+      '--title', 'Handoff Convention',
+      '--summary', 'Read HANDOFF.md first on handoff',
+      '--body', conventionBody,
+      '--expected-version', '0',
+      '--json',
+    ]);
+    assert.equal(save.status, 0, save.stderr);
+    const saveJson = JSON.parse(save.stdout);
+    assert.equal(saveJson.ok, true);
+    assert.equal(saveJson.card.version, 1);
+
+    const repeat = runCli(['init', '--workspace', dir, '--json']);
+    assert.equal(repeat.status, 0, repeat.stderr);
+    const repeatJson = JSON.parse(repeat.stdout);
+    assert.equal(repeatJson.ok, true);
+    assert.equal(repeatJson.project.project_id, 'cross-session');
+
+    const shimPath = path.join(dir, '.lavatory', 'tools', 'lav.mjs');
+    const read = spawnSync(process.execPath, [shimPath, 'read', 'handoff-first', '--json'], {
+      cwd: foreignCwd,
+      encoding: 'utf8',
+      env: makeChildEnv(),
+    });
+    assert.equal(read.status, 0, read.stderr);
+    const readJson = JSON.parse(read.stdout);
+    assert.equal(readJson.ok, true);
+    assert.equal(readJson.cards.length, 1);
+    assert.equal(readJson.cards[0].key, 'handoff-first');
+    assert.equal(readJson.cards[0].title, 'Handoff Convention');
+    assert.equal(readJson.cards[0].body, conventionBody);
+
+    const handoff = fs.readFileSync(path.join(dir, '.lavatory', 'HANDOFF.md'), 'utf8');
+    assert.match(handoff, /handoff-first/);
+    assert.match(handoff, /On every handoff, open \.lavatory\/HANDOFF\.md first/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(foreignCwd, { recursive: true, force: true });
   }
 });
 
@@ -234,21 +331,46 @@ test('cli supports read --all --exclude-domain and atomic apply --stdin', () => 
 });
 
 test('launcher.mjs forwards CLI subcommands instead of hanging on MCP stdio', () => {
-  const launcherPath = path.resolve('src/mcp/launcher.mjs');
-  const ver = spawnSync(process.execPath, [launcherPath, '--version'], { encoding: 'utf8', timeout: 5000 });
+  const ver = runLauncher(['--version']);
   assert.equal(ver.status, 0, ver.stderr);
   assert.equal(ver.stdout, `${PACKAGE_NAME} ${PACKAGE_VERSION}\n`);
 
   const dir = makeTempDir('lav-v03-launcher-cli-');
   try {
-    const init = spawnSync(
-      process.execPath,
-      [launcherPath, 'init', '--workspace', dir, '--project', 'launcher-demo', '--json'],
-      { encoding: 'utf8', timeout: 5000 },
-    );
+    const init = runLauncher(['init', '--workspace', dir, '--project', 'launcher-demo', '--json']);
     assert.equal(init.status, 0, init.stderr);
     assert.equal(JSON.parse(init.stdout).ok, true);
     assert.ok(fs.existsSync(path.join(dir, '.lavatory', 'HANDOFF.md')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('launcher.mjs forwards prep to CLI and exits without creating .lavatory/', () => {
+  const dir = makeTempDir('lav-v03-launcher-prep-');
+  try {
+    const prep = runLauncher(['prep', '--workspace', dir, '--json']);
+    assert.equal(prep.error, undefined, 'launcher should exit instead of hanging on MCP stdio');
+    assert.equal(prep.status, 0, prep.stderr);
+    const prepJson = JSON.parse(prep.stdout);
+    assert.equal(prepJson.ok, true);
+    assert.equal(path.resolve(prepJson.workspace), path.resolve(dir));
+    assert.equal(fs.existsSync(path.join(dir, '.lavatory')), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('launcher.mjs routes unknown positional commands to CLI fast error', () => {
+  const dir = makeTempDir('lav-v03-launcher-unknown-');
+  try {
+    const res = runLauncher(['not-a-real-command', '--workspace', dir, '--json']);
+    assert.equal(res.error, undefined, 'launcher should exit instead of hanging on MCP stdio');
+    assert.equal(res.status, 1);
+    const payload = JSON.parse(res.stdout);
+    assert.equal(payload.ok, false);
+    assert.equal(payload.code, 'UNKNOWN_COMMAND');
+    assert.match(payload.message, /Unknown command "not-a-real-command"/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

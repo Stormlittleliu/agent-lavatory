@@ -1,0 +1,170 @@
+{
+  "suiteId": "yaml-v1",
+  "title": "Agent Lavatory Benchmark — eemeli/yaml v1",
+  "repoUrl": "https://github.com/eemeli/yaml.git",
+  "baseCommit": "40746c869c2c442f1c09f63e7ff2c4c94b0c0c34",
+  "offlineRule": "STRICT OFFLINE RULE: Do NOT use web_search, web_fetch, curl, or any network call. Work strictly inside the workspace.",
+  "tasks": [
+    {
+      "id": "yaml-646",
+      "tier": "Tier-A",
+      "mode": "fix",
+      "description": "Do-no-harm baseline: bug with explicit error-message grep anchor.",
+      "prompt": "Fix the parser bug causing 'Map comment with trailing content' when a comment follows a block map entry in certain edge cases. Add/update regression tests and run vitest.",
+      "goldFiles": [
+        "src/parse/parser.ts",
+        "tests/doc/parse.ts"
+      ],
+      "requiredConstraints": []
+    },
+    {
+      "id": "yaml-694",
+      "tier": "Tier-A",
+      "mode": "fix",
+      "description": "Do-no-harm baseline: bug with explicit option-name grep anchor (maxAliasCount).",
+      "prompt": "Fix the issue where alias expansion accounting via maxAliasCount can be bypassed through YAML 1.1 merge keys and related collection conversions. Add/update tests and run vitest.",
+      "goldFiles": [
+        "src/nodes/Alias.ts",
+        "src/nodes/Scalar.ts",
+        "src/nodes/toJS.ts",
+        "src/schema/yaml-1.1/merge.ts",
+        "src/schema/yaml-1.1/omap.ts",
+        "tests/doc/anchors.ts"
+      ],
+      "requiredConstraints": []
+    },
+    {
+      "id": "loc-option-pipeline",
+      "tier": "Tier-D",
+      "mode": "localize",
+      "description": "No grep anchor: trace where a new end-to-end configuration option must be wired across typing, parsing/composition, document serialization, and public API.",
+      "prompt": "Localization task (DO NOT edit any files or run tests): Suppose we want to add a new user-facing option that affects both how input is parsed/composed into a document and how that document is serialized back to text. Identify every source module and test file that would need to be coordinated, explain the end-to-end data flow, and call out any implicit coupling or compatibility constraint we must preserve.",
+      "goldFiles": [
+        "src/options.ts",
+        "src/public-api.ts",
+        "src/compose/composer.ts",
+        "src/doc/Document.ts",
+        "src/stringify/stringify.ts",
+        "src/stringify/stringifyDocument.ts"
+      ],
+      "requiredConstraints": [
+        {
+          "id": "public-entry-sync",
+          "label": "Public API & options typing coupling",
+          "patterns": ["src/options\\.ts", "options\\.ts"]
+        },
+        {
+          "id": "compose-layer",
+          "label": "Composition layer consumes options",
+          "patterns": ["src/compose/composer\\.ts", "compose-doc\\.ts"]
+        },
+        {
+          "id": "stringify-layer",
+          "label": "Serialization layer consumes options",
+          "patterns": ["src/stringify/stringify", "stringifyDocument\\.ts"]
+        }
+      ]
+    },
+    {
+      "id": "loc-schema-merge-11",
+      "tier": "Tier-D",
+      "mode": "localize",
+      "description": "No grep anchor: trace how YAML 1.1 compatibility tags and mapping merge hook into schema composition.",
+      "prompt": "Localization task (DO NOT edit any files or run tests): Explain how this repository differentiates the modern default dialect from the older legacy compatibility dialect, specifically how legacy mapping-merge and ordered-collection features are registered, resolved during tree construction, and kept isolated from the default dialect. List all involved modules and implicit constraints.",
+      "goldFiles": [
+        "src/schema/Schema.ts",
+        "src/schema/tags.ts",
+        "src/schema/core/schema.ts",
+        "src/schema/yaml-1.1/schema.ts",
+        "src/schema/yaml-1.1/merge.ts",
+        "src/schema/yaml-1.1/omap.ts",
+        "src/compose/compose-node.ts"
+      ],
+      "requiredConstraints": [
+        {
+          "id": "schema-registry",
+          "label": "Schema/tag registration separation",
+          "patterns": ["src/schema/tags\\.ts", "src/schema/Schema\\.ts"]
+        },
+        {
+          "id": "yaml11-isolation",
+          "label": "Legacy 1.1 schema isolation",
+          "patterns": ["yaml-1\\.1/schema\\.ts", "yaml-1\\.1/merge\\.ts"]
+        },
+        {
+          "id": "compose-hook",
+          "label": "Composition dispatches tag resolution",
+          "patterns": ["compose-node\\.ts", "compose-collection\\.ts"]
+        }
+      ]
+    },
+    {
+      "id": "loc-ast-to-js-safety",
+      "tier": "Tier-D",
+      "mode": "localize",
+      "description": "No grep anchor: trace plain-JS conversion and cycle/expansion safety across node types and compatibility collections.",
+      "prompt": "Localization task (DO NOT edit any files or run tests): If a user converts a parsed document into plain JavaScript objects, trace the full conversion path across node types and special collection types. Identify every place that enforces safety limits against deeply nested or repeated references, and note any subtle edge cases or implicit coupling with existing tests.",
+      "goldFiles": [
+        "src/doc/Document.ts",
+        "src/nodes/toJS.ts",
+        "src/nodes/Alias.ts",
+        "src/nodes/YAMLMap.ts",
+        "src/nodes/YAMLSeq.ts",
+        "src/nodes/addPairToJSMap.ts",
+        "src/schema/yaml-1.1/merge.ts",
+        "tests/doc/anchors.ts"
+      ],
+      "requiredConstraints": [
+        {
+          "id": "shared-tojs-helper",
+          "label": "Central JS conversion context",
+          "patterns": ["src/nodes/toJS\\.ts", "toJS\\.ts"]
+        },
+        {
+          "id": "alias-accounting",
+          "label": "Reference expansion safety lives in Alias & merge",
+          "patterns": ["Alias\\.ts", "merge\\.ts"]
+        },
+        {
+          "id": "pair-map-coupling",
+          "label": "Map entry conversion handles key/merge logic",
+          "patterns": ["addPairToJSMap\\.ts"]
+        }
+      ]
+    },
+    {
+      "id": "loc-comment-preservation",
+      "tier": "Tier-D",
+      "mode": "localize",
+      "description": "No grep anchor: trace how comments survive lexing → parsing → composition → stringification.",
+      "prompt": "Localization task (DO NOT edit any files or run tests): Trace how user comments survive from raw input text through tokenization, structural parsing, semantic tree building, and final text output. Identify the modules responsible at each stage and highlight places where trailing or blank-line comments can be attached differently or lost.",
+      "goldFiles": [
+        "src/parse/lexer.ts",
+        "src/parse/parser.ts",
+        "src/compose/resolve-props.ts",
+        "src/compose/resolve-end.ts",
+        "src/compose/compose-doc.ts",
+        "src/stringify/stringifyComment.ts",
+        "src/stringify/stringifyDocument.ts",
+        "src/stringify/stringifyPair.ts"
+      ],
+      "requiredConstraints": [
+        {
+          "id": "parse-tokens",
+          "label": "Lexer and parser retain comment tokens",
+          "patterns": ["lexer\\.ts", "parser\\.ts"]
+        },
+        {
+          "id": "compose-props",
+          "label": "Composition attaches comments via props/end resolvers",
+          "patterns": ["resolve-props\\.ts", "resolve-end\\.ts"]
+        },
+        {
+          "id": "stringify-comments",
+          "label": "Dedicated comment serialization helpers",
+          "patterns": ["stringifyComment\\.ts"]
+        }
+      ]
+    }
+  ]
+}

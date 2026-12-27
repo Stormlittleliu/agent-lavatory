@@ -12,13 +12,24 @@ Describe the problem clearly and concisely.
 ## Environment
 
 - **`lavatory --version`**:
-- **`lavatory doctor --json`** (redacted):
-  ```json
-
-  ```
-- **OS and version**:
-- **Node.js version** (`node --version`):
+- **Node.js version** (`node --version`, runtime requires `>= 24.15.0`):
+- **OS and architecture**:
 - **Host/client** (e.g. Antigravity, Claude Code, Codex, DSH):
+
+## Sanitized Diagnostics (`lavatory doctor --json` only)
+
+Follow these safety steps before pasting diagnostics:
+
+1. Run `lavatory doctor --json` locally (read-only).
+2. Inspect every field and **manually redact** any local paths, usernames, hostnames, project names, secrets, tokens, or credentials.
+3. Paste **sanitized `lavatory doctor --json` output only**. Never upload or paste `.lavatory/`, `.lavatory/.internal/`, SQLite databases, raw cards/document bodies, or private project data. Automated redaction is best-effort and does not replace human review.
+
+- [ ] I ran `lavatory doctor --json` and manually reviewed/redacted the output before posting.
+- [ ] No raw `.lavatory/` files, `.lavatory/.internal/`, SQLite databases, document bodies, secrets, tokens, or private local paths are included.
+
+```json
+
+```
 
 ## Steps to Reproduce
 
@@ -32,20 +43,7 @@ What did you expect to happen?
 
 ## Actual Behavior
 
-What happened instead? Include any error codes or messages.
-
-## Optional Redacted Support-Bundle Preview
-
-If helpful, run `lavatory support-bundle --preview` and paste the **reviewed,
-redacted** output (not the raw bundle file):
-
-```text
-
-```
-
-> **Important**: Never paste raw secrets, tokens, credentials, private documents,
-> document bodies, or personal/local paths. Automated redaction is best-effort;
-> always review output before posting.
+What happened instead? Include any error codes or messages (sanitized of private paths, secrets, and document contents).
 
 ## Additional Context
 

@@ -1,7 +1,7 @@
 # Two-Half & Temporal Phase Split
 
-> **Decision (`funnel`)**: Keep read/hygiene low-tax and separate from on-demand maintenance via 0-LLM prep, strict apply gate, and audit.
+> **Decision (`funnel`)**: Optimize prefix replay: never split 1 call into 2, keep boot tax near zero, stay strictly a plugin.
 
-Tier-0 default is zero-MCP sunk engine plus exit-0 soft nudge (Write-only, cooled down; no shell redirects). Start cold reads with HANDOFF.md. Maintenance runs on demand: lav prep (0-LLM skeleton and hotspots), lav apply --strict (0-LLM write gate), audit (path/symbol waypoints, stale focus, handoff overflow), and promote. Optional MCP passes --mode readonly.
+Agent Lavatory operates on two decoupled tracks bounded strictly to plugin duties (inject, route, degrade, and maintain semantics — never interfering with harness internals). Track 1 (low-tax consumption & hygiene) optimizes prefix replay: start cold reads with a single-shot HANDOFF snapshot, never split one tool call into two, use 1-call exclusion reads when folded, and keep MCP off in inline mode via views gating. Track 2 (on-demand maintenance) runs outside hot reads via 0-LLM lav prep, strict apply gate, audit, and deterministic promote. Exit-0 soft nudge targets Write-only calls with per-session cooldown.
 
 Waypoints: `readonly`, `help write`, `prepWorkspace`, `applyBatch`

@@ -1,10 +1,12 @@
 name: CI
 
-# S5 CI skeleton for agent-lavatory@0.1.1.
+# Runtime minimum: Node.js >= 24.15.0 (built-in node:sqlite with FTS5).
+# CI test matrix: exact minimum 24.15.0, 24 series, and current on Linux, macOS, and Windows.
 on:
   push:
     branches:
       - main
+      - release/0.4.0
   pull_request:
 
 permissions:
@@ -22,13 +24,11 @@ jobs:
           - ubuntu-latest
           - windows-latest
           - macos-latest
-        # package.json declares engines.node >=22.13 (built-in node:sqlite).
+        # package.json declares engines.node >=24.15.0 (built-in node:sqlite with FTS5).
         node-version:
+          - "24.15.0"
           - "24"
         include:
-          # Minimum supported LTS line (Node 22.13+ node:sqlite).
-          - os: ubuntu-latest
-            node-version: "22"
           # Floating current stable Node compatibility check.
           - os: ubuntu-latest
             node-version: "current"
@@ -51,6 +51,9 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Run handoff demo
+        run: node scripts/demo-handoff.mjs
+
       - name: Verify package contents
         run: npm pack --dry-run
 
@@ -64,8 +67,10 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-        # Node 24 matches engines.node >=22.13 and the node:sqlite requirement.
+        # Real-package acceptance covers the exact minimum runtime (24.15.0)
+        # and the 24 series on both original platforms.
         node-version:
+          - "24.15.0"
           - "24"
     steps:
       - name: Checkout
@@ -93,10 +98,12 @@ jobs:
           npm install --prefix "$prefix" --no-audit --no-fund "$tarball_path"
           export PATH="$prefix/node_modules/.bin:$PATH"
 
-          if tar -tzf "$tarball_path" | grep -Eq '(^|/)\.lavatory(/|$)'; then
+          if tar -tzf "$tarball_path" | grep -E '(^|/)\.lavatory(/|$)' >/dev/null; then
             echo "Tarball must not contain .lavatory/" >&2
             exit 1
           fi
+
+          node scripts/verify-installed.mjs "$prefix"
 
           mkdir -p "$prefix/workdir"
           cd "$prefix/workdir"
@@ -132,6 +139,11 @@ jobs:
               throw 'Tarball must not contain .lavatory/'
             }
 
+            node scripts/verify-installed.mjs "$prefix"
+            if ($LASTEXITCODE -ne 0) {
+              throw 'verify-installed.mjs failed'
+            }
+
             $env:PATH = (Join-Path $prefix 'node_modules\.bin') + ';' + $env:PATH
             $workDir = Join-Path $prefix 'workdir'
             New-Item -ItemType Directory -Path $workDir -Force | Out-Null
@@ -160,3 +172,22 @@ jobs:
             Remove-Item -Recurse -Force $prefix -ErrorAction SilentlyContinue
             Remove-Item -Force $tarballPath -ErrorAction SilentlyContinue
           }
+
+  node2213-fts5-guard:
+    name: Node 22.13.0 FTS5 unavailable guard (no npm install)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+
+      # No npm ci/install: the standalone test uses only Node built-ins and
+      # repository source. Official Windows Node 22.13.0 lacks FTS5; on a
+      # runtime that provides FTS5 the test self-skips instead of failing.
+      - name: Run standalone FTS5 guard test
+        run: node --test test/ci/fts5-unavailable.test.mjs

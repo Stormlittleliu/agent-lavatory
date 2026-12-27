@@ -21,7 +21,7 @@ const INSTRUCTIONS =
   'Start with .lavatory/HANDOFF.md (or .lavatory/views/<domain>.md); when using MCP, prefer 1-call lav_read (all=true with exclude_domains/exclude_keys, or domain filter) over chaining lav_map + lav_read; fall back to source code if missing.';
 
 function parseServerArgs(argv, env) {
-  let mode = typeof env.LAVATORY_MODE === 'string' && env.LAVATORY_MODE.trim() ? env.LAVATORY_MODE.trim() : 'full';
+  let mode = typeof env.LAVATORY_MODE === 'string' && env.LAVATORY_MODE.trim() ? env.LAVATORY_MODE.trim() : 'readonly';
   let workspace =
     typeof env.LAVATORY_WORKSPACE === 'string' && env.LAVATORY_WORKSPACE.trim()
       ? env.LAVATORY_WORKSPACE.trim()
@@ -83,6 +83,14 @@ function toToolResult(payload, formatOk) {
   return {
     content: [{ type: 'text', text }],
   };
+}
+
+function formatProjectionWarning(payload) {
+  if (!payload || payload.projection_warning === undefined || payload.projection_warning === null || payload.projection_warning === '') {
+    return '';
+  }
+  const code = String(payload.projection_warning);
+  return `\nWARNING: committed=true; do not retry (已提交，勿重试). projection_warning=${code}. Run "rebuild --json" (e.g. "lavatory rebuild --json") to rebuild projections.`;
 }
 
 function runSafely(fn, formatOk) {
@@ -302,7 +310,7 @@ if (config.mode === 'full') {
           if (Array.isArray(p.warnings) && p.warnings.length > 0) {
             line += ` warnings=${p.warnings.join(',')}`;
           }
-          return line;
+          return `${line}${formatProjectionWarning(p)}`;
         },
       ),
   );
@@ -316,10 +324,11 @@ if (config.mode === 'full') {
         summary: z.string().min(1),
         body: z.string().optional(),
         next_steps: z.array(z.string()).optional(),
+        expected_version: z.number().int().min(0).optional(),
       },
       annotations: { readOnlyHint: false },
     },
-    async ({ summary, body, next_steps }) =>
+    async ({ summary, body, next_steps, expected_version }) =>
       runSafely(
         () =>
           setFocus({
@@ -327,8 +336,9 @@ if (config.mode === 'full') {
             summary,
             body,
             nextSteps: next_steps,
+            expectedVersion: expected_version,
           }),
-        (p) => `OK focus v${p.card.version}: ${p.card.summary}`,
+        (p) => `OK focus v${p.card.version}: ${p.card.summary}${formatProjectionWarning(p)}`,
       ),
   );
 }

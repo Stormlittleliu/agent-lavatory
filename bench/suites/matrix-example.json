@@ -1,0 +1,63 @@
+{
+  "title": "Agent Lavatory — Endogenous Official DSH 0.3.0-rc.4 2D Matrix (3 Parallel Reps / Cell)",
+  "suite": "./mit-slices-v1.json",
+  "tasks": [
+    "sindresorhus-ky-S-217"
+  ],
+  "reps": 3,
+  "parallelPerCell": 3,
+  "builders": [
+    {
+      "id": "none",
+      "label": "None (Baseline)",
+      "kind": "none",
+      "version": "0",
+      "buildCostUSD": 0
+    },
+    {
+      "id": "naive-agents-md",
+      "label": "Naive AGENTS.md",
+      "kind": "naive-agents-md",
+      "version": "v1",
+      "buildCostUSD": 0
+    },
+    {
+      "id": "lav-v0.3.1",
+      "label": "Lavatory v0.3.1",
+      "kind": "lavatory-seed",
+      "version": "0.3.1",
+      "autoInit": true,
+      "buildCostUSD": 0
+    }
+  ],
+  "consumers": [
+    {
+      "id": "bare",
+      "label": "Bare (Official 0-Plugin DSH)",
+      "kind": "bare",
+      "version": "0",
+      "profileName": "bench-bare",
+      "plugins": [],
+      "forbiddenPluginIds": ["mcp-agent-lavatory", "mcp-agent-lavatory-mcp"]
+    },
+    {
+      "id": "agents-md-auto",
+      "label": "Official DSH AGENTS.md",
+      "kind": "agents-md-auto",
+      "version": "v1",
+      "profileName": "bench-bare",
+      "plugins": [],
+      "forbiddenPluginIds": ["mcp-agent-lavatory", "mcp-agent-lavatory-mcp"]
+    },
+    {
+      "id": "lav-plugin-local",
+      "label": "Lavatory Plugin (.tgz)",
+      "kind": "dsh-plugin",
+      "version": "0.3.1",
+      "profileName": "bench-lav-local",
+      "plugins": [{ "kind": "local-pack", "repoDir": "../.." }],
+      "expectedPluginIds": ["mcp-agent-lavatory", "mcp-agent-lavatory-mcp"],
+      "injectMode": "agents-md"
+    }
+  ]
+}

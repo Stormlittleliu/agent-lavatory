@@ -1,61 +1,59 @@
 [简体中文](README.md) | **English**
 
-# Is Your Coding Agent Still Littering Your Repo with PLAN.md?
+# Is Your Coding Agent Still Dumping shit.md in Your Repo?
 
-[![DSH Market](https://raw.githubusercontent.com/2BingLing/dsh-market/master/assets/readme/badge-listed-en.svg)](https://dsh.market/?q=Stormlittleliu%2Fagent-lavatory)
-[![npm](https://img.shields.io/npm/v/agent-lavatory?style=flat-square&color=cb3837)](https://www.npmjs.com/package/agent-lavatory)
-[![Node](https://img.shields.io/badge/node-%3E%3D22.13-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
-[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](https://github.com/Stormlittleliu/agent-lavatory/blob/main/LICENSE)
+Store private decisions and handoffs in Git-ignored `.lavatory/HANDOFF.md` instead of cluttering your repo root.
 
-![Agent Lavatory](assets/hero.jpg)
+**Limits:** explicit writes only (`init` never auto-captures); partial reminders (optional hooks soft-nudge some writes, never block, miss shell redirects/other hosts). No extra LLM calls.
 
-You asked it to fix one bug. It left behind `PLAN.md` and `TODO.md`. Next morning, context compacts, and it reads those stale files all over again—falling into the exact same traps.
-
-**Agent Lavatory v0.3.1** gives your coding agent a **private lavatory (`.lavatory/`)** and a **public menu (`.restaurant/`)**: two code-decoupled truths—**what this project is** and **what each part is**. Zero background LLM, zero external core dependencies. Want a preview? Open [`.restaurant/MENU.md`](.restaurant/MENU.md).
-
-## Quick Start
-
-Requires **Node.js >= 22.13** (`node:sqlite` built-in, zero core runtime dependencies, zero setup required).
-
-```sh
-dsh plugin --profile web add agent-lavatory
-dsh plugin --profile desktop add agent-lavatory
-npx -y -p agent-lavatory lavatory init
-node .lavatory/tools/lav.mjs read --all
-```
-
-`.lavatory/` is auto-added to `.gitignore`. `tools/lav.mjs` is a `248B` (4-line) shim while the engine stays isolated inside `.internal/`.
-
-## Features & Two-Half Split
-
-> **Read lightly while coding; write back only when wrapping up—splitting reads from maintenance keeps everyday work fast.**
-
-**Honest cost ledger**: In default CLI mode, MCP schema tax = 0 and background LLM cost = 0, but rules (`234B`), `HANDOFF.md`, and on-demand writes still carry small context costs—and stale cards can mislead agents. No large-sample A/B benchmark is claimed yet; test it on a real repo.
-
-| Aspect | First Half: Low-Tax Read & Hygiene | Second Half: On-Demand Maintenance |
-| :--- | :--- | :--- |
-| **Cost** | 0 MCP schema tax (small rule/snapshot overhead) | Triggered on demand only |
-| **Capabilities** | Adaptive `HANDOFF.md` (Index/Folded generate `.lavatory/views/<domain>.md`), `read --all --exclude-domain`, `map`/`search`/`menu`, soft `.md` nudge (`exit 0`), optional readonly MCP | `prep` pre-flight, atomic `apply --stdin [--strict]`, `audit`, `onboard-prompt`, `focus`/`save`/`patch`/`archive`, zero-LLM `promote` |
-| **Entry Point** | `lav --help` (read only) | `lav help write` (write) |
-
-## Examples & Host Setup
-
-Paste this short prompt into any coding agent (no MCP required):
+## Before / After
 
 ```text
-Start by reading .lavatory/HANDOFF.md (tiny repos inline everything—stop there).
-To skip irrelevant areas in one call: node .lavatory/tools/lav.mjs read --all --exclude-domain <d1,d2>
-Never read .lavatory/.internal/ and never scatter PLAN.md / TODO.md in the repo root.
-No memory updates for routine edits; use `apply --stdin` only for durable decisions or handoff focus.
+Before (cluttered)        After (clean + private)
+|- PLAN.md  TODO.md       |- src/  migrations/  docs/
+|- shit.md  HANDOFF_v2.md `- .lavatory/       (Git-ignored)
+`- src/  migrations/         |- HANDOFF.md    (read first)
+                             |- tools/lav.mjs (shim)
+                             `- .internal/    (SQLite)
 ```
 
-Onboarding a legacy repo? Run `node .lavatory/tools/lav.mjs onboard-prompt` (it starts with `prep`, then writes via `apply --stdin --strict`; use `--file <path> --strict` on Windows PowerShell).
+## Sample Decision & Questions
 
-- **4-host reality**: Antigravity supports all layers; Claude Code supports Skill, `Write` nudge hook, and readonly MCP (mount `CLAUDE.md` yourself); Codex `0.167.0` removed `plugin_hooks`; DSH native split lands in Phase 2. See [docs/hosts.md](docs/hosts.md).
-- **Graceful degradation (not lossless) & limits**: Without shell or MCP, repos larger than the inline limit cannot read un-inlined SQLite bodies; the `.md` hook only nudges (`exit 0`) and misses shell redirects. **Skip this tool** on Node < 22.13, throwaway scripts, or multi-agent concurrent work in one directory.
+- **Decision (`test-db-migration`):** Test DB rebuilds on startup, wiping direct edits; fix in `migrations/`, verify after restart (human review).
+- **New agent (`HANDOFF.md`):** *"Why did my edit vanish?"* (startup rebuild) | *"Where to fix?"* (`migrations/`) | *"How to verify?"* (restart & confirm).
 
-> v0.2.x session capture hooks and `history_*` tools remain archived under Git tag `0.2.1`.
+## Local 0.4.0 Setup
 
----
+Unpublished (**not on npm**; no `npx`). Requires **Node >= 24.15.0** + **SQLite FTS5** (`init` fails closed without it). CLI: `lavatory`; shim: `node .lavatory/tools/lav.mjs`. Run lines separately (no `&&` in PS 5.1).
 
-[Public Menu](.restaurant/MENU.md) · [Architecture](docs/architecture.md) · [CLI / MCP Reference](docs/reference.md) · [Restaurant Spec](docs/restaurant.md) · [Host Setup](docs/hosts.md) · [Changelog](docs/CHANGELOG.md) · [Contributing](docs/CONTRIBUTING.md) · [Privacy](docs/PRIVACY.md) · [Security](docs/SECURITY.md)
+```sh
+# 1. Supplied .tgz: skip to npm install -g in artifact dir. Source:
+cd /path/to/agent-lavatory
+npm pack --ignore-scripts
+npm install -g ./agent-lavatory-0.4.0.tgz
+lavatory --version
+
+# 2. Verify 0.4.0, cd to target project, check dir, then init:
+cd /path/to/your-project
+pwd
+lavatory init
+lavatory doctor --json
+
+# 3. Save explicitly; new agents read HANDOFF.md first:
+lavatory save --key test-db-migration --category decision --title "Test DB resets" --summary "Startup rebuilds DB; direct edits vanish. Fix in migrations/." --body "Verify: fix in migrations/, restart, confirm persistence." --expected-version 0
+lavatory read --all
+```
+
+## Assistant Prompt
+
+```text
+Stop writers and back up any existing .lavatory/ outside the repo first. Run lines separately (no && in PS 5.1).
+Supplied .tgz: in artifact dir, run `npm install -g ./agent-lavatory-0.4.0.tgz` (no pack).
+From source: `cd` to source, `npm pack --ignore-scripts`, then `npm install -g ./agent-lavatory-0.4.0.tgz`.
+Verify `lavatory --version` is 0.4.0, `cd` to target project, check `pwd` before `lavatory init`, and check all `lavatory doctor --json` fields (not just ok:true).
+Read .lavatory/HANDOFF.md first; use `lavatory read --all` (or `node .lavatory/tools/lav.mjs read --all`) as needed. Never read .lavatory/.internal/ or scatter PLAN.md/TODO.md; write explicitly only when decisions change.
+```
+
+Demo needs source repo; Hosts: `readonly` MCP default; DSH: optional limits/recovery; legacy v0.2.x: tag `0.2.1`.
+
+[Menu](.restaurant/MENU.md) | [Demo](docs/demo.md) | [Hosts](docs/hosts.md) | [DSH](docs/dsh.md) | [Architecture](docs/architecture.md) | [CLI/MCP](docs/reference.md) | [Restaurant](docs/restaurant.md) | [Changelog](docs/CHANGELOG.md) | [Contributing](docs/CONTRIBUTING.md) | [Privacy](docs/PRIVACY.md) | [Security](docs/SECURITY.md)

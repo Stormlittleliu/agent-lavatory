@@ -8,19 +8,27 @@
 
 请勿为未修复漏洞创建公开 Issue、PR 或讨论。报告时请附带最小复现步骤与版本信息，**切勿**附加真实密钥、私有文档或未审阅的 `.lavatory/` 数据库。
 
-## 支持版本
+## 版本状态
 
-| 版本线 | 安全修复支持 |
+当前仓库处于 `0.4.0` 预发布准备阶段（版本以 `package.json` 为准，Schema `v3` 保持不变，尚未发布到 npm）。本项目当前未承诺单独的安全支持计划或发布日程；历史版本按 Git 历史与标签保留：
+
+| 版本线 | 状态 |
 | :--- | :--- |
-| `0.3.x` | 是（当前主线） |
-| `0.2.x` | 否（仅作为历史代码保留在 Git 标签 `0.2.1`） |
-| `< 0.2.0` | 否 |
+| `0.4.0` | 当前预发布准备（未发布到 npm） |
+| `0.3.x` | 历史版本线，保留在 Git 历史 |
+| `0.2.x` | 仅作为历史代码保留在 Git 标签 `0.2.1` |
+| `< 0.2.0` | 历史 |
 
 ## 安全边界
 
-- **零外部运行时依赖（核心引擎）**：`src/core/lav-engine.mjs`（以及下沉副本 `.lavatory/.internal/lav-engine.mjs`，由薄垫片 `.lavatory/tools/lav.mjs` 调用）仅使用 Node.js 内置模块（`node:sqlite`、`node:fs`、`node:path`、`node:crypto`、`node:url`），无原生二进制编译与远端网络调用。
+- **零外部运行时依赖与离线本地 CLI**：`src/core/lav-engine.mjs`（以及项目内下沉副本 `.lavatory/.internal/lav-engine.mjs`，由薄垫片 `.lavatory/tools/lav.mjs` 调用）仅使用 Node.js 内置模块（`node:sqlite`、`node:fs`、`node:path`、`node:crypto`、`node:url`），要求 Node.js >= 24.15.0 且内置 SQLite 含 FTS5；本地已安装的 `lavatory` CLI 与薄垫片离线运行，无原生二进制编译、无远端网络调用、不依赖 `npx` 拉取，也不调用额外模型。
+- **引擎版本契约与降级保护**：引擎导出 `ENGINE_VERSION='0.4.0'` 与 `SCHEMA_VERSION=3`；薄垫片 `--version` 输出包含引擎版本；若项目内已下沉引擎版本高于当前 CLI 版本，`init` 返回 `ok:false`、`code:ENGINE_DOWNGRADE_BLOCKED`，拒绝静默降级且不覆写现有引擎、薄垫片或旧库。`doctor --json` 只返回 `ok`、`version`、`engine_version`、`project_engine_version`、`schema_version`、`node_version`、`initialized`、`git_privacy`、`handoff` 字段，不输出项目标识、路径、正文或环境变量；`ok:true` 只表示诊断成功执行，必须逐项核对各字段。
+- **MCP 默认只读、无自动历史与无自动注入**：裸启动 MCP 默认 `readonly`（3 个读工具），显式 `--mode full` 或 `LAVATORY_MODE=full` 才暴露写工具；不包含自动会话采集、`history_*` 取证库或旧正文历史快照；不向模型自动注入提示或上下文（DSH 插件默认不观察，显式 `shadow: true` 仅本地统计，预取默认关闭）；不承诺云同步或并发多机同步。
+- **Git 私有边界 fail-closed**：若 `.lavatory/` 私有文件已被 Git 跟踪、`.gitignore` 存在明确否定规则或忽略规则写入失败，`init` 返回 `ok:false`、`code:GIT_PRIVACY_UNSAFE`，且不创建私有文件、不修改已有旧库。`.gitignore` 不是加密或访问控制，手动强制添加/提交私有文件仍会泄露；`doctor --json` 的 `git_privacy` 仅报告 `ignored` / `tracked` / `not_ignored` / `not_git` / `unknown`。
+- **FTS5 fail-closed（拒绝且不落盘）**：Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败；内置 `node:sqlite` 缺少 FTS5 时，`init` 返回 `ok:false`、`code:SQLITE_FTS5_UNAVAILABLE`（退出码非 0），在落盘前拒绝，不创建私有文件、不修改旧库/旧 `.lavatory/`。升级办法：先停写并备份整个 `.lavatory/` 到仓库外可信位置，升级到 Node.js >= 24.15.0 官方构建后重开进程，只用本地已安装的 `lavatory init` 重试。`init` 即使不加 `--force` 也会刷新生成的 `.lavatory/.internal/lav-engine.mjs` 与 `.lavatory/tools/lav.mjs`，勿用旧薄垫片自升级。
+- **写入完整性与投影恢复**：普通卡保留 key `current` 拒绝、同批重复 focus 拒绝、已有同名普通卡不自动覆盖；显式 `focus.expectedVersion` / `expected_version` 或 `focus --expected-version` 冲突返回 `VERSION_CONFLICT`，未提供版本的旧焦点写入保持最后写入者胜。事务已提交但 `HANDOFF.md` 刷新失败时返回 `ok:true`、`committed:true`、`projection_warning:'HANDOFF_REFRESH_FAILED'`，提示已提交勿重试，并提供 `rebuild --json` 重建投影。
 - **本地存储不是模型隔离边界**：通过 CLI / MCP 读出的内容会进入宿主与模型上下文，按宿主及模型服务商策略处理；本地明文 SQLite 不对已入侵的本机账户或模型服务提供机密性保证。
-- **纯静态零脚本 `.restaurant/`**：`promote` 只允许生成 `.md` 文件，拒绝 `<script` 与 `javascript:`，不在 `.restaurant/` 中写入任何可执行代码或自动抓取的链接。
+- **纯静态零脚本 `.restaurant/`**：`promote` 只允许生成 `.md` 文件，拒绝 `<script` 与 `javascript:`，不在 `.restaurant/` 中写入任何脚本、可执行代码、可执行指令或自动抓取的链接；`rebuild --json` 也不会修改 `.restaurant/`。
 - **`promote` 启发式隐私 Lint**：写入 `.restaurant/` 前阻断常见密钥模式、本机绝对路径、易碎源码行号与深层路径；但正则 Lint 不是 DLP，不能替代提交前的人工 diff 审阅。
 - **路径与输入防护**：
   - `export` 强制要求 `.lavatory/` 之外的绝对路径。

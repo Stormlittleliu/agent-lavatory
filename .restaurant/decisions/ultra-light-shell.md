@@ -1,7 +1,7 @@
 # Self-Contained Plugin & Ultra-Light Host Defaults
 
-> **Decision (`shell`)**: v0.3 ships a self-contained ./plugin bundle, 234B zero-shell AGENTS.md rule, and --mode readonly defaults.
+> **Decision (`shell`)**: 0.4.0 keeps a self-contained ./plugin, a short conditional AGENTS.md rule, an offline local installed CLI and project-local engine behind a thin shim, and views-gated DSH MCP.
 
-v0.2 capture/history code stays archived at tag 0.2.1. The zero-dep engine sits in .lavatory/.internal/ behind a 4-line 248B lav.mjs shim. ./plugin is self-contained (md-nudge inside plugin/hooks/, 234B AGENTS.md directing HANDOFF.md first, Write-only PreToolUse matcher, --mode readonly across Antigravity/Claude/Codex/DSH).
+The current repository targets 0.4.0 (prepublication, package version is authoritative; not yet published to npm). The zero-dependency engine requires Node.js >= 24.15.0 with built-in SQLite FTS5 and is copied into .lavatory/.internal behind the thin .lavatory/tools/lav.mjs shim; shim --version includes the engine version, and `init` fails closed with `ENGINE_DOWNGRADE_BLOCKED` rather than silently downgrading a newer project engine. Installed CLI (`lavatory`), thin shim, and local MCP run offline without remote `npx` pulls or extra model calls. ./plugin is self-contained (md-nudge inside plugin hooks, a short conditional AGENTS.md rule directing agents to read .lavatory/HANDOFF.md first only if it exists, Write-only PreToolUse matcher, --mode readonly defaults across Antigravity/Claude/Codex/DSH). In DSH, dsh-bundle.patch.yml gates mcp-agent-lavatory-mcp off unless .lavatory/views exists or LAVATORY_MCP=1, avoiding MCP schema overhead in inline-mode repos where static HANDOFF.md already holds the snapshot; the optional native plugin is development-only shadow observation and performs no automatic prompt/context injection. This shell was introduced in 0.3.1; v0.2 capture/history code stays archived at tag 0.2.1, and 0.4.0 keeps no automatic session history or old-body history.
 
-Waypoints: `md-nudge`, `lav.mjs`, `readonly`, `dsh-plugin`
+Waypoints: `md-nudge`, `lav.mjs`, `dsh-bundle.patch.yml`, `dsh-plugin`

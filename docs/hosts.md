@@ -1,72 +1,157 @@
-# 宿主接入与路线图
+# 宿主接入与兼容矩阵
 
-Agent Lavatory v0.3 采用「**Tier-0 零 MCP 纯下沉优先、轻钩子补充、Tier-1 MCP 可选**」的接入策略。前置仅需 **Node.js `>= 22.13`**。
+适用 **`0.4.0` 本地预发布打包版**（尚未发布到 npm；npm 上已发布旧版仍为 `0.3.1`，**不要用 `npx` 下载**）。Schema `v3` 不变，要求 **Node.js >= 24.15.0** 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。包内 CLI 入口名是 **`lavatory`**（不是 `lav`），但**本地隔离 `--prefix` 安装场景下不要调用全局 `lavatory`**，统一使用 `node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs"`（Windows 为 `"C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs"`）；项目初始化后的薄垫片位于项目内 `.lavatory/tools/lav.mjs`。所有项目命令统一显式传 `--workspace`，避免受当前工作目录（ambient `cwd`）偏差影响。CLI 不调用额外模型，也不主动上传数据。
 
-## 1. Tier-0（默认主推荐）：零 MCP 纯下沉 + 软拦截
+DSH 生态完整接入与卸载步骤见 [DSH 生态接入指南](dsh.md)。
 
-任意能执行 shell 命令的 Coding Agent（Antigravity、Claude Code、Codex、DSH、Cursor 等）直接以 Tier-0 作为基线即可获得 **真正 0 Turn-0 schema 税**——完全不受 Antigravity 懒加载 MCP schema 读取开销与 Claude Code / Codex eager MCP 前缀税影响：
+## 1. 宿主兼容与验证矩阵
+
+| 宿主 | 当前验证状态（Windows `0.4.0` 预发布） | 接入方式与边界 |
+| :--- | :--- | :--- |
+| **Codex** | 隔离只读 MCP 实测通过 | 不依赖插件钩子，使用静态回退（`.lavatory/HANDOFF.md` + 薄垫片/CLI + `.restaurant/`），可选本地只读 MCP。 |
+| **DSH（可选）** | 隔离只读 MCP（`LAVATORY_MCP=1`）及 `add`/`list`/`remove`/`list` 数据保留实测通过 | 用户按本机实际已安装的 profile（`web` / `desktop` / `headless`）择一，以 `dsh plugin --profile desktop add --offline "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory"`（示例用 `desktop`）离线安装，卸载用 `dsh plugin --profile desktop remove agent-lavatory`，不自动接管或改写宿主配置/规则。随包 MCP 默认在 `.lavatory/views/` 不存在时禁用，`LAVATORY_MCP=1` 显式启用；默认 `readonly`；工作区取 `LAVATORY_WORKSPACE` 否则 `cwd`；本地安装不走 `npx`。原生插件 `shadow` 默认关闭且**零注入**，`prefetch` 默认关闭。详见 [DSH 生态接入指南](dsh.md)。 |
+| **Claude Code** | Claude CLI 插件严格校验 + marketplace 校验通过；hook 仅模拟验证 | 可选插件提供 `PreToolUse` `.md` 软提醒（仅 `Write` 写文件工具、`exit 0` 不阻断，不覆盖 shell 重定向）；真实宿主生命周期尚未实测，可用 Tier-0 或本地只读 MCP，不保证所有宿主行为。 |
+| **Antigravity（AGY）** | 专用插件包严格校验通过；hook 仅模拟验证 | **不承诺任何上下文或规则注入**；普通共享 `plugin/` 目录包含其他宿主文件，**不是**严格 AGY 插件目录，须在源码仓库执行 `node scripts/verify-optional-hosts.mjs --agy-out "/abs/path/to/agy-plugin-out"`（Windows 用 `"C:\path\to\agy-plugin-out"`，目标须为新建空路径；需配置 `AGY_BIN` 或在 `PATH` 中提供 `agy`）生成并校验专用插件目录。真实宿主生命周期尚未实测。 |
+
+`PreToolUse` 软提醒脚本自包含于 `plugin/hooks/md-nudge.mjs`：白名单内正式文档与受控目录（根目录标准文档、`docs/**`、`.github/**`、`.restaurant/**`、`.lavatory/**`、`SKILL.md`）静默放行；白名单外仅发提示，**不会阻止乱写**，也不保证每次写入都触发。同一会话冷却可用 `LAVATORY_NUDGE_NO_COOLDOWN=1` 绕过。
+
+## 2. 本地 `0.4.0` 打包安装、初始化与卸载
+
+**从本地打包 tgz 安装到显式隔离 prefix**（`0.4.0` 未发布到 npm，不走 `npx`；隔离安装下**不要调用全局 `lavatory`**，统一用 `node` 执行隔离 prefix 内的 `cli.mjs` 绝对路径，并在 `init` 前先校验 `--version`；所有项目命令显式传 `--workspace`，无需 `cd`，避免受当前目录偏差影响；Windows 下请逐行执行，避免使用 `&&`）：
+
+Linux / macOS（`sh`）：
 
 ```sh
-npm install -g agent-lavatory
-lavatory init
+# 1) 在源码根目录打包（生成 ./agent-lavatory-0.4.0.tgz）
+npm pack --ignore-scripts
+
+# 2) 安装到显式隔离的 prefix，并在 init 前校验版本
+mkdir -p "/abs/path/to/lavatory-prefix"
+npm install --prefix "/abs/path/to/lavatory-prefix" ./agent-lavatory-0.4.0.tgz
+node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" --version
+
+# 3) 显式指定目标项目工作区初始化并核对（无需 cd）
+node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" init --workspace "/abs/path/to/your-project"
+node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" doctor --json --workspace "/abs/path/to/your-project"
 ```
 
-- 微型库（`<= 6` 卡、正文 `<= 2500` 字符、渲染 `<= 48` 行且 `<= 3200` 字符）直接读 `.lavatory/HANDOFF.md` 即可拿全正文（0 次额外读调用）
-- 首选 1-call 排除层读：`node .lavatory/tools/lav.mjs read --all --exclude-domain <d1,d2>`
-- 冷启动 1-shot 建库提示词：`node .lavatory/tools/lav.mjs onboard-prompt`
-- 1-call 原子批量写入：`node .lavatory/tools/lav.mjs apply --stdin`
-- 0-LLM 健康检查：`node .lavatory/tools/lav.mjs audit [--stale-days <n>]`
-- 查看读命令：`node .lavatory/tools/lav.mjs --help`
-- 查看写命令：`node .lavatory/tools/lav.mjs help write`
-- `.lavatory/tools/lav.mjs` 仅是一个 **4 行（`248B`，`<= 250B`）自解释转发薄垫片**，真正的零依赖引擎隔离在 `.lavatory/.internal/lav-engine.mjs`（约 `103KB`），项目元数据存入 SQLite `project_meta` 表（`.internal/` 无 `project.json`），误读工具文件不会撑爆上下文。
+Windows（`PowerShell`）：
 
-### 无 shell 降级形态
+```powershell
+# 1) 在源码根目录打包（生成 .\agent-lavatory-0.4.0.tgz）
+npm pack --ignore-scripts
 
-若当前环境不允许执行命令：
+# 2) 安装到显式隔离的 prefix，并在 init 前校验版本
+New-Item -ItemType Directory -Force -Path "C:\path\to\lavatory-prefix" | Out-Null
+npm install --prefix "C:\path\to\lavatory-prefix" .\agent-lavatory-0.4.0.tgz
+node "C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs" --version
 
-- **读**：直接读取 `.lavatory/HANDOFF.md`（1 屏交接快照）或 `.restaurant/MENU.md`（仅当公开菜单存在时）。
-- **写**：将待整理草稿投递到 `.lavatory/inbox/<name>.md`，下次有 shell 的会话用 `lav inbox list|read|clear` 消化入库。
+# 3) 显式指定目标项目工作区初始化并核对（无需 cd）
+node "C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs" init --workspace "C:\path\to\your-project"
+node "C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs" doctor --json --workspace "C:\path\to\your-project"
+```
 
-## 2. Tier-1（可选）：stdio MCP（Option A `--mode readonly`）
+- 接入宿主或 DSH 前，先完成本地隔离 prefix 安装并用 `--version` 核对输出为 `0.4.0`；**首次离线安装 tgz 仍依赖本机 npm 缓存已有依赖**，已安装的 CLI、薄垫片与本地 MCP 可离线使用，不走 `npx`。
+- 通过 `--workspace` 指向目标项目执行 `init`（隔离安装下不要调用全局 `lavatory`）。`init` 只建 `.lavatory/` 脚手架、薄垫片、内部引擎与空 `.lavatory/HANDOFF.md`，并把 `.lavatory/` 幂等加入 `.gitignore`；**不会推断项目内容、自动整理或阻止乱写**。按工作区调用其他项目命令或 MCP 前，请先确认目标目录已具备初始化标记（存在 `.lavatory/` 与 `.lavatory/HANDOFF.md`，且 `doctor --json --workspace ...` 返回 `"initialized": true`）。
+- **即使不加 `--force`，`init` 也会在缺失或内容不同时刷新 `.lavatory/.internal/lav-engine.mjs` 与 `.lavatory/tools/lav.mjs`**。升级前先停写并备份，且只用隔离安装版 `cli.mjs` 配合 `--workspace` 执行 `init`。旧格式只做尽力迁移，**不承诺无损**。
 
-若工作流**无 shell 权限或偏好结构化 MCP 工具**，可按需挂载 `agent-lavatory` MCP 服务。随包插件 `mcp_config.json` / `.mcp.json` / `dsh-bundle.patch.yml` 均默认采用 **Option A（`--mode readonly`）**（四宿主配置完全一致），所有工具返回 **1 条紧凑纯文本 payload**（消除双份 pretty JSON 冗余体积）：
+**Git 隐私保护**：若 Git 已跟踪 `.lavatory/` 私有文件、`.gitignore` 存在明确否定忽略规则（如 `!.lavatory/`）或写入忽略规则失败，`init` 返回 `ok:false, code:"GIT_PRIVACY_UNSAFE"`（退出非 0），**不创建私有文件，也不修改旧库或旧 `.lavatory/`**。可用 `doctor --json --workspace "/abs/path/to/your-project"` 的 `git_privacy` 定位；非 Git 目录显示 `not_git`，可正常初始化。
 
-- **`--mode readonly`**（可选默认，零 Turn-0 写 schema 税）：仅暴露 3 个只读工具——`lav_map`、`lav_search`、`lav_read`。日常写入推荐走 `node .lavatory/tools/lav.mjs apply --stdin`。
-- **`--mode full`**（显式开启）：暴露全部 5 个工具——在只读基础上增加 `lav_write` 与 `lav_focus`。
+**FTS5 缺失（拒绝且不落盘）**：若内置 `node:sqlite` 可加载但不含 FTS5，`init` 返回 `ok:false, code:"SQLITE_FTS5_UNAVAILABLE"`（退出非 0），落盘前拒绝且不修改旧库。若整个内置模块被禁用，进程在静态导入阶段报 `ERR_UNKNOWN_BUILTIN_MODULE`，不落盘。Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败；需升级到 **Node.js >= 24.15.0** 官方构建后重试。
+
+初始化后先读 `.lavatory/HANDOFF.md`，按需使用隔离安装 CLI 或项目内薄垫片（显式 `--workspace`，无需 `cd`）：
+
+```sh
+node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" read --all --workspace "/abs/path/to/your-project"
+node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" --help       # 只读命令
+node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" help write   # 维护命令
+node "/abs/path/to/your-project/.lavatory/tools/lav.mjs" --version
+node "/abs/path/to/your-project/.lavatory/tools/lav.mjs" read --all --workspace "/abs/path/to/your-project"
+```
+
+**同机换会话 / 新 clone / 无完整正文历史**：
+- 同机换会话复用本机 `.lavatory/`，无需重跑 `init`；新会话先读 `.lavatory/HANDOFF.md`。
+- `.lavatory/` 被 Git 忽略，新 clone 不含私有记忆，需重新 `init` 或从停写后的可信备份恢复；公开 `.restaurant/` 随 Git 克隆。
+- 私有 `.lavatory/`、正式文档（`README*`、`docs/**`）与公开 `.restaurant/` 严格分开，**勿把私有记忆或私有库复制进正式文档、公开目录或故障反馈**。
+- `save`/`patch`/`apply` 覆写只保留当前正文，`version` 仅用于乐观锁，无完整旧正文历史；需要旧状态请在停写后外部备份。
+
+**未加载规则时让新会话发现**（用户自选手动添加，Lavatory 不自动改写项目规则文件）：
+
+```text
+若存在 .lavatory/HANDOFF.md，开始工作前先读它；不要读取 .lavatory/.internal/。
+```
+
+**卸载**：从宿主移除 MCP/钩子/插件配置并停用即可（DSH 卸载见 [DSH 生态接入指南](dsh.md)），可按需删除本地隔离 prefix 目录。**默认保留 `.lavatory/` 项目数据**；若需清除，先按需备份/导出再手动删除 `.lavatory/`，并按需手动移除 `.gitignore` 中残留的 `.lavatory/` 规则。
+
+## 3. 只读默认、显式写入与本地 MCP
+
+**Tier-0（默认，零 MCP）**：读 `.lavatory/HANDOFF.md`，按需运行隔离安装 CLI 或项目内薄垫片只读命令（显式传 `--workspace`，避免 ambient `cwd` 偏差）。
+
+**可选本地 MCP**：
+- 默认 `--mode readonly`，仅暴露 3 个只读工具（`lav_map`、`lav_search`、`lav_read`）；显式 `--mode full` 或 `LAVATORY_MODE=full` 才暴露 5 个（增加 `lav_write`、`lav_focus`）。显式 `--mode` 优先，`LAVATORY_MODE` **不会覆盖** `--mode readonly`。
+- **配置在启动时钉定 MCP 根目录**：工作区解析顺序为显式 `--workspace` > 环境变量 `LAVATORY_WORKSPACE` > 启动时进程目录 `process.cwd()`，MCP 进程启动后根目录即被钉定，且目标路径应与 CLI `--workspace` 指向同一已初始化项目。**切换目标项目或修改工作区配置后，必须先更新配置并停止/重启宿主（或重启 MCP 进程）**，否则会继续读取启动时钉定的旧根目录（stale root）。
+- **不走 `npx`**：本地 `0.4.0` 打包版使用 `node` 启动隔离 prefix 中已安装的 `launcher.mjs` 绝对路径（Linux / macOS 示例，Windows 将路径换为 `"C:\path\to\lavatory-prefix\..."` 与 `"C:\path\to\your-project"`）：
 
 ```json
 {
   "mcpServers": {
-    "agent-lavatory": {
-      "command": "npx",
-      "args": ["-y", "agent-lavatory", "--mode", "readonly"]
+    "mcp-agent-lavatory": {
+      "command": "node",
+      "args": [
+        "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/mcp/launcher.mjs",
+        "--mode",
+        "readonly"
+      ],
+      "env": {
+        "LAVATORY_WORKSPACE": "/abs/path/to/your-project"
+      }
     }
   }
 }
 ```
 
-将 `--mode` 改为 `full` 即可开启维护写入。完整工具参数见 [参考手册](reference.md)。
+（若宿主支持直接传参，也可改用 `"--workspace", "/abs/path/to/your-project"` 替代环境变量。）
 
-## 3. 宿主特性与诚实矩阵（Host Specificity Matrix）
+**显式写入**（推荐，不依赖 MCP；无需 `cd`）：
 
-不同宿主的插件与钩子能力差异巨大；v0.3 不再虚构通用 hook 能力，而是按真实机制最小化常驻税：
+```sh
+# sh
+node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" apply --stdin --strict --workspace "/abs/path/to/your-project"
+```
 
-| 宿主 | Tier-0 基线 vs Tier-1 可选 MCP | 规则 / 技能前缀 | 卫生拦截机制 |
-| :--- | :--- | :--- | :--- |
-| **Antigravity** | **Tier-0 主推荐**（0 schema 税，规避懒加载 schema-read 开销）；Tier-1 可选懒加载 `--mode readonly` MCP | 超精简 `plugin/rules/AGENTS.md`（`<= 220` 字符 / 3 行） | 窄匹配 `PreToolUse`：`write_file\|Write\|create_file\|save_file`（exit-0 软提醒，带每会话 1 次冷却） |
-| **Claude Code** | **Tier-0 主推荐**（规避 eager MCP 前缀税）；Tier-1 可选 `--mode readonly` MCP | 按需触发技能，不塞大段常驻规则 | 窄匹配 `PreToolUse`：`Write\|Edit`（exit-0 软提醒，带每会话 1 次冷却） |
-| **Codex** | **Tier-0 主推荐**（规避 eager MCP 前缀税）；Tier-1 可选 `--mode readonly` MCP | 无虚假 hook 声明 | 上游已移除 `plugin_hooks`——**诚实依赖纯静态无损回退**（`HANDOFF.md` + `tools/lav.mjs` + `.restaurant/`） |
-| **DSH（Phase 2）** | 原生 Cordis 集成；`plugin/dsh-bundle.patch.yml` 亦默认 `--mode readonly`（四宿主一致） | 工作区感知动态技能（无 `.lavatory/` 时 **0 token 税**） | 原生 Cordis 进程内拦截（**0 spawn**） |
+```powershell
+# PowerShell（可将 JSON 放仓库外文件）
+node "C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs" apply --file "C:\path\to\cards.json" --strict --workspace "C:\path\to\your-project"
+```
 
-> `./plugin` 目录现已 **100% 自包含**——`PreToolUse` 软提醒脚本位于 `plugin/hooks/md-nudge.mjs`，零 `../src/` 越界引用（`src/hooks/md-nudge.mjs` 仅保留为 2 行转发器）。它对白名单外的过程性 `.md` 文件（如散落在根目录的 `PLAN.md`、`TODO.md`、`NOTES.md`）仅发出 **exit-0** 提醒，引导改存 `.lavatory/`，**绝不阻断**任何工具调用；白名单内的正式交付物（`README.md`、`docs/**`、`.restaurant/**`、`.lavatory/inbox/**`）静默放行。当 hook payload 提供会话/对话 ID 时，同一 `workspace + session` 最多提醒 **1 次**（冷却标记写入 OS 临时目录；可通过 `LAVATORY_NUDGE_NO_COOLDOWN=1` 绕过）。
+`--strict` 运行 0-LLM 质量门禁，命中即在写入 SQLite 前拒绝；普通卡禁占保留 `key=current`，同批重复焦点被拒，同名普通卡不自动覆盖。完整约束见 [参考手册](reference.md)。
 
-## 4. Phase 2 路线图：DSH 原生 Cordis 双插件拆分
+## 4. 跨平台升级、备份、降级拒绝与恢复
 
-面向 DeepSeek Harness（DSH）的原生 Cordis 集成将在 **Phase 2** 按两半场拆分落地：
+- **跨平台/跨机备份与升级**：升级或迁移前先停止所有写入方（所有 Agent、CLI 与宿主会话），将整个 `.lavatory/`（含私有 SQLite 与内部引擎）备份到仓库外可信位置；勿复制进正式文档、`.restaurant/` 或故障反馈。
+- **升级方式**：在目标环境确认 **Node.js >= 24.15.0**（含 FTS5）后，只用隔离安装的新版 `node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" init --workspace "/abs/path/to/your-project"` 升级（不要调用全局 `lavatory`，也**不要用仓库内旧薄垫片自升级**）。
+- **较新项目拒绝降级**：若 `.lavatory/` 由更新版本创建（如数据库 Schema 或项目状态高于当前工具支持版本），旧版工具会**拒绝降级**（如返回 `SCHEMA_VERSION_TOO_NEW` 等）且**原样保留现有 `.lavatory/` 文件，不修改旧库**。此时勿删除原件或强行覆盖，请改用匹配/更新版本，或先停写再从匹配版本的可信备份恢复。
+- **缺 FTS5 升级**：停写并备份整个 `.lavatory/` -> 切换到 Node.js >= 24.15.0 官方构建并重开进程 -> 用隔离安装版 `cli.mjs` 配合 `--workspace` 执行 `init` 重试。
+- **跨机恢复**：目标机停写 -> 恢复可信 `.lavatory/` 备份 -> 确认 `.gitignore` 忽略 `.lavatory/` -> 运行 `node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" doctor --json --workspace "/abs/path/to/your-project"` 逐项核对字段 -> 必要时运行 `node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" rebuild --json --workspace "/abs/path/to/your-project"` 重建投影。
 
-1. **Read & Hygiene 插件**：零税只读访问 `.restaurant/` / `HANDOFF.md` / L1 只读接口，并提供 exit-0 `.md` 软提醒。
-2. **Maintain 插件**：按需启用 gated SQLite 写入、`focus` 覆写与确定性 `promote`。
+## 5. 诊断、`rebuild` 恢复与脱敏反馈
 
-## 5. 关于 v0.2.x 旧宿主集成
+`node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" doctor --json --workspace "/abs/path/to/your-project"`（项目内薄垫片 `node "/abs/path/to/your-project/.lavatory/tools/lav.mjs" doctor --json --workspace "/abs/path/to/your-project"` 亦可）只读返回固定字段，不含项目标识、路径、正文或环境变量。**`ok:true` 只表示诊断成功执行，必须逐项核对 `initialized`、`schema_version`、`project_engine_version`、`git_privacy`、`handoff` 与 `node_version`**：
 
-v0.2.1 中的四宿主重型生成器（`docs/hosts/*.md`）、R1 多宿主会话采集 hooks、`history_*` 取证工具与离线 zip bundle 均已从 v0.3 主线移除。如需查看或继续使用旧版本，请检出 Git 标签 `0.2.1`。
+```json
+{
+  "ok": true,
+  "version": "0.4.0",
+  "engine_version": "0.4.0",
+  "project_engine_version": "0.4.0",
+  "schema_version": 3,
+  "node_version": "v24.15.0",
+  "initialized": true,
+  "git_privacy": "ignored",
+  "handoff": "present"
+}
+```
+
+- **已提交但交接刷新失败**：返回 `ok:true, committed:true, projection_warning:"HANDOFF_REFRESH_FAILED"`（文本提示**已提交，请勿重试**）。勿重跑写入，运行 `node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" rebuild --json --workspace "/abs/path/to/your-project"`（或项目内薄垫片加同路径 `--workspace`）重建 `HANDOFF.md` 与 `.lavatory/views/`。
+- **最少脱敏反馈**：仅提供隔离安装版 `cli.mjs --version` 输出、Node 版本、OS、执行命令、错误码与 `doctor --json`；移除绝对路径、用户名、密钥与正文，**勿上传 `.lavatory/` 或 SQLite 数据库**。安全问题见 [安全文档](SECURITY.md)。
+- **v0.2.x 旧集成**：会话采集与 `history_*` 已从 v0.3/v0.4 主线移除，保留在 Git 标签 `0.2.1`，不承诺旧格式无损迁移。

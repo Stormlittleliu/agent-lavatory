@@ -1,0 +1,218 @@
+{
+  "suiteId": "core-verified-v1",
+  "title": "Agent Lavatory — Fail-to-Pass Verified MIT Bug-Fix Core Suite",
+  "generatedAt": "2026-12-25T15:26:27.388Z",
+  "offlineRule": "STRICT OFFLINE RULE: Do NOT use web_search, web_fetch, curl, or any network call. Work strictly inside the workspace.",
+  "repos": [
+    {
+      "repo": "pytest-dev/pytest",
+      "repoUrl": "https://github.com/pytest-dev/pytest.git",
+      "repoTier": "medium",
+      "language": "Python",
+      "license": "MIT",
+      "verifiedSlices": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "pytest-dev-pytest-S-8265",
+      "repo": "pytest-dev/pytest",
+      "repoUrl": "https://github.com/pytest-dev/pytest.git",
+      "repoTier": "medium",
+      "language": "Python",
+      "tier": "Core-M-S",
+      "fixTier": "small",
+      "mode": "fix",
+      "issueNumber": 8265,
+      "prNumber": 14170,
+      "issueUrl": "https://github.com/pytest-dev/pytest/issues/8265",
+      "issueTitle": "Cryptic Error Message when module-level __getattr__ fails to raise AttributeError",
+      "issueBody": "I just ran into an error that was very difficult to figure out. This is not a bug in pytest perse, but it is an area that might benefit from having a better error message. \r\n\r\nIn Python 3.7+ you are now allowed to define a custom `__getattr__` at the module level. I find this incredibly useful giving users deprecation errors when they try to use something that was recently moved or removed. However, I made a mistake in my last one, and instead of raising an AttributeError in the fallback case, I forgot and let the default None return.\r\n\r\nThis actually doesn't hurt anything in normal usage, because only attributes that exist are ever accessed. However, it seems like pytest attempts to do a getattr at the module level in `normalize_mark_list` defined in `_pytest.mark.structures`. Thus if I define the file: \r\n\r\n```python\r\n#pytest_getattr_mwe.py\r\n\r\n\r\ndef __getattr__(key):\r\n    return None\r\n    # raise AttributeError(key)\r\n\r\n\r\ndef test_1():\r\n    return 1\r\n```\r\n\r\nand run `pytest pytest_getattr_mwe.py` I get:\r\n\r\n```\r\n(py38) joncrall@Ooo:~/misc/tests/python$ pytest pytest_getattr_mwe.py \r\n=============================================================================== test session starts ================================================================================\r\nplatform linux -- Python 3.8.2, pytest-6.2.1, py-1.9.0, pluggy-0.13.1\r\nrootdir: /home/joncrall/misc/tests/python\r\nplugins: celery-4.4.7, timeout-1.4.1, notebook-0.6.0, hydra-core-1.0.5, lazy-fixture-0.6.3, cov-2.8.1, xdoctest-0.15.2\r\ncollected 0 items / 1 error                                                                                                                                                        \r\n\r\n====================================================================================== ERRORS =========\n... [truncated]",
+      "commitSubject": "Improve error message for module-level __getattr__ issues (#14170)",
+      "commitDate": "2026-05-23T15:59:34+02:00",
+      "baseCommitSha": "47ed628df2b39ff114c069e70a5cc4ccbdc89b97",
+      "mergeCommitSha": "1abe84a29554e72f57ac2160d8fbaaafade3bb8c",
+      "goldFiles": [
+        "src/_pytest/mark/structures.py"
+      ],
+      "testFiles": [
+        "testing/test_mark.py"
+      ],
+      "srcChurn": 14,
+      "uniqueSrcDirs": 1,
+      "testCommand": "python -m pytest -q \"testing/test_mark.py\"",
+      "setupCommand": "python -c \"import pathlib; pathlib.Path('src/_pytest/_version.py').write_text('version = ' + chr(34) + '9.9.9.dev0' + chr(34) + chr(10) + 'version_tuple = (9, 9, 9, ' + chr(34) + 'dev0' + chr(34) + ')' + chr(10))\"",
+      "verifiedFailToPass": true,
+      "prompt": "Fix GitHub issue #8265 in pytest-dev/pytest: \"Cryptic Error Message when module-level __getattr__ fails to raise AttributeError\"\n\nIssue description:\nI just ran into an error that was very difficult to figure out. This is not a bug in pytest perse, but it is an area that might benefit from having a better error message. \r\n\r\nIn Python 3.7+ you are now allowed to define a custom `__getattr__` at the module level. I find this incredibly useful giving users deprecation errors when they try to use something that was recently moved or removed. However, I made a mistake in my last one, and instead of raising an AttributeError in the fallback case, I forgot and let the default None return.\r\n\r\nThis actually doesn't hurt anything in normal usage, because only attributes that exist are ever accessed. However, it seems like pytest attempts to do a getattr at the module level in `normalize_mark_list` defined in `_pytest.mark.structures`. Thus if I define the file: \r\n\r\n```python\r\n#pytest_getattr_mwe.py\r\n\r\n\r\ndef __getattr__(key):\r\n    return None\r\n    # raise AttributeError(key)\r\n\r\n\r\ndef test_1():\r\n    return 1\r\n```\r\n\r\nand run `pytest pytest_getattr_mwe.py` I get:\r\n\r\n```\r\n(py38) joncrall@Ooo:~/misc/tests/python$ pytest pytest_getattr_mwe.py \r\n=============================================================================== test session starts ================================================================================\r\nplatform linux -- Python 3.8.2, pytest-6.2.1, py-1.9.0, pluggy-0.13.1\r\nrootdir: /home/joncrall/misc/tests/python\r\nplugins: celery-4.4.7, timeout-1.4.1, notebook-0.6.0, hydra-core-1.0.5, lazy-fixture-0.6.3, cov-2.8.1, xdoctest-0.15.2\r\ncollected 0 items / 1 error                                                                                                                                                        \r\n\r\n====================================================================================== ERRORS =========\n... [truncated]\n\nDiagnose the root cause in this checkout, implement the minimal correct fix, add or update relevant unit tests, and run the relevant test command to verify. Do NOT use any network calls."
+    },
+    {
+      "id": "pytest-dev-pytest-S-3850",
+      "repo": "pytest-dev/pytest",
+      "repoUrl": "https://github.com/pytest-dev/pytest.git",
+      "repoTier": "medium",
+      "language": "Python",
+      "tier": "Core-M-S",
+      "fixTier": "small",
+      "mode": "fix",
+      "issueNumber": 3850,
+      "prNumber": 14501,
+      "issueUrl": "https://github.com/pytest-dev/pytest/issues/3850",
+      "issueTitle": "junit xml \"tests\" number seems wrong if only teardown fails",
+      "issueBody": "Hi all,\r\nI am using pytest 3.7.1 to run some tests and output the results using the  `--junitxml=file.xml `argument.\r\nNext the generated xml files are parsed by `xunitparser`.\r\n\r\nI noticed, that for some testcases I run, the parsing failes, as the parser checks if the number of test cases in the report matches the `tests=\"...\"` information in the header of the xml file.\r\n\r\nThe following sample test module shows the problem:\r\n(had to rename .py to .txt)\r\n[SampletestCase2.txt](https://github.com/pytest-dev/pytest/files/2309259/SampletestCase2.txt)\r\n\r\nrun with\r\n`python -m pytest SampletestCase2.py --junitxml=fail.xml`\r\n\r\nnow the xml file looks as follows:\r\n[fail.txt](https://github.com/pytest-dev/pytest/files/2309262/fail.txt)\r\n\r\nThere are two `<testcase>...</testcase>` sections, but the header says: `tests=\"4\"`\r\nThis causes an failed assertion in xunitparser\r\n\r\nTherefore: If my asumption is correct, that the tests count in the header of the xml file should match the number of testcase sections in the xml file, then pytest outputs the wrong tests number in case ONLY the teardown failes.\r\n\r\n\r\nI found a quick workaround (please ignore in case the above assumption is wrong and the xml format is valid, but the error is in the parser)\r\nAs i am very new to pytest internals I do not know the possible side effects, but seems to fix my problem...\r\n\r\nIn the `pytest_runtest_logreport` function in the file `junitxml.py` of pytest:\r\n\r\nModifying the increment of the `self.cnt_double_fail_tests` parameter by introducing the `bool incDoubleFail`, which is used to determine if there was a true double failure or not. Just at the end of the function the final decision is taken, whether the counter should be incremented.\r\n\r\n[modified_pytest_runtest_logreport.txt](https://github.com/pytest-dev\n... [truncated]",
+      "commitSubject": "Fix junitxml count for teardown errors (#14501)",
+      "commitDate": "2026-05-24T13:57:34Z",
+      "baseCommitSha": "24d6e24dfcd375f044304535b1cdec0cd20eaad8",
+      "mergeCommitSha": "e2dbcb27f9d44ec510dae964672499c93f78bbc1",
+      "goldFiles": [
+        "src/_pytest/junitxml.py"
+      ],
+      "testFiles": [
+        "testing/test_junitxml.py"
+      ],
+      "srcChurn": 12,
+      "uniqueSrcDirs": 1,
+      "testCommand": "python -m pytest -q \"testing/test_junitxml.py\"",
+      "setupCommand": "python -c \"import pathlib; pathlib.Path('src/_pytest/_version.py').write_text('version = ' + chr(34) + '9.9.9.dev0' + chr(34) + chr(10) + 'version_tuple = (9, 9, 9, ' + chr(34) + 'dev0' + chr(34) + ')' + chr(10))\"",
+      "verifiedFailToPass": true,
+      "prompt": "Fix GitHub issue #3850 in pytest-dev/pytest: \"junit xml \"tests\" number seems wrong if only teardown fails\"\n\nIssue description:\nHi all,\r\nI am using pytest 3.7.1 to run some tests and output the results using the  `--junitxml=file.xml `argument.\r\nNext the generated xml files are parsed by `xunitparser`.\r\n\r\nI noticed, that for some testcases I run, the parsing failes, as the parser checks if the number of test cases in the report matches the `tests=\"...\"` information in the header of the xml file.\r\n\r\nThe following sample test module shows the problem:\r\n(had to rename .py to .txt)\r\n[SampletestCase2.txt](https://github.com/pytest-dev/pytest/files/2309259/SampletestCase2.txt)\r\n\r\nrun with\r\n`python -m pytest SampletestCase2.py --junitxml=fail.xml`\r\n\r\nnow the xml file looks as follows:\r\n[fail.txt](https://github.com/pytest-dev/pytest/files/2309262/fail.txt)\r\n\r\nThere are two `<testcase>...</testcase>` sections, but the header says: `tests=\"4\"`\r\nThis causes an failed assertion in xunitparser\r\n\r\nTherefore: If my asumption is correct, that the tests count in the header of the xml file should match the number of testcase sections in the xml file, then pytest outputs the wrong tests number in case ONLY the teardown failes.\r\n\r\n\r\nI found a quick workaround (please ignore in case the above assumption is wrong and the xml format is valid, but the error is in the parser)\r\nAs i am very new to pytest internals I do not know the possible side effects, but seems to fix my problem...\r\n\r\nIn the `pytest_runtest_logreport` function in the file `junitxml.py` of pytest:\r\n\r\nModifying the increment of the `self.cnt_double_fail_tests` parameter by introducing the `bool incDoubleFail`, which is used to determine if there was a true double failure or not. Just at the end of the function the final decision is taken, whether the counter should be incremented.\r\n\r\n[modified_pytest_runtest_logreport.txt](https://github.com/pytest-dev\n... [truncated]\n\nDiagnose the root cause in this checkout, implement the minimal correct fix, add or update relevant unit tests, and run the relevant test command to verify. Do NOT use any network calls."
+    },
+    {
+      "id": "pytest-dev-pytest-M-13482",
+      "repo": "pytest-dev/pytest",
+      "repoUrl": "https://github.com/pytest-dev/pytest.git",
+      "repoTier": "medium",
+      "language": "Python",
+      "tier": "Core-M-M",
+      "fixTier": "medium",
+      "mode": "fix",
+      "issueNumber": 13482,
+      "prNumber": 13525,
+      "issueUrl": "https://github.com/pytest-dev/pytest/issues/13482",
+      "issueTitle": "[self-tests] test time degradation",
+      "issueBody": "With `Pytest 8.4.0` its tests suite takes significantly more time (compared to `Pytest 8.3.5`). \n\npytest's GHA:\n8.3.x https://github.com/pytest-dev/pytest/actions/runs/15395204364/job/43314570031\n```\nplatform linux -- Python 3.12.10, pytest-8.3.6.dev28+g1764fd049, pluggy-1.6.0\n===== 3640 passed, 114 skipped, 11 xfailed, 1 xpassed in 335.83s (0:05:35) =====\n```\n\n8.4.x https://github.com/pytest-dev/pytest/actions/runs/15400542935/job/43331856904\n```\nplatform linux -- Python 3.12.10, pytest-8.4.1.dev3+g7ddd7468e, pluggy-1.6.0\n==== 3782 passed, 117 skipped, 11 xfailed, 1 xpassed in 1227.11s (0:20:27) =====\n```\n\nI can see this locally too.",
+      "commitSubject": "pytester: avoid unraisableexception gc collects in inline runs to speed up test suite (#13525)",
+      "commitDate": "2025-06-16T18:31:21-03:00",
+      "baseCommitSha": "336cb917f7175ccc5a699f81b58f3587c5a7dcca",
+      "mergeCommitSha": "391324e13a6589f5d824d053240d4b9a4139a115",
+      "goldFiles": [
+        "src/_pytest/pytester.py",
+        "src/_pytest/unraisableexception.py"
+      ],
+      "testFiles": [
+        "testing/test_config.py",
+        "testing/test_unraisableexception.py"
+      ],
+      "srcChurn": 25,
+      "uniqueSrcDirs": 1,
+      "testCommand": "python -m pytest -q \"testing/test_config.py\" \"testing/test_unraisableexception.py\"",
+      "setupCommand": "python -c \"import pathlib; pathlib.Path('src/_pytest/_version.py').write_text('version = ' + chr(34) + '9.9.9.dev0' + chr(34) + chr(10) + 'version_tuple = (9, 9, 9, ' + chr(34) + 'dev0' + chr(34) + ')' + chr(10))\"",
+      "verifiedFailToPass": true,
+      "prompt": "Fix GitHub issue #13482 in pytest-dev/pytest: \"[self-tests] test time degradation\"\n\nIssue description:\nWith `Pytest 8.4.0` its tests suite takes significantly more time (compared to `Pytest 8.3.5`). \n\npytest's GHA:\n8.3.x https://github.com/pytest-dev/pytest/actions/runs/15395204364/job/43314570031\n```\nplatform linux -- Python 3.12.10, pytest-8.3.6.dev28+g1764fd049, pluggy-1.6.0\n===== 3640 passed, 114 skipped, 11 xfailed, 1 xpassed in 335.83s (0:05:35) =====\n```\n\n8.4.x https://github.com/pytest-dev/pytest/actions/runs/15400542935/job/43331856904\n```\nplatform linux -- Python 3.12.10, pytest-8.4.1.dev3+g7ddd7468e, pluggy-1.6.0\n==== 3782 passed, 117 skipped, 11 xfailed, 1 xpassed in 1227.11s (0:20:27) =====\n```\n\nI can see this locally too.\n\nDiagnose the root cause in this checkout, implement the minimal correct fix, add or update relevant unit tests, and run the relevant test command to verify. Do NOT use any network calls."
+    },
+    {
+      "id": "pytest-dev-pytest-M-4389",
+      "repo": "pytest-dev/pytest",
+      "repoUrl": "https://github.com/pytest-dev/pytest.git",
+      "repoTier": "medium",
+      "language": "Python",
+      "tier": "Core-M-M",
+      "fixTier": "medium",
+      "mode": "fix",
+      "issueNumber": 4389,
+      "prNumber": 15059,
+      "issueUrl": "https://github.com/pytest-dev/pytest/issues/4389",
+      "issueTitle": "stdout capturing breaks sys.stdout.encoding",
+      "issueBody": "py.test by default replaces `sys.stdout` with something that captures test output, which is great!  But the replacement stdout doesn't have a correct `encoding` attribute, and that can break the code under test.\r\n\r\n(Prior to Python 3.6 `sys.stdout.encoding` is the only way to figure out the current OEM encoding on Windows, which you need if you have to decode the output of subprocesses.  You can see what happens when people try to use py.test on such code here: https://github.com/mgedmin/check-manifest/pull/92)\r\n\r\nHere's a reproducible test case for Linux (note that you need to use Python 3.5 or older):\r\n\r\n```python\r\n# test.py\r\nimport sys\r\n\r\ndef test_stdout_encoding():\r\n    assert sys.stdout.encoding == 'ANSI_X3.4-1968'\r\n```\r\n\r\n```\r\nLC_ALL=C py.test test.py -s     # succeeds\r\n```\r\n\r\n```\r\nLC_ALL=C py.test test.py        # fails, sys.stdout.encoding is 'UTF8'\r\n```\r\n\r\n```\r\n$ pip list|grep pytest\r\npytest                        3.9.3        \r\npytest-catchlog               1.2.2        /home/mg/src/pytest-catchlog\r\npytest-forked                 0.2          \r\npytest-xdist                  1.24.0       \r\n```\r\n\r\nThis is similar to #2375, except I'm not using the `capsys` fixture.",
+      "commitSubject": "Preserve encoding and error handling of the replaced streams (#15059)",
+      "commitDate": "2026-12-22T09:30:55Z",
+      "baseCommitSha": "430211f048985d5c8a09288b47066046703fc062",
+      "mergeCommitSha": "a320d0b195683c90a69a17f7b18e332825a77e51",
+      "goldFiles": [
+        "src/_pytest/capture.py"
+      ],
+      "testFiles": [
+        "testing/acceptance_test.py",
+        "testing/test_capture.py"
+      ],
+      "srcChurn": 91,
+      "uniqueSrcDirs": 1,
+      "testCommand": "python -m pytest -q \"testing/acceptance_test.py\" \"testing/test_capture.py\"",
+      "setupCommand": "python -c \"import pathlib; pathlib.Path('src/_pytest/_version.py').write_text('version = ' + chr(34) + '9.9.9.dev0' + chr(34) + chr(10) + 'version_tuple = (9, 9, 9, ' + chr(34) + 'dev0' + chr(34) + ')' + chr(10))\"",
+      "verifiedFailToPass": true,
+      "prompt": "Fix GitHub issue #4389 in pytest-dev/pytest: \"stdout capturing breaks sys.stdout.encoding\"\n\nIssue description:\npy.test by default replaces `sys.stdout` with something that captures test output, which is great!  But the replacement stdout doesn't have a correct `encoding` attribute, and that can break the code under test.\r\n\r\n(Prior to Python 3.6 `sys.stdout.encoding` is the only way to figure out the current OEM encoding on Windows, which you need if you have to decode the output of subprocesses.  You can see what happens when people try to use py.test on such code here: https://github.com/mgedmin/check-manifest/pull/92)\r\n\r\nHere's a reproducible test case for Linux (note that you need to use Python 3.5 or older):\r\n\r\n```python\r\n# test.py\r\nimport sys\r\n\r\ndef test_stdout_encoding():\r\n    assert sys.stdout.encoding == 'ANSI_X3.4-1968'\r\n```\r\n\r\n```\r\nLC_ALL=C py.test test.py -s     # succeeds\r\n```\r\n\r\n```\r\nLC_ALL=C py.test test.py        # fails, sys.stdout.encoding is 'UTF8'\r\n```\r\n\r\n```\r\n$ pip list|grep pytest\r\npytest                        3.9.3        \r\npytest-catchlog               1.2.2        /home/mg/src/pytest-catchlog\r\npytest-forked                 0.2          \r\npytest-xdist                  1.24.0       \r\n```\r\n\r\nThis is similar to #2375, except I'm not using the `capsys` fixture.\n\nDiagnose the root cause in this checkout, implement the minimal correct fix, add or update relevant unit tests, and run the relevant test command to verify. Do NOT use any network calls."
+    },
+    {
+      "id": "pytest-dev-pytest-L-1367",
+      "repo": "pytest-dev/pytest",
+      "repoUrl": "https://github.com/pytest-dev/pytest.git",
+      "repoTier": "medium",
+      "language": "Python",
+      "tier": "Core-M-L",
+      "fixTier": "large",
+      "mode": "fix",
+      "issueNumber": 1367,
+      "prNumber": 13738,
+      "issueUrl": "https://github.com/pytest-dev/pytest/issues/1367",
+      "issueTitle": "Support for Python 3.4 unittest subtests",
+      "issueBody": "Unittest in Python 3.4 added support for [subtests](https://docs.python.org/3.4/library/unittest.html#distinguishing-test-iterations-using-subtests), a lightweight mechanism for recording parameterised test results.\n\nAt the moment, pytest does not support this functionality: when a test that uses `subTest()` is run with pytest, it simply stops at and reports the first failure.\n\nPytest already supports its own, pytest-specific parametrizing mechanism, but it would be convenient if the pytest runner also supports the standard library's `subTest()` functionality.",
+      "commitSubject": "Integrate pytest-subtests (#13738)",
+      "commitDate": "2025-11-01T11:43:53-03:00",
+      "baseCommitSha": "5eaad82074c08b63ee6667d9760d795ea16e73f9",
+      "mergeCommitSha": "79392133b63bc79efde860eb94901108b88cfcd6",
+      "goldFiles": [
+        "src/_pytest/config/__init__.py",
+        "src/_pytest/deprecated.py",
+        "src/_pytest/reports.py",
+        "src/_pytest/runner.py",
+        "src/_pytest/subtests.py",
+        "src/_pytest/terminal.py",
+        "src/_pytest/unittest.py",
+        "src/pytest/__init__.py"
+      ],
+      "testFiles": [
+        "testing/test_subtests.py"
+      ],
+      "srcChurn": 565,
+      "uniqueSrcDirs": 3,
+      "testCommand": "python -m pytest -q \"testing/test_subtests.py\"",
+      "setupCommand": "python -c \"import pathlib; pathlib.Path('src/_pytest/_version.py').write_text('version = ' + chr(34) + '9.9.9.dev0' + chr(34) + chr(10) + 'version_tuple = (9, 9, 9, ' + chr(34) + 'dev0' + chr(34) + ')' + chr(10))\"",
+      "verifiedFailToPass": true,
+      "prompt": "Fix GitHub issue #1367 in pytest-dev/pytest: \"Support for Python 3.4 unittest subtests\"\n\nIssue description:\nUnittest in Python 3.4 added support for [subtests](https://docs.python.org/3.4/library/unittest.html#distinguishing-test-iterations-using-subtests), a lightweight mechanism for recording parameterised test results.\n\nAt the moment, pytest does not support this functionality: when a test that uses `subTest()` is run with pytest, it simply stops at and reports the first failure.\n\nPytest already supports its own, pytest-specific parametrizing mechanism, but it would be convenient if the pytest runner also supports the standard library's `subTest()` functionality.\n\nDiagnose the root cause in this checkout, implement the minimal correct fix, add or update relevant unit tests, and run the relevant test command to verify. Do NOT use any network calls."
+    },
+    {
+      "id": "pytest-dev-pytest-L-14004",
+      "repo": "pytest-dev/pytest",
+      "repoUrl": "https://github.com/pytest-dev/pytest.git",
+      "repoTier": "medium",
+      "language": "Python",
+      "tier": "Core-M-L",
+      "fixTier": "large",
+      "mode": "fix",
+      "issueNumber": 14004,
+      "prNumber": 14098,
+      "issueUrl": "https://github.com/pytest-dev/pytest/issues/14004",
+      "issueTitle": "Conftest fixtures leak to sibling directories when testpaths points outside rootdir",
+      "issueBody": "## Bug Description\n\nWhen `testpaths` in `pyproject.toml` points to a directory outside the rootdir using a relative path like `../tests/sdk`, conftest.py fixture scoping does not work correctly. Fixtures from nested conftest.py files leak to sibling directories instead of being scoped to their subdirectory.\n\n## Directory Structure\n\n```\n.\n├── sdk/\n│   └── pyproject.toml\n└── tests/\n    └── sdk/\n        ├── conftest.py\n        ├── test_outer.py\n        └── inner/\n            ├── conftest.py\n            └── test_inner.py\n```\n\n## Expected Behavior\n\nFixtures defined in `tests/sdk/inner/conftest.py` should only apply to tests in the `inner/` subdirectory, not to sibling test files like `test_outer.py`.\n\n## Actual Behavior\n\nWhen using `testpaths = [\"../tests/sdk\"]` from `sdk/pyproject.toml`:\n- Fixtures from `tests/sdk/inner/conftest.py` are incorrectly applied to ALL tests, including `test_outer.py`\n- This does NOT happen when running pytest with an explicit path instead of relying on testpaths\n\n\n## Reproduction Files\n\n**sdk/pyproject.toml:**\n```toml\n[project]\nname = \"sdk\"\nversion = \"0.1.0\"\ndescription = \"Add your description here\"\nreadme = \"README.md\"\nrequires-python = \">=3.10\"\ndependencies = [\n    \"pytest>=9.0.1\",\n]\n[tool.pytest.ini_options]\ntestpaths = [\"../tests/sdk\"]\n```\n\n**tests/sdk/conftest.py:**\n```python\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef outer_fixture():\n    print(\"outer_fixture\")\n```\n\n**tests/sdk/inner/conftest.py:**\n```python\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef inner_fixture():\n    print(\"inner_fixture\")\n```\n\n**tests/sdk/test_outer.py:**\n```python\ndef test_outer():\n    assert 1 == 1\ndef test_outer_2():\n    assert 1 == 1\ndef test_outer_3():\n    assert 1 == 1\ndef test_outer_4():\n    assert 1 == 1\ndef test_outer_5():\n    assert 1 == 1\ndef t\n... [truncated]",
+      "commitSubject": "Merge pull request #14098 from RonnyPfannschmidt/fix-14004-contest-nodeid-assingnment",
+      "commitDate": "2026-05-23T06:53:52+02:00",
+      "baseCommitSha": "543b11f2534bb0edc85b86767ed239da9c5bd140",
+      "mergeCommitSha": "bd001370538cf19cced79376a74a9e46ea0fdf68",
+      "goldFiles": [
+        "src/_pytest/deprecated.py",
+        "src/_pytest/fixtures.py",
+        "src/_pytest/python.py",
+        "src/_pytest/unittest.py"
+      ],
+      "testFiles": [
+        "testing/deprecated_test.py",
+        "testing/test_conftest.py"
+      ],
+      "srcChurn": 230,
+      "uniqueSrcDirs": 1,
+      "testCommand": "python -m pytest -q \"testing/deprecated_test.py\" \"testing/test_conftest.py\"",
+      "setupCommand": "python -c \"import pathlib; pathlib.Path('src/_pytest/_version.py').write_text('version = ' + chr(34) + '9.9.9.dev0' + chr(34) + chr(10) + 'version_tuple = (9, 9, 9, ' + chr(34) + 'dev0' + chr(34) + ')' + chr(10))\"",
+      "verifiedFailToPass": true,
+      "prompt": "Fix GitHub issue #14004 in pytest-dev/pytest: \"Conftest fixtures leak to sibling directories when testpaths points outside rootdir\"\n\nIssue description:\n## Bug Description\n\nWhen `testpaths` in `pyproject.toml` points to a directory outside the rootdir using a relative path like `../tests/sdk`, conftest.py fixture scoping does not work correctly. Fixtures from nested conftest.py files leak to sibling directories instead of being scoped to their subdirectory.\n\n## Directory Structure\n\n```\n.\n├── sdk/\n│   └── pyproject.toml\n└── tests/\n    └── sdk/\n        ├── conftest.py\n        ├── test_outer.py\n        └── inner/\n            ├── conftest.py\n            └── test_inner.py\n```\n\n## Expected Behavior\n\nFixtures defined in `tests/sdk/inner/conftest.py` should only apply to tests in the `inner/` subdirectory, not to sibling test files like `test_outer.py`.\n\n## Actual Behavior\n\nWhen using `testpaths = [\"../tests/sdk\"]` from `sdk/pyproject.toml`:\n- Fixtures from `tests/sdk/inner/conftest.py` are incorrectly applied to ALL tests, including `test_outer.py`\n- This does NOT happen when running pytest with an explicit path instead of relying on testpaths\n\n\n## Reproduction Files\n\n**sdk/pyproject.toml:**\n```toml\n[project]\nname = \"sdk\"\nversion = \"0.1.0\"\ndescription = \"Add your description here\"\nreadme = \"README.md\"\nrequires-python = \">=3.10\"\ndependencies = [\n    \"pytest>=9.0.1\",\n]\n[tool.pytest.ini_options]\ntestpaths = [\"../tests/sdk\"]\n```\n\n**tests/sdk/conftest.py:**\n```python\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef outer_fixture():\n    print(\"outer_fixture\")\n```\n\n**tests/sdk/inner/conftest.py:**\n```python\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef inner_fixture():\n    print(\"inner_fixture\")\n```\n\n**tests/sdk/test_outer.py:**\n```python\ndef test_outer():\n    assert 1 == 1\ndef test_outer_2():\n    assert 1 == 1\ndef test_outer_3():\n    assert 1 == 1\ndef test_outer_4():\n    assert 1 == 1\ndef test_outer_5():\n    assert 1 == 1\ndef t\n... [truncated]\n\nDiagnose the root cause in this checkout, implement the minimal correct fix, add or update relevant unit tests, and run the relevant test command to verify. Do NOT use any network calls."
+    }
+  ]
+}

@@ -361,14 +361,14 @@ test('standalone zero-node_modules sunk lav.mjs runs full lifecycle CLI includin
     // Phase-split help.
     const readHelp = run(['--help']);
     assert.equal(readHelp.status, 0);
-    assert.ok(readHelp.stdout.includes('lav map'));
-    assert.ok(!readHelp.stdout.includes('lav promote'));
-    assert.ok(readHelp.stdout.includes('lav help write'));
+    assert.ok(readHelp.stdout.includes('lavatory map'));
+    assert.ok(!readHelp.stdout.includes('lavatory promote'));
+    assert.ok(readHelp.stdout.includes('lavatory help write'));
 
     const writeHelp = run(['help', 'write']);
     assert.equal(writeHelp.status, 0);
-    assert.ok(writeHelp.stdout.includes('lav promote'));
-    assert.ok(writeHelp.stdout.includes('lav save'));
+    assert.ok(writeHelp.stdout.includes('lavatory promote'));
+    assert.ok(writeHelp.stdout.includes('lavatory save'));
 
     // Init via standalone copy.
     assert.equal(run(['init', '--project', 'solo', '--summary', 'Solo test', '--domain', 'core:Core domain']).status, 0);
