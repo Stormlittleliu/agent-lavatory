@@ -89,9 +89,17 @@ node "/abs/path/to/your-project/.lavatory/tools/lav.mjs" read --all --workspace 
 
 **可选本地 MCP**：
 - 默认 `--mode readonly`，仅暴露 3 个只读工具（`lav_map`、`lav_search`、`lav_read`）；显式 `--mode full` 或 `LAVATORY_MODE=full` 才暴露 5 个（增加 `lav_write`、`lav_focus`）。显式 `--mode` 优先，`LAVATORY_MODE` **不会覆盖** `--mode readonly`。
-- **配置在启动时钉定 MCP 根目录**：工作区解析顺序为显式 `--workspace` > 环境变量 `LAVATORY_WORKSPACE` > 启动时进程目录 `process.cwd()`，MCP 进程启动后根目录即被钉定，且目标路径应与 CLI `--workspace` 指向同一已初始化项目。**切换目标项目或修改工作区配置后，必须先更新配置并停止/重启宿主（或重启 MCP 进程）**，否则会继续读取启动时钉定的旧根目录（stale root）。
-- **Codex 线程 `cwd` 与 shell `cd` 的区别**：在 Codex 中，shell 里执行 `cd` 只改变该次命令的工作目录，**不会**改变 Codex 线程根目录或已启动 MCP 进程的工作区。当实际目标项目与线程根目录不同时：先核对目标项目的绝对路径，**绝不在错误的 `cwd` 上执行 `init`**；单次 CLI 操作显式传 `--workspace "/abs/path/to/your-project"`，或先 `cd` 进入目标项目再运行该项目内的 `.lavatory/tools/lav.mjs` 薄垫片；若需 Codex 会话或 MCP 指向该目标，请直接以目标目录重新打开为 Codex 项目，或在**该项目的专用 MCP 进程**中钉定 `--workspace` 后重启宿主/MCP（**不要在全局/共享 MCP 配置中全局钉定单一路径**）。
-- **不走 `npx`（显式 `node` 启动隔离安装）**：本地 `0.4.0` 打包版使用 `node` 启动隔离 prefix 中已安装的 `launcher.mjs` 绝对路径，并显式传入 `--workspace`（JSON 中勿使用未转义单反斜杠，Windows 路径统一使用正斜杠 `C:/...`）：
+- **MCP 无状态项目路由与允许集合**：5 个工具（`lav_map`、`lav_search`、`lav_read` 含公开菜单、`lav_write`、`lav_focus`）均支持可选字符串参数 `workspace`（绝对项目根路径），保留 `readonly`/`full` 模式与原有输出结构，**无粘性切换，也不允许任意文件系统访问**。
+  - 省略 `workspace` 时沿用启动默认工作区（优先级：`--workspace` > `LAVATORY_WORKSPACE` > 启动时 `cwd`）。
+  - 可选择启动默认根，或可选环境变量 `LAVATORY_WORKSPACES`（JSON 数组字符串，元素为已存在的绝对目录路径）中的额外可信项目根；**仅精确匹配，不做父/子目录搜索**。
+  - 服务端在启动时对允许路径做一次规范化 `realpath` 快照（Windows 忽略大小写）：额外根缺失或非法会在启动时拒绝；启动默认根允许缺失以保持既有行为。
+  - 显式传入非法、相对、空白或未列入允许集合的 `workspace` 时，在任何访问前返回 `ERROR WORKSPACE_NOT_ALLOWED`，**绝不回退默认根，也不列出允许路径**。
+  - 配置了非空 `LAVATORY_WORKSPACES`（多根模式）且启用 `--mode full` 时，写工具 `lav_write`/`lav_focus` **必须**显式传入 `workspace`，否则返回 `ERROR WORKSPACE_REQUIRED`。
+  - **仅变更已配置的项目集合时才需重启宿主/MCP，无需为此切换会话线程**。调用前请先核对工具 schema 是否包含 `workspace`——**旧版 MCP 服务会静默忽略未知字段**并继续作用于启动默认根。
+- **任务根目录不同与 `cwd` / `cd` 边界**：在宿主/Codex 中，shell 执行 `cd` 只改变该次命令目录，**不会**改变线程根目录或已启动 MCP 的默认工作区。当任务目标根与当前目录不同时，**绝不在错误的 `cwd` 上执行 `init`**：
+  - **首选**：直接读取目标绝对路径下的 `<ABS>/.lavatory/HANDOFF.md`，或在任务作用域内用可信 CLI 显式指定 `--workspace <ABS>`（如 `lavatory map --workspace "<ABS>"`、隔离安装 `cli.mjs` 或目标项目内 `.lavatory/tools/lav.mjs`）。
+  - **MCP 按次选根**：若目标已在启动默认根或 `LAVATORY_WORKSPACES` 允许集合内，直接传 `workspace: "<ABS>"` 路由即可，无需切换线程；仅在增删允许集合时更新配置并重启 MCP（不要在全局/共享配置中把未授权路径随意放宽）。
+- **不走 `npx`（显式 `node` 启动隔离安装）**：本地 `0.4.0` 打包版使用 `node` 启动隔离 prefix 中已安装的 `launcher.mjs` 绝对路径，并显式传入 `--workspace`（JSON 中勿使用未转义单反斜杠，Windows 路径统一使用正斜杠 `C:/...`；`LAVATORY_WORKSPACES` 在 `env` 中必须是 JSON 数组字符串）：
 
 Linux / macOS：
 
@@ -112,7 +120,7 @@ Linux / macOS：
 }
 ```
 
-Windows：
+Windows（含 `LAVATORY_WORKSPACES` 多根 `env` JSON 字符串示例）：
 
 ```json
 {
@@ -125,13 +133,17 @@ Windows：
         "readonly",
         "--workspace",
         "C:/path/to/your-project"
-      ]
+      ],
+      "env": {
+        "LAVATORY_WORKSPACES": "[\"C:/path/to/project-a\",\"C:/path/to/project-b\"]"
+      }
     }
   }
 }
 ```
 
-（若宿主不便传参，也可改用 `"env": { "LAVATORY_WORKSPACE": "..." }` 替代 `--workspace`。）
+（若宿主不便传参，也可在 `"env"` 中使用 `"LAVATORY_WORKSPACE": "..."` 替代 `--workspace`；单项目场景可省略 `LAVATORY_WORKSPACES`。）
+- **Codex app-server 需显式配置 MCP 服务 `env`**：请通过 `codex mcp add --env`（或在 MCP 配置的 `env` 中）显式传入 `LAVATORY_WORKSPACES` 等项目环境变量，仅在外层 shell 设置可能不会透传到 MCP 进程。
 - **随包 `plugin/.mcp.json` 的适用前提**：随包默认的 `plugin/.mcp.json` 依赖 `PATH` 能解析到正确版本的 `agent-lavatory`；仅执行 `npm install --prefix` 并不会把它加入 `PATH`。在隔离 `--prefix` 安装场景下，请直接使用上方显式 `node` + `launcher.mjs` 绝对路径配置，而不要直接套用随包 `plugin/.mcp.json`。
 
 **显式写入**（推荐，不依赖 MCP；无需 `cd`）：

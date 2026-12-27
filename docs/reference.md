@@ -105,13 +105,20 @@
 
 **默认只读与 `full` 迁移**：无参数裸启动 MCP 原先默认 `full`，现在默认 `readonly`。依赖旧隐式写行为的配置请迁移为显式 `--mode full` 或环境变量 `LAVATORY_MODE=full`；两者同时存在时显式 `--mode` 优先，`LAVATORY_MODE` **不会覆盖**显式 `--mode readonly`。
 
+**无状态项目路由（`workspace` 与 `LAVATORY_WORKSPACES`）**：
+- 所有 5 个工具（含 `lav_read` 读取公开 `.restaurant/MENU.md` 菜单）均支持可选字符串参数 `workspace`（绝对项目根路径），保留原有 `readonly`/`full` 模式与输出结构；**无粘性切换、无任意文件系统访问**。
+- 省略 `workspace` 时使用启动默认根（`--workspace` > `LAVATORY_WORKSPACE` > 启动 `cwd`）；**多根模式**（配置了非空 `LAVATORY_WORKSPACES`）下，`--mode full` 的写工具 `lav_write`/`lav_focus` **必须**显式传入 `workspace`，否则返回 `ERROR WORKSPACE_REQUIRED`。
+- 显式 `workspace` 仅可命中启动默认根，或可选环境变量 `LAVATORY_WORKSPACES`（JSON 数组字符串，元素为已存在的绝对目录）中的额外可信根。启动时一次性对规范化 `realpath`（Windows 忽略大小写）做快照，**仅精确匹配、不做父/子目录搜索**；启动时拒绝缺失或非法的额外根，允许启动默认根缺失以保留既有行为。
+- 显式传入非法、相对、空白或未列入允许集合的 `workspace` 时，在访问前返回 `ERROR WORKSPACE_NOT_ALLOWED`，**不回退默认根，也不列出允许路径**。
+- **仅修改已配置根集合时才需重启 MCP，无需切换线程**；调用前应先检查工具 schema 确认存在 `workspace`，**旧版服务端会静默忽略未知字段**。任务根不同时，仍优先读目标绝对 `HANDOFF.md` 或用可信 CLI `lavatory map --workspace <ABS>`，绝不在错误 `cwd` 上执行 `init`。Windows JSON 配置样例（含 `env` 字符串 JSON）见 [宿主接入](hosts.md)。
+
 | 工具 | `--mode readonly`（默认 3 个） | `--mode full`（显式 5 个） | 职责 |
 | :--- | :---: | :---: | :--- |
-| `lav_map` | ✓ | ✓ | 对应 `map`，紧凑地图与域概览 |
-| `lav_search` | ✓ | ✓ | 对应 `search`，FTS5/CJK 命中片段 |
-| `lav_read` | ✓ | ✓ | 对应 `read`，支持批量 `1..5` key、过滤与 `full` |
-| `lav_write` | — | ✓ | 对应 `save`/`patch`/`archive` 门禁写入 |
-| `lav_focus` | — | ✓ | 对应 `focus`，更新交接焦点并刷新 `HANDOFF.md` |
+| `lav_map` | ✓ | ✓ | 对应 `map`，紧凑地图与域概览（支持可选 `workspace`） |
+| `lav_search` | ✓ | ✓ | 对应 `search`，FTS5/CJK 命中片段（支持可选 `workspace`） |
+| `lav_read` | ✓ | ✓ | 对应 `read`，支持批量 `1..5` key、过滤、`full` 与公开菜单（均支持可选 `workspace`） |
+| `lav_write` | — | ✓ | 对应 `save`/`patch`/`archive` 门禁写入（支持可选 `workspace`；多根模式必填） |
+| `lav_focus` | — | ✓ | 对应 `focus`，更新交接焦点并刷新 `HANDOFF.md`（支持可选 `workspace`；多根模式必填） |
 
 ## 6. 退出码与错误码
 
@@ -131,6 +138,8 @@
 | `GIT_PRIVACY_UNSAFE` | `init` 发现 Git 已跟踪 `.lavatory/` 私有文件、存在明确否定忽略规则或写入忽略规则失败；不创建私有文件、不修改旧库 |
 | `ENGINE_DOWNGRADE_BLOCKED` | `init` 发现项目内已下沉引擎版本高于当前 CLI 版本，拒绝静默降级；不覆写现有引擎、薄垫片或旧库 |
 | `SQLITE_FTS5_UNAVAILABLE` | 内置 `node:sqlite` 成功加载但不含 FTS5（如 Node `22.13.0` 官方 Windows 构建）；`init` 在落盘前拒绝，不创建私有文件、不修改旧库；需升级到 Node.js >= 24.15.0 后重试。若整个内置模块被禁用，进程会在静态导入阶段报 `ERR_UNKNOWN_BUILTIN_MODULE`，未进入 CLI，无 JSON 保证，不落盘 |
+| `WORKSPACE_NOT_ALLOWED` | MCP 显式传入的 `workspace` 非法、相对、空白或未命中启动快照的允许集合；访问前返回 `ERROR WORKSPACE_NOT_ALLOWED`，不回退默认根，也不列出允许路径 |
+| `WORKSPACE_REQUIRED` | MCP 配置了非空 `LAVATORY_WORKSPACES`（多根模式）且处于 `--mode full` 时，`lav_write` 或 `lav_focus` 未显式传入 `workspace`；返回 `ERROR WORKSPACE_REQUIRED` |
 | `UNKNOWN_COMMAND` / `ENGINE_ERROR` | 未知子命令或未捕获运行时异常 |
 
 投影刷新失败不是错误码：写入已提交时返回 `ok:true, committed:true, projection_warning:"HANDOFF_REFRESH_FAILED"`，按第 4 节重建。
