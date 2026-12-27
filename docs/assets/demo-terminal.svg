@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="330" viewBox="0 0 880 330" role="img" aria-label="Agent Lavatory CLI cross-session handoff terminal demo">
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 13px; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+    .line { animation: reveal 9.5s ease-in-out infinite; }
+    .l1 { animation-name: show1; }
+    .l2 { animation-name: show2; }
+    .l3 { animation-name: show3; }
+    .l4 { animation-name: show4; }
+    .l5 { animation-name: show5; }
+    .l6 { animation-name: show6; }
+    .l7 { animation-name: show7; }
+    .l8 { animation-name: show8; }
+    .l9 { animation-name: show9; }
+    .cursor { animation: blink 1s step-end infinite; }
+
+    @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+    @keyframes show1 { 0%, 2% { opacity: 0; } 5%, 94% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show2 { 0%, 10% { opacity: 0; } 13%, 94% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show3 { 0%, 19% { opacity: 0; } 22%, 94% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show4 { 0%, 28% { opacity: 0; } 31%, 94% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show5 { 0%, 38% { opacity: 0; } 41%, 94% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show6 { 0%, 50% { opacity: 0; } 53%, 94% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show7 { 0%, 60% { opacity: 0; } 63%, 94% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show8 { 0%, 69% { opacity: 0; } 72%, 94% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show9 { 0%, 73% { opacity: 0; } 76%, 94% { opacity: 1; } 100% { opacity: 0; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      .line { animation: none; opacity: 1; }
+      .cursor { animation: none; opacity: 0; }
+    }
+  </style>
+
+  <!-- Terminal Window -->
+  <rect width="880" height="330" rx="14" fill="#0d1117"/>
+  <rect x="0.75" y="0.75" width="878.5" height="328.5" rx="13.25" fill="none" stroke="#30363d" stroke-width="1.5"/>
+
+  <!-- Titlebar -->
+  <rect x="0" y="0" width="880" height="38" rx="14" fill="#161b22"/>
+  <rect x="0" y="24" width="880" height="14" fill="#161b22"/>
+  <line x1="0" y1="38" x2="880" y2="38" stroke="#30363d" stroke-width="1"/>
+  <circle cx="20" cy="19" r="5.5" fill="#ff5f56"/>
+  <circle cx="38" cy="19" r="5.5" fill="#ffbd2e"/>
+  <circle cx="56" cy="19" r="5.5" fill="#27c93f"/>
+  <text x="440" y="23" text-anchor="middle" class="sans" font-size="12" font-weight="500" fill="#8b949e">agent-lavatory — cross-session handoff (0 extra LLM calls)</text>
+
+  <!-- Terminal Lines -->
+  <g transform="translate(26, 68)">
+    <!-- Session A -->
+    <text x="0" y="0" class="mono line l1" fill="#6e7681"># Session A — initialize &amp; record a durable decision</text>
+
+    <text x="0" y="28" class="mono line l2" fill="#e6edf3"><tspan fill="#3fb950">$</tspan> lavatory init</text>
+    <text x="0" y="52" class="mono line l3" fill="#7ee787">✓ initialized .lavatory/ (added to .gitignore) · HANDOFF.md ready</text>
+
+    <text x="0" y="84" class="mono line l4" fill="#e6edf3"><tspan fill="#3fb950">$</tspan> lavatory save --key test-db-migration --category decision \</text>
+    <text x="20" y="106" class="mono line l4" fill="#c9d1d9">--title "Test DB fixes go in migrations" \</text>
+    <text x="20" y="128" class="mono line l4" fill="#c9d1d9">--summary "Startup rebuild wipes edits; fix in migrations/"</text>
+    <text x="0" y="152" class="mono line l5" fill="#7ee787">✓ saved test-db-migration (v1) · refreshed .lavatory/HANDOFF.md</text>
+
+    <!-- Session B -->
+    <text x="0" y="186" class="mono line l6" fill="#6e7681"># Session B — fresh agent reads .lavatory/HANDOFF.md first</text>
+    <text x="0" y="212" class="mono line l7" fill="#e6edf3"><tspan fill="#58a6ff">$</tspan> lavatory read test-db-migration</text>
+    <text x="0" y="236" class="mono line l8" fill="#79c0ff">[test-db-migration] decision | active | v1</text>
+    <text x="0" y="256" class="mono line l9" fill="#d2a8ff">&gt; Startup rebuild wipes edits; fix in migrations/ and restart to verify.</text>
+    <rect x="612" y="244" width="8" height="15" rx="1" fill="#58a6ff" class="cursor"/>
+  </g>
+</svg>

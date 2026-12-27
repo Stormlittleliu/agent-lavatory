@@ -1,6 +1,6 @@
 {
   "name": "mcp-agent-lavatory",
-  "description": "Stop coding agents from littering repos with PLAN.md/TODO.md — zero-tax read funnel and repo hygiene layer.",
+  "description": "Keep coding-agent handoffs in Git-ignored .lavatory/HANDOFF.md — no more scattered PLAN.md/TODO.md.",
   "owner": {
     "name": "Stormlittleliu"
   },
@@ -8,7 +8,7 @@
     {
       "name": "mcp-agent-lavatory",
       "source": "./plugin",
-      "description": "Stop your coding agent from scattering PLAN.md/TODO.md everywhere. Zero-tax project read funnel, sunk .lavatory/tools/lav.mjs shim, soft .md hygiene hook, and pure-static .restaurant.",
+      "description": "Keep coding-agent handoffs and decisions in Git-ignored .lavatory/HANDOFF.md instead of littering your repo root with PLAN.md and TODO.md. Local CLI, soft .md reminder hook, and static .restaurant.",
       "author": {
         "name": "Stormlittleliu"
       }

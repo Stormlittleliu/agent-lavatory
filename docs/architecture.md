@@ -54,3 +54,10 @@ Agent Lavatory `0.4.0`（版本以 `package.json` 为准）是一个可选的本
 | 写入与投影恢复 | 普通卡 `current` 拒绝、同批重复焦点拒绝、已有同名普通卡不自动覆盖；`focus` 可选显式版本冲突返回 `VERSION_CONFLICT`；已提交但交接刷新失败返回 `projection_warning:'HANDOFF_REFRESH_FAILED'` 且不要求重试 | `test/mcp/mcp.test.mjs`、`test/core/maintenance.test.mjs` |
 | 宿主层可选性 | 软提醒 exit 0 不阻断、不改写用户文件；DSH 默认不观察，显式 shadow 只记录统计不注入上下文；无自动会话采集 | `test/hooks/md-nudge.test.mjs`、`test/hosts/passive-dsh.test.mjs`、`test/hosts/passive-timing.test.mjs` |
 | 开发实验隔离 | `bench/`、`test/`、`passive-replay` 不进入发布包；评估与回放仅用于实验验证，不承诺产品收益 | `package.json` 发布白名单、`bench/README.md` |
+
+## 4. 运行机制分级与远景
+
+- **稳定运作 — 如何让记忆对 Agent 有用（读侧）**：将当前焦点、高优先级踩坑告警（`note:negative`）与活跃索引投影为自适应 `.lavatory/HANDOFF.md`（小库直接内联正文，大库按域输出 `.lavatory/views/<domain>.md`），供新会话零 shell 先读；深挖时支持排除式分层读（`read --all --exclude-domain`）、FTS5/CJK 检索与单项目只读默认 MCP（`lav_map` / `lav_search` / `lav_read`）；归档与被取代的旧结论在 SQLite 物理隔离，避免误读回潮。
+- **稳定运作 — 如何让 Agent 沉淀记忆（写侧）**：全程零额外模型调用，`init` 不自动捕获对话；Agent 通过 `lavatory save`、`patch` 或单次原子批写 `apply --stdin`（支持 `--strict` 确定性质量与隐私检查）显式落盘，配 `expected-version` 乐观并发锁、Git 隐私保护（`GIT_PRIVACY_UNSAFE`）、FTS5/引擎防降级门禁与 `rebuild` 投影恢复；无 shell 环境可将草稿投入 `.lavatory/inbox/`；成熟且可公开的卡片经显式 `lavatory promote --apply` 单向生成纯静态 `.restaurant/`。
+- **实验机制（默认关闭，不作生产承诺）**：`PreToolUse` `.md` 软提醒 Hook（`exit 0` 不阻断，不覆盖 shell 重定向，当前仅模拟验证）；DSH 被动路径影子观察与离线策略回放（需显式配置 `shadow: true`，`prefetch` 默认关闭，仅记录本地统计，**绝不向模型注入上下文或修改工具结果**）。
+- **长期远景 — 语义层面调度优化 Harness 行为**：在保持“消费自由、生产受控”和诚实边界的前提下，让沉淀下来的结构化项目认知成为未来 Agent Harness 的语义底座，按任务意图与工作区边界精准供给最小上下文、减少无效探索与重复试错，并防止过时认知回潮。

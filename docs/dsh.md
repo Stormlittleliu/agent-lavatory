@@ -16,7 +16,12 @@ Agent Lavatory（`agent-lavatory`）把 Coding Agent 产生的临时交接、决
 
 ## 2. `0.4.0` 安装步骤（固定版本 / 隔离 prefix + DSH `--offline`）
 
-常规 CLI 可用固定版本命令 `npm install -g agent-lavatory@0.4.0` 安装；DSH 离线注册按下述隔离 prefix 步骤取得已安装包目录。
+> **快速上手（已发布 `0.4.0`）**：只需普通 CLI 时直接运行：
+> ```sh
+> npm install -g agent-lavatory@0.4.0
+> lavatory init
+> ```
+> 若需为 DSH 做离线插件注册，请按下述隔离 prefix 步骤取得已安装包目录。
 
 **核心原则**：先打包本地 `0.4.0` tgz（若已有 `agent-lavatory-0.4.0.tgz` 可从第二步开始），安装到**显式隔离的 prefix 目录**，再用 `dsh plugin --profile desktop add --offline`（示例使用 `desktop`，请按本机实际已安装的 profile 替换为 `web` / `desktop` / `headless` 其一）传入**已安装包目录的绝对路径**（**不是**包名 `agent-lavatory`，也**不是** `.tgz` 文件路径）。
 

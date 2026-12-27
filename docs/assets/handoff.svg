@@ -1,143 +1,144 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="304" viewBox="0 0 1080 304" role="img" aria-labelledby="handoffTitle handoffDesc">
-  <title id="handoffTitle">Agent Lavatory handoff</title>
-  <desc id="handoffDesc">A hand-drawn banner. On the left, the Agent Lavatory wordmark and three illustrative commands. On the right, a blue .lavatory/ folder holds a pale blue HANDOFF.md sheet with a green check, while session A passes work through it to session B.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-label="Agent Lavatory — End the shit.md sprawl, give agent cognition a home">
   <defs>
-    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0A192D"/>
-      <stop offset="1" stop-color="#07111F"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="55%" stop-color="#0d1526"/>
+      <stop offset="100%" stop-color="#0b1322"/>
     </linearGradient>
-    <linearGradient id="folderBack" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#215784"/>
-      <stop offset="1" stop-color="#173F67"/>
+    <radialGradient id="glowRight" cx="72%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0b1120" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowLeft" cx="22%" cy="48%" r="36%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0b1120" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arrowGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="104" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#10b981"/>
     </linearGradient>
-    <linearGradient id="folderFront" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3E84C3"/>
-      <stop offset="1" stop-color="#2A659F"/>
-    </linearGradient>
-    <linearGradient id="paperGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#E7F2FF"/>
-      <stop offset="1" stop-color="#D2E6FA"/>
-    </linearGradient>
-    <pattern id="dotGrid" width="22" height="22" patternUnits="userSpaceOnUse">
-      <circle cx="3" cy="3" r="1.05" fill="#78ACDF" fill-opacity="0.42"/>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#94a3b8" stroke-opacity="0.055" stroke-width="1"/>
     </pattern>
-    <clipPath id="canvasClip">
-      <rect width="1080" height="304" rx="24"/>
-    </clipPath>
   </defs>
 
-  <g clip-path="url(#canvasClip)">
-    <rect width="1080" height="304" fill="url(#bgGrad)"/>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+  </style>
 
-    <!-- very sparse dot matrix -->
-    <rect x="930" y="30" width="100" height="74" rx="14" fill="url(#dotGrid)" opacity="0.62"/>
-    <rect x="552" y="222" width="80" height="52" rx="12" fill="url(#dotGrid)" opacity="0.56"/>
+  <!-- Canvas -->
+  <rect width="1200" height="360" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="360" rx="18" fill="url(#grid)"/>
+  <rect width="1200" height="360" rx="18" fill="url(#glowLeft)"/>
+  <rect width="1200" height="360" rx="18" fill="url(#glowRight)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="358.5" rx="17.25" fill="none" stroke="#334155" stroke-opacity="0.7" stroke-width="1.5"/>
 
-    <!-- left / brand -->
-    <line x1="530" y1="44" x2="530" y2="260" stroke="#27425F" stroke-width="1" stroke-opacity="0.6"/>
+  <!-- Top eyebrow -->
+  <text x="600" y="34" text-anchor="middle" class="sans" font-size="12" font-weight="600" letter-spacing="2.2" fill="#94a3b8">AGENT LAVATORY  ·  A HOME FOR STRAY AGENT COGNITION</text>
 
-    <!-- original line mark: tilted stacked papers, folded corner, two text lines, mint check -->
-    <g transform="translate(46 48)">
-      <g transform="rotate(-10 27 28)">
-        <rect x="10" y="8" width="31" height="40" rx="4.5" fill="#123A61" fill-opacity="0.55" stroke="#7FB9EE" stroke-width="2.2"/>
-      </g>
-      <g transform="rotate(5 35 36)">
-        <path d="M20 14 H42 L53 25 V52 Q53 56 49 56 H20 Q16 56 16 52 V18 Q16 14 20 14 Z" fill="#143C63" stroke="#A9D6FF" stroke-width="2.3" stroke-linejoin="round"/>
-        <path d="M42 14 V25 H53" fill="#2C6396" fill-opacity="0.75" stroke="#A9D6FF" stroke-width="2" stroke-linejoin="round"/>
-        <line x1="24" y1="33" x2="45" y2="33" stroke="#A9D6FF" stroke-width="2.2" stroke-linecap="round"/>
-        <line x1="24" y1="41" x2="39" y2="41" stroke="#A9D6FF" stroke-width="2.2" stroke-linecap="round"/>
-      </g>
-      <circle cx="52" cy="52" r="9.6" fill="#0A1728" stroke="#7DE2C3" stroke-width="1.8"/>
-      <path d="M47.5 52.3 L50.4 55.2 L56.6 48.2" fill="none" stroke="#7DE2C3" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- LEFT CARD: BEFORE (x=46..466, y=56..300) -->
+  <g transform="translate(46, 56)">
+    <rect width="420" height="244" rx="14" fill="#131a2a" fill-opacity="0.92" stroke="#f59e0b" stroke-opacity="0.42" stroke-width="1.5"/>
+    <rect x="0" y="0" width="420" height="40" rx="14" fill="#1c2436" fill-opacity="0.85"/>
+    <rect x="0" y="26" width="420" height="14" fill="#1c2436" fill-opacity="0.85"/>
+    <line x1="0" y1="40" x2="420" y2="40" stroke="#334155" stroke-opacity="0.6" stroke-width="1"/>
+    <circle cx="20" cy="20" r="4.5" fill="#f87171"/>
+    <circle cx="35" cy="20" r="4.5" fill="#fbbf24"/>
+    <circle cx="50" cy="20" r="4.5" fill="#475569"/>
+    <text x="70" y="24" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">BEFORE  ·  Endless shit.md Sprawl</text>
+
+    <!-- Messy file pills -->
+    <g transform="translate(26, 62)">
+      <rect width="174" height="36" rx="8" fill="#1f1d24" stroke="#f59e0b" stroke-opacity="0.45"/>
+      <text x="14" y="23" class="mono" font-size="13" font-weight="600" fill="#fde68a">PLAN.md</text>
+      <text x="160" y="22" text-anchor="end" class="sans" font-size="10.5" fill="#f59e0b">stale</text>
+    </g>
+    <g transform="translate(216, 56) rotate(1.5)">
+      <rect width="176" height="36" rx="8" fill="#1f1d24" stroke="#f59e0b" stroke-opacity="0.45"/>
+      <text x="14" y="23" class="mono" font-size="13" font-weight="600" fill="#fde68a">TODO_final.md</text>
+      <text x="162" y="22" text-anchor="end" class="sans" font-size="10.5" fill="#f59e0b">drift</text>
+    </g>
+    <g transform="translate(34, 114) rotate(-1.2)">
+      <rect width="192" height="36" rx="8" fill="#231922" stroke="#f87171" stroke-opacity="0.5"/>
+      <text x="14" y="23" class="mono" font-size="13" font-weight="600" fill="#fca5a5">HANDOFF_v2.md</text>
+      <text x="178" y="22" text-anchor="end" class="sans" font-size="10.5" fill="#f87171">copy</text>
+    </g>
+    <g transform="translate(242, 112)">
+      <rect width="150" height="36" rx="8" fill="#2a161c" stroke="#ef4444" stroke-opacity="0.7" stroke-width="1.3"/>
+      <text x="14" y="23" class="mono" font-size="13.5" font-weight="700" fill="#fecaca">shit.md</text>
+      <text x="136" y="22" text-anchor="end" class="sans" font-size="10.5" font-weight="600" fill="#f87171">untracked</text>
     </g>
 
-    <text x="118" y="97" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="44" font-weight="700" letter-spacing="-1.2" fill="#F8F1E3">Agent Lavatory</text>
+    <line x1="26" y1="176" x2="394" y2="176" stroke="#334155" stroke-opacity="0.55" stroke-dasharray="4 4"/>
+    <text x="26" y="200" class="mono" font-size="12.5" fill="#64748b">src/   migrations/   docs/</text>
+    <text x="26" y="223" class="sans" font-size="12" fill="#94a3b8">Insight evaporates. Next session starts blind again.</text>
+  </g>
 
-    <!-- illustrative command panel (real command forms, not sample output) -->
-    <g>
-      <rect x="46" y="142" width="440" height="118" rx="14" fill="#071221" stroke="#213C5A" stroke-width="1.2"/>
-      <text x="64" y="162" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace" font-size="10" font-weight="600" letter-spacing="1.5" fill="#7FA3C8">ILLUSTRATIVE COMMANDS</text>
-      <circle cx="452" cy="157" r="2" fill="#2A4868"/>
-      <circle cx="462" cy="157" r="2" fill="#3A628C"/>
-      <circle cx="472" cy="157" r="2" fill="#7DE2C3"/>
-      <text x="66" y="187" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace" font-size="22" font-weight="500"><tspan fill="#7DE2C3">$</tspan><tspan fill="#EAF2FB" dx="9">lavatory init</tspan></text>
-      <text x="66" y="215" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace" font-size="22" font-weight="500"><tspan fill="#7DE2C3">$</tspan><tspan fill="#EAF2FB" dx="9">lavatory save</tspan><tspan fill="#8CAED0" dx="7">…</tspan></text>
-      <text x="66" y="243" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace" font-size="22" font-weight="500"><tspan fill="#7DE2C3">$</tspan><tspan fill="#EAF2FB" dx="9">lavatory read --all</tspan></text>
+  <!-- CENTER CONNECTOR (gap x=466..606, width=140, center x=536, center y=178) -->
+  <g transform="translate(484, 152)">
+    <!-- Pill centered horizontally at x=52 (104/2) -->
+    <rect x="10" y="0" width="84" height="24" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.2"/>
+    <text x="52" y="16" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#7dd3fc">lavatory</text>
+    <!-- Crisp arrow shaft (rect avoids zero-bbox SVG gradient bug) + centered head -->
+    <rect x="0" y="34" width="90" height="4" rx="2" fill="url(#arrowGrad)"/>
+    <polygon points="88,29 104,36 88,43" fill="#10b981"/>
+  </g>
+
+  <!-- RIGHT CARD: AFTER (x=606..1154, y=56..300) -->
+  <g transform="translate(606, 56)">
+    <rect width="548" height="244" rx="14" fill="#0f1928" fill-opacity="0.95" stroke="#10b981" stroke-opacity="0.52" stroke-width="1.5"/>
+    <rect x="0" y="0" width="548" height="40" rx="14" fill="#132234" fill-opacity="0.92"/>
+    <rect x="0" y="26" width="548" height="14" fill="#132234" fill-opacity="0.92"/>
+    <line x1="0" y1="40" x2="548" y2="40" stroke="#1e3a5f" stroke-opacity="0.7" stroke-width="1"/>
+    <circle cx="20" cy="20" r="4.5" fill="#10b981"/>
+    <circle cx="35" cy="20" r="4.5" fill="#38bdf8"/>
+    <circle cx="50" cy="20" r="4.5" fill="#475569"/>
+    <text x="70" y="24" class="sans" font-size="12.5" font-weight="600" fill="#6ee7b7">AFTER  ·  Cognition Compounds Across Sessions</text>
+
+    <!-- Left sub-column: Clean repo -->
+    <g transform="translate(24, 58)">
+      <text x="0" y="14" class="sans" font-size="11" font-weight="600" letter-spacing="1" fill="#64748b">TRACKED BY GIT</text>
+      <rect x="0" y="24" width="166" height="32" rx="7" fill="#142033" stroke="#334155"/>
+      <text x="14" y="45" class="mono" font-size="12.5" fill="#e2e8f0">src/  migrations/</text>
+      <rect x="0" y="64" width="166" height="32" rx="7" fill="#142033" stroke="#334155"/>
+      <text x="14" y="85" class="mono" font-size="12.5" fill="#e2e8f0">docs/</text>
+      <text x="152" y="84" text-anchor="end" class="sans" font-size="10" fill="#94a3b8">formal</text>
+      <rect x="0" y="104" width="166" height="32" rx="7" fill="#11262c" stroke="#0ea5e9" stroke-opacity="0.45"/>
+      <text x="14" y="125" class="mono" font-size="12.5" fill="#7dd3fc">.restaurant/</text>
+      <text x="152" y="124" text-anchor="end" class="sans" font-size="10" fill="#38bdf8">static</text>
     </g>
 
-    <!-- right / hand-built isometric folder composition -->
-    <g transform="translate(686 108) rotate(-3.5 112 80)">
-      <!-- soft cut-paper shadow -->
-      <path d="M24 28 H78 Q86 28 91 34 L104 47 H204 Q217 47 219 60 L223 111 Q224 126 209 127 L25 127 Q10 127 9 112 L7 42 Q7 28 21 28 Z" transform="translate(11 12)" fill="#030A14" fill-opacity="0.48"/>
+    <!-- Divider -->
+    <line x1="208" y1="58" x2="208" y2="220" stroke="#1e293b" stroke-width="1.2"/>
 
-      <!-- offset rear folder layer -->
-      <path d="M24 28 H78 Q86 28 91 34 L104 47 H204 Q217 47 219 60 L223 111 Q224 126 209 127 L25 127 Q10 127 9 112 L7 42 Q7 28 21 28 Z" transform="translate(-5 -5)" fill="#123A5F" stroke="#2A5884" stroke-width="1"/>
+    <!-- Right sub-column: .lavatory/ vault + Session A -> B -->
+    <g transform="translate(228, 58)">
+      <text x="0" y="14" class="sans" font-size="11" font-weight="600" letter-spacing="1" fill="#34d399">GIT-IGNORED  ·  MEMORY SUBSTRATE</text>
 
-      <!-- folder back and tab -->
-      <path d="M24 28 H78 Q86 28 91 34 L104 47 H204 Q217 47 219 60 L223 111 Q224 126 209 127 L25 127 Q10 127 9 112 L7 42 Q7 28 21 28 Z" fill="url(#folderBack)" stroke="#4A86BD" stroke-width="1.6" stroke-linejoin="round"/>
+      <!-- Session A & B flow -->
+      <rect x="0" y="26" width="134" height="38" rx="8" fill="#132438" stroke="#38bdf8" stroke-opacity="0.55"/>
+      <text x="12" y="42" class="sans" font-size="11.5" font-weight="600" fill="#e0f2fe">Session A</text>
+      <text x="12" y="56" class="mono" font-size="10" fill="#7dd3fc">lavatory save</text>
 
-      <!-- dark slot behind the sheet -->
-      <rect x="90" y="50" width="108" height="18" rx="5" fill="#081A2D" fill-opacity="0.55"/>
+      <rect x="137" y="44" width="19" height="2.4" rx="1.2" fill="#10b981"/>
+      <polygon points="154,40 163,45.2 154,50.4" fill="#10b981"/>
 
-      <!-- HANDOFF.md sheet -->
-      <g transform="rotate(1.5 126 6)">
-        <path d="M76 -50 H168 L186 -32 V58 Q186 68 176 68 H76 Q66 68 66 58 V-40 Q66 -50 76 -50 Z" fill="url(#paperGrad)" stroke="#F4FAFF" stroke-width="1.5" stroke-linejoin="round"/>
-        <path d="M168 -50 Q168 -32 174 -32 H186 Z" fill="#B2D1ED" stroke="#F4FAFF" stroke-width="1.3" stroke-linejoin="round"/>
-        <text x="78" y="-10" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace" font-size="15" font-weight="700" letter-spacing="0.1" fill="#123A60">HANDOFF.md</text>
-        <line x1="78" y1="10" x2="138" y2="10" stroke="#6389B0" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.85"/>
-        <line x1="78" y1="21" x2="127" y2="21" stroke="#6389B0" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.85"/>
-        <line x1="78" y1="32" x2="111" y2="32" stroke="#6389B0" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.85"/>
-        <circle cx="160" cy="23" r="12" fill="#BFF3E4"/>
-        <path d="M153.5 23.4 L157.9 27.8 L166.3 18" fill="none" stroke="#16866D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-      </g>
+      <rect x="166" y="26" width="130" height="38" rx="8" fill="#0d2b24" stroke="#10b981" stroke-opacity="0.65"/>
+      <text x="178" y="42" class="sans" font-size="11.5" font-weight="600" fill="#d1fae5">Session B</text>
+      <text x="178" y="56" class="mono" font-size="10" fill="#6ee7b7">reads HANDOFF</text>
 
-      <!-- front flap thickness and face -->
-      <path d="M22 64 H204 Q215 64 216 75 L221 113 Q223 129 207 130 L27 130 Q11 130 9 115 L4 80 Q3 64 18 64 Z" transform="translate(5 6)" fill="#184873"/>
-      <path d="M22 64 H204 Q215 64 216 75 L221 113 Q223 129 207 130 L27 130 Q11 130 9 115 L4 80 Q3 64 18 64 Z" fill="url(#folderFront)" stroke="#78B4E8" stroke-width="1.5" stroke-linejoin="round"/>
-      <path d="M24 68 H202" fill="none" stroke="#A7D5FF" stroke-opacity="0.45" stroke-width="1.6" stroke-linecap="round"/>
-      <text x="30" y="104" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace" font-size="18" font-weight="700" letter-spacing="0.2" fill="#F8F2E6"><tspan fill="#7DE2C3">.</tspan>lavatory/</text>
-    </g>
-
-    <!-- session A terminal -->
-    <g>
-      <text x="609" y="126" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" font-weight="600" fill="#AFC7DF">session A</text>
-      <rect x="575" y="142" width="78" height="56" rx="9" fill="#030A14" fill-opacity="0.5"/>
-      <rect x="570" y="136" width="78" height="56" rx="9" fill="#0A1A2D" stroke="#467AAC" stroke-width="1.4"/>
-      <path d="M579 136 H639 Q648 136 648 145 V151 H570 V145 Q570 136 579 136 Z" fill="#153656"/>
-      <line x1="570" y1="151" x2="648" y2="151" stroke="#2B537B" stroke-width="1"/>
-      <circle cx="580" cy="143.5" r="1.8" fill="#7DE2C3"/>
-      <circle cx="587" cy="143.5" r="1.8" fill="#4A749F"/>
-      <circle cx="594" cy="143.5" r="1.8" fill="#355B83"/>
-      <text x="581" y="177" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="700" fill="#7DE2C3">&gt;</text>
-      <rect x="594" y="165" width="8" height="12" rx="1.5" fill="#F3ECDD" fill-opacity="0.9"/>
-      <rect x="607" y="167" width="25" height="3" rx="1.5" fill="#7FA9D3" fill-opacity="0.7"/>
-      <rect x="607" y="174" width="15" height="3" rx="1.5" fill="#4F7AA4" fill-opacity="0.8"/>
-    </g>
-
-    <!-- session B terminal -->
-    <g>
-      <text x="991" y="146" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" font-weight="600" fill="#AFC7DF">session B</text>
-      <rect x="957" y="162" width="78" height="56" rx="9" fill="#030A14" fill-opacity="0.5"/>
-      <rect x="952" y="156" width="78" height="56" rx="9" fill="#0A1A2D" stroke="#467AAC" stroke-width="1.4"/>
-      <path d="M961 156 H1021 Q1030 156 1030 165 V171 H952 V165 Q952 156 961 156 Z" fill="#153656"/>
-      <line x1="952" y1="171" x2="1030" y2="171" stroke="#2B537B" stroke-width="1"/>
-      <circle cx="962" cy="163.5" r="1.8" fill="#7DE2C3"/>
-      <circle cx="969" cy="163.5" r="1.8" fill="#4A749F"/>
-      <circle cx="976" cy="163.5" r="1.8" fill="#355B83"/>
-      <text x="963" y="197" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="700" fill="#7DE2C3">&gt;</text>
-      <rect x="976" y="185" width="8" height="12" rx="1.5" fill="#F3ECDD" fill-opacity="0.9"/>
-      <rect x="989" y="187" width="25" height="3" rx="1.5" fill="#7FA9D3" fill-opacity="0.7"/>
-      <rect x="989" y="194" width="15" height="3" rx="1.5" fill="#4F7AA4" fill-opacity="0.8"/>
-    </g>
-
-    <!-- handoff arrows -->
-    <g fill="none" stroke="#7DE2C3" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M652 164 C660 164 670 165.5 680 169.5" stroke-width="2.3"/>
-      <path d="M676.5 166.8 L684 171.5 L675.5 175.3" stroke-width="2.2"/>
-      <path d="M916 191 C925 190 934 187.5 944 185.5" stroke-width="2.3"/>
-      <path d="M938.5 180.5 L947 185 L938 189" stroke-width="2.2"/>
+      <!-- Vault box -->
+      <rect x="0" y="80" width="296" height="82" rx="10" fill="#0d2224" stroke="#10b981" stroke-opacity="0.58" stroke-width="1.3"/>
+      <text x="16" y="103" class="mono" font-size="13.5" font-weight="700" fill="#ecfdf5">.lavatory/HANDOFF.md</text>
+      <circle cx="274" cy="99" r="9" fill="#10b981" fill-opacity="0.2" stroke="#10b981" stroke-width="1.3"/>
+      <path d="M270 99 l2.8 2.8 l5.4 -5.8" fill="none" stroke="#6ee7b7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="16" y="126" class="sans" font-size="11.5" fill="#94a3b8">Decisions, reasons &amp; traps become the</text>
+      <text x="16" y="144" class="sans" font-size="11.5" fill="#cbd5e1">substrate for the next round of thinking.</text>
     </g>
   </g>
 
-  <rect x="0.75" y="0.75" width="1078.5" height="302.5" rx="23.25" fill="none" stroke="#203750" stroke-width="1.5"/>
+  <!-- Bottom thesis -->
+  <text x="600" y="334" text-anchor="middle" class="sans" font-size="13" font-weight="500" fill="#94a3b8">End the <tspan class="mono" fill="#fca5a5">shit.md</tspan> sprawl  ·  Give agent cognition a home  ·  <tspan fill="#6ee7b7">Make every insight compound</tspan></text>
 </svg>

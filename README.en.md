@@ -1,64 +1,81 @@
+<div align="center">
+
 [简体中文](README.md) | **English**
 
-![Agent Lavatory](docs/assets/handoff.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/handoff-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/handoff-light.svg">
+  <img alt="Agent Lavatory" src="docs/assets/handoff-dark.svg" width="100%">
+</picture>
 
-[![npm](https://img.shields.io/npm/v/agent-lavatory?style=flat)](https://www.npmjs.com/package/agent-lavatory) [![CI](https://img.shields.io/github/actions/workflow/status/Stormlittleliu/agent-lavatory/ci.yml?branch=main&style=flat)](https://github.com/Stormlittleliu/agent-lavatory/actions/workflows/ci.yml) [![MIT](https://img.shields.io/badge/license-MIT-blue?style=flat)](https://github.com/Stormlittleliu/agent-lavatory/blob/main/LICENSE)
+# Stop letting your agent dump shit.md all over your repo.
 
-# Stop letting your agent drop shit.md all over your repo.
+[![npm](https://img.shields.io/npm/v/agent-lavatory?style=flat&color=10b981)](https://www.npmjs.com/package/agent-lavatory) [![CI](https://img.shields.io/github/actions/workflow/status/Stormlittleliu/agent-lavatory/ci.yml?branch=main&style=flat)](https://github.com/Stormlittleliu/agent-lavatory/actions/workflows/ci.yml) [![Node](https://img.shields.io/badge/node-%E2%89%A524.15-339933?style=flat)](https://nodejs.org) [![MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat)](LICENSE)
 
-What one session just figured out is easy to lose in the next. Agent Lavatory keeps decisions, reasons, and next steps in `.lavatory/` inside the project. Next time you open the same working directory, have the new agent read `.lavatory/HANDOFF.md` first.
+**End the endless `shit.md` sprawl — give your agent's stray cognition a real home.** Agent Lavatory is a lightweight, repo-local memory facility that turns every session's decisions and hard-won pitfalls in Git-ignored `.lavatory/` into the substrate for the next.
 
-## Example handoff
+</div>
 
-> **You**: Why did the column I added by hand disappear when the test DB restarted?
->
-> **Agent**: This project rebuilds the test DB on every start. Put the change in migrations/, restart, and check whether the column is still there.
+![Cross-session handoff terminal demo](docs/assets/demo-terminal.svg)
 
-To test it, open a new session and ask one standalone question without naming the key, path, or tool.
+<p align="center"><a href="docs/demo.md"><b>See a real cross-session handoff case &amp; blind test →</b></a></p>
 
-[See an example cross-session handoff](docs/demo.md)
+## Quick Start
 
-## Prompt for your agent
+**Option 1: Send to your agent**
 
 ```text
-Please set up Agent Lavatory for this project following https://github.com/Stormlittleliu/agent-lavatory.
-Confirm the project root first. If .lavatory/ already exists, stop writers, back up outside the repo, and upgrade via the repo's docs/hosts.md.
-For a new project, install agent-lavatory@0.4.0, initialize it, then run lavatory doctor --json in the project to check Git ignore and snapshots.
-When taking over, read .lavatory/HANDOFF.md first, record important decisions with the CLI, and don't pile handoff notes in the repo root.
+Set up Agent Lavatory for this project from https://github.com/Stormlittleliu/agent-lavatory.
+Confirm the project root first. If .lavatory/ exists, stop writers, back it up outside the repo, and upgrade via docs/hosts.md.
+Otherwise install agent-lavatory@0.4.0, initialize it, and run lavatory doctor --json to verify Git ignore.
+Read .lavatory/HANDOFF.md first, save durable decisions via CLI, and keep the repo root clean.
 ```
 
-## Try it yourself
-
-Run this in the root of an empty Git test repo (requires Node.js >= 24.15.0 with built-in SQLite FTS5):
+**Option 2: Try it in 30 seconds** (Node.js >= 24.15.0 with built-in SQLite FTS5)
 
 ```sh
 npm install -g agent-lavatory@0.4.0
-lavatory --version
-lavatory init
-lavatory doctor --json
-lavatory save --key test-db-migration --category decision --title "Test DB fixes go in migrations" --summary "Startup rebuild wipes table edits, so fix in migrations/" --body "Restart and confirm the column is still there."
+lavatory init && lavatory doctor --json
+lavatory save --key test-db-migration --category decision --title "Test DB fixes go in migrations" --summary "Startup rebuild wipes edits; fix in migrations/" --body "Restart and verify the column remains."
 lavatory read test-db-migration
 ```
 
-Source demo (no model calls): [handoff demo](docs/demo.md). Run `node scripts/demo-handoff.mjs` from the source root.
+## How It Works
 
-## Boundaries
+### Default Mechanisms: Hand Off What One Session Learned to the Next
 
-- Private `.lavatory/` is Git-ignored and not cloned. Do not read `.internal/` by hand.
-- Public `.restaurant/` is tracked. Static Markdown is generated one way only by explicit `lavatory promote --apply`.
-- Formal `docs/` stay in the repo, separate from the private directory.
-- Writes are explicit only. `init` never auto-captures. The optional hook only soft-nudges some `.md` writes, without blocking or covering shell redirections.
-- The CLI makes no model calls. MCP defaults to read-only, with writes only in explicit full mode.
+Instead of making the next session dig through chat logs—or letting `PLAN.md` and `HANDOFF_v2.md` pile up in your repo root—Agent Lavatory stores explicit decisions, reasons, and next steps inside Git-ignored `.lavatory/`:
 
-## Hosts
+- **Easy and safe to read**: A fresh session doesn't even need a shell spawn first. It reads plain-text `.lavatory/HANDOFF.md` (inlined for small repos, automatically split into `views/*.md` for larger ones). Superseded or archived notes stay physically isolated in SQLite so stale conclusions don't sneak back in.
+- **Explicit and lightweight to write**: Save notes deliberately via `lavatory save`, `patch`, or atomic `apply --stdin` with optimistic version locks—zero extra LLM calls, and `init` never silently scrapes your chats. When something is ready to share publicly, run `promote --apply` to generate pure-static `.restaurant/` docs.
 
-- **DSH**: optional local plugin, registered offline per profile. Uninstalling keeps `.lavatory/`.
-- **Codex**: isolated read-only MCP is verified. `HANDOFF.md` with the CLI also works.
-- **Claude Code**: plugin and marketplace validation passed. Hook is simulation-tested only.
-- **Antigravity**: dedicated plugin package validation passed. No injection is promised. Hook is simulation-tested only.
+> **Local test example**: In an isolated blind test on a real repo with 142 tracked files (Gemini Hydrogen Medium), Session A saved approval rule `agy-gate` as v1 and then updated it to v2 (with fictional approval ID `ZK-864` and a reviewer role). Session B—given only a domain question, with no key, path, or tool hint—followed `.lavatory/HANDOFF.md`, found v2 on its own, reported the exact rules and ID, and never resurrected v1. (Single-case observation, not a success-rate guarantee; reproduce via the [demo guide](docs/demo.md).)
 
-Real host lifecycles for Claude Code and Antigravity are untested. See [host matrix](docs/hosts.md) and [DSH guide](docs/dsh.md).
+### Experimental Mechanisms (Off by Default): Exploring Frictionless Help
 
----
+Alongside explicit notes, we're testing quieter ways for tooling to help: a non-blocking `PreToolUse` `.md` soft-nudge hook (simulation-tested only) and, inside DSH, a **passive path shadow observer with inference-time prefetch** that refreshes lightweight match hints while the model is thinking. In theory, that lets a host surface relevant pitfalls right when an agent touches a file—without extra LLM calls or blocking the main path.
 
-[Upgrade/offline](docs/hosts.md) · [Demo](docs/demo.md) · [Public menu](.restaurant/MENU.md) · [Reference](docs/reference.md) · [Contributing](docs/CONTRIBUTING.md) · [Privacy](docs/PRIVACY.md) · [Security](docs/SECURITY.md) · [Changelog](docs/CHANGELOG.md)
+> **Local test example**: Across a replay of 3 real DSH traces (43 normalized events), enabling experimental prefetch dropped TTL-expiry snapshot skips from **5 to 0** and raised policy decisions from **24 to 29**; in a shadow pass of 106 real tool calls the main path saw zero blocking. (Local telemetry only—**zero context is injected into the model**, and this is not a causal gain claim. See the [DSH guide](docs/dsh.md).)
+
+## Vision: Semantic Scheduling to Optimize Agent Harnesses
+
+Keeping `shit.md` out of your repo root is only step one—that solves clutter and session amnesia.
+
+Longer term, we want to build a **semantic scheduling layer for Agent Harnesses**: turning architectural intent, boundaries, and hard-won traps into a lightweight cognitive substrate that a harness can schedule directly. Instead of blasting whole repos into context on every task, future harnesses can follow intent and path semantics to serve the smallest useful slice of cognition at the right moment and keep outdated assumptions from coming back.
+
+## Open Discussion: Let's Figure This Out Together
+
+Context engineering—and figuring out how to actually get the most out of AI—is still wide open. We're experimenting, falsifying our own assumptions, and revising as we go.
+
+If you're also tired of stray temp docs, amnesiac handoffs, or long sessions going dull, drop by [GitHub Issues](https://github.com/Stormlittleliu/agent-lavatory/issues). Tell us how you manage context in real projects, share what you've tried for agent handoffs, or poke holes in our approach—even a quick rant or counterexample helps move the conversation forward.
+
+## Host Support
+
+| Host | Status | Notes |
+| :--- | :--- | :--- |
+| **DSH** | ✅ Verified | Optional offline plugin per profile; uninstall keeps `.lavatory/` ([guide](docs/dsh.md)) |
+| **Codex** | ✅ Verified | Isolated read-only MCP verified; `HANDOFF.md` + CLI also works |
+| **Claude Code** | 🧪 Validated | Plugin & marketplace validation pass; hook simulation-tested only |
+| **Antigravity** | 🧪 Validated | Dedicated package validated; no injection promised, hook simulated |
+
+[Host matrix](docs/hosts.md) · [Reference](docs/reference.md) · [Public menu](.restaurant/MENU.md) · [Architecture](docs/architecture.md) · [Changelog](docs/CHANGELOG.md) · [Privacy](docs/PRIVACY.md) · [Security](docs/SECURITY.md) · [Contributing](docs/CONTRIBUTING.md)

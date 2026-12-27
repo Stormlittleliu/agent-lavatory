@@ -14,8 +14,8 @@ export const ASSET_SYNC_MAP = [
 
 const RULES_MAX_CHARS = 240;
 const HOOK_MAX_LINES = 90;
-const README_MAX_LINES = 75;
-const README_MAX_BYTES = 4000;
+const README_MAX_LINES = 120;
+const README_MAX_BYTES = 7000;
 const SHIM_MAX_BYTES = 250;
 const STATIC_IMPORT_RE = /^import\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/gm;
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;

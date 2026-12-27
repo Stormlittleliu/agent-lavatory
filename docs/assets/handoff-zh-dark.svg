@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-label="Agent Lavatory — 阻止无休止的 shit.md，给 Agent 无处安放的认知一个去处">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="55%" stop-color="#0d1526"/>
+      <stop offset="100%" stop-color="#0b1322"/>
+    </linearGradient>
+    <radialGradient id="glowRight" cx="72%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0b1120" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowLeft" cx="22%" cy="48%" r="36%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0b1120" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arrowGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="104" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#94a3b8" stroke-opacity="0.055" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+  </style>
+
+  <!-- Canvas -->
+  <rect width="1200" height="360" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="360" rx="18" fill="url(#grid)"/>
+  <rect width="1200" height="360" rx="18" fill="url(#glowLeft)"/>
+  <rect width="1200" height="360" rx="18" fill="url(#glowRight)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="358.5" rx="17.25" fill="none" stroke="#334155" stroke-opacity="0.7" stroke-width="1.5"/>
+
+  <!-- Top eyebrow -->
+  <text x="600" y="34" text-anchor="middle" class="sans" font-size="13" font-weight="600" letter-spacing="1.6" fill="#94a3b8">AGENT LAVATORY  ·  给 Agent 无处安放的记忆与认知一个去处</text>
+
+  <!-- LEFT CARD: BEFORE (x=46..466, y=56..300) -->
+  <g transform="translate(46, 56)">
+    <rect width="420" height="244" rx="14" fill="#131a2a" fill-opacity="0.92" stroke="#f59e0b" stroke-opacity="0.42" stroke-width="1.5"/>
+    <rect x="0" y="0" width="420" height="40" rx="14" fill="#1c2436" fill-opacity="0.85"/>
+    <rect x="0" y="26" width="420" height="14" fill="#1c2436" fill-opacity="0.85"/>
+    <line x1="0" y1="40" x2="420" y2="40" stroke="#334155" stroke-opacity="0.6" stroke-width="1"/>
+    <circle cx="20" cy="20" r="4.5" fill="#f87171"/>
+    <circle cx="35" cy="20" r="4.5" fill="#fbbf24"/>
+    <circle cx="50" cy="20" r="4.5" fill="#475569"/>
+    <text x="70" y="24" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">BEFORE  ·  无休止的 shit.md 蔓延</text>
+
+    <!-- Messy file pills -->
+    <g transform="translate(26, 62)">
+      <rect width="174" height="36" rx="8" fill="#1f1d24" stroke="#f59e0b" stroke-opacity="0.45"/>
+      <text x="14" y="23" class="mono" font-size="13" font-weight="600" fill="#fde68a">PLAN.md</text>
+      <text x="160" y="22" text-anchor="end" class="sans" font-size="10.5" fill="#f59e0b">过期</text>
+    </g>
+    <g transform="translate(216, 56) rotate(1.5)">
+      <rect width="176" height="36" rx="8" fill="#1f1d24" stroke="#f59e0b" stroke-opacity="0.45"/>
+      <text x="14" y="23" class="mono" font-size="13" font-weight="600" fill="#fde68a">TODO_final.md</text>
+      <text x="162" y="22" text-anchor="end" class="sans" font-size="10.5" fill="#f59e0b">漂移</text>
+    </g>
+    <g transform="translate(34, 114) rotate(-1.2)">
+      <rect width="192" height="36" rx="8" fill="#231922" stroke="#f87171" stroke-opacity="0.5"/>
+      <text x="14" y="23" class="mono" font-size="13" font-weight="600" fill="#fca5a5">HANDOFF_v2.md</text>
+      <text x="178" y="22" text-anchor="end" class="sans" font-size="10.5" fill="#f87171">重复</text>
+    </g>
+    <g transform="translate(242, 112)">
+      <rect width="150" height="36" rx="8" fill="#2a161c" stroke="#ef4444" stroke-opacity="0.7" stroke-width="1.3"/>
+      <text x="14" y="23" class="mono" font-size="13.5" font-weight="700" fill="#fecaca">shit.md</text>
+      <text x="136" y="22" text-anchor="end" class="sans" font-size="10.5" font-weight="600" fill="#f87171">散落</text>
+    </g>
+
+    <line x1="26" y1="176" x2="394" y2="176" stroke="#334155" stroke-opacity="0.55" stroke-dasharray="4 4"/>
+    <text x="26" y="200" class="mono" font-size="12.5" fill="#64748b">src/   migrations/   docs/</text>
+    <text x="26" y="224" class="sans" font-size="12.5" fill="#94a3b8">刚查清的坑随会话散失，下一轮又从零摸黑。</text>
+  </g>
+
+  <!-- CENTER CONNECTOR (gap x=466..606, width=140, center x=536, center y=178) -->
+  <g transform="translate(484, 152)">
+    <rect x="10" y="0" width="84" height="24" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.2"/>
+    <text x="52" y="16" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#7dd3fc">lavatory</text>
+    <rect x="0" y="34" width="90" height="4" rx="2" fill="url(#arrowGrad)"/>
+    <polygon points="88,29 104,36 88,43" fill="#10b981"/>
+  </g>
+
+  <!-- RIGHT CARD: AFTER (x=606..1154, y=56..300) -->
+  <g transform="translate(606, 56)">
+    <rect width="548" height="244" rx="14" fill="#0f1928" fill-opacity="0.95" stroke="#10b981" stroke-opacity="0.52" stroke-width="1.5"/>
+    <rect x="0" y="0" width="548" height="40" rx="14" fill="#132234" fill-opacity="0.92"/>
+    <rect x="0" y="26" width="548" height="14" fill="#132234" fill-opacity="0.92"/>
+    <line x1="0" y1="40" x2="548" y2="40" stroke="#1e3a5f" stroke-opacity="0.7" stroke-width="1"/>
+    <circle cx="20" cy="20" r="4.5" fill="#10b981"/>
+    <circle cx="35" cy="20" r="4.5" fill="#38bdf8"/>
+    <circle cx="50" cy="20" r="4.5" fill="#475569"/>
+    <text x="70" y="24" class="sans" font-size="12.5" font-weight="600" fill="#6ee7b7">AFTER  ·  让认知成为继续认知的基底</text>
+
+    <!-- Left sub-column: Clean repo -->
+    <g transform="translate(24, 58)">
+      <text x="0" y="14" class="sans" font-size="11" font-weight="600" letter-spacing="0.8" fill="#64748b">纳入 GIT</text>
+      <rect x="0" y="24" width="166" height="32" rx="7" fill="#142033" stroke="#334155"/>
+      <text x="14" y="45" class="mono" font-size="12.5" fill="#e2e8f0">src/  migrations/</text>
+      <rect x="0" y="64" width="166" height="32" rx="7" fill="#142033" stroke="#334155"/>
+      <text x="14" y="85" class="mono" font-size="12.5" fill="#e2e8f0">docs/</text>
+      <text x="152" y="84" text-anchor="end" class="sans" font-size="10.5" fill="#94a3b8">正式</text>
+      <rect x="0" y="104" width="166" height="32" rx="7" fill="#11262c" stroke="#0ea5e9" stroke-opacity="0.45"/>
+      <text x="14" y="125" class="mono" font-size="12.5" fill="#7dd3fc">.restaurant/</text>
+      <text x="152" y="124" text-anchor="end" class="sans" font-size="10.5" fill="#38bdf8">静态</text>
+    </g>
+
+    <!-- Divider -->
+    <line x1="208" y1="58" x2="208" y2="220" stroke="#1e293b" stroke-width="1.2"/>
+
+    <!-- Right sub-column: .lavatory/ vault + Session A -> B -->
+    <g transform="translate(228, 58)">
+      <text x="0" y="14" class="sans" font-size="11" font-weight="600" letter-spacing="0.8" fill="#34d399">GIT 忽略  ·  私有认知基底</text>
+
+      <!-- Session A & B flow -->
+      <rect x="0" y="26" width="134" height="38" rx="8" fill="#132438" stroke="#38bdf8" stroke-opacity="0.55"/>
+      <text x="12" y="42" class="sans" font-size="11.5" font-weight="600" fill="#e0f2fe">会话 A</text>
+      <text x="12" y="56" class="mono" font-size="10" fill="#7dd3fc">lavatory save</text>
+
+      <rect x="137" y="44" width="19" height="2.4" rx="1.2" fill="#10b981"/>
+      <polygon points="154,40 163,45.2 154,50.4" fill="#10b981"/>
+
+      <rect x="166" y="26" width="130" height="38" rx="8" fill="#0d2b24" stroke="#10b981" stroke-opacity="0.65"/>
+      <text x="178" y="42" class="sans" font-size="11.5" font-weight="600" fill="#d1fae5">会话 B</text>
+      <text x="178" y="56" class="mono" font-size="10" fill="#6ee7b7">先读 HANDOFF</text>
+
+      <!-- Vault box -->
+      <rect x="0" y="80" width="296" height="82" rx="10" fill="#0d2224" stroke="#10b981" stroke-opacity="0.58" stroke-width="1.3"/>
+      <text x="16" y="103" class="mono" font-size="13.5" font-weight="700" fill="#ecfdf5">.lavatory/HANDOFF.md</text>
+      <circle cx="274" cy="99" r="9" fill="#10b981" fill-opacity="0.2" stroke="#10b981" stroke-width="1.3"/>
+      <path d="M270 99 l2.8 2.8 l5.4 -5.8" fill="none" stroke="#6ee7b7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="16" y="126" class="sans" font-size="12" fill="#94a3b8">沉淀每一次决策、原因与踩坑</text>
+      <text x="16" y="146" class="sans" font-size="12" fill="#cbd5e1">成为下一轮思考继续生长的基底</text>
+    </g>
+  </g>
+
+  <!-- Bottom thesis -->
+  <text x="600" y="334" text-anchor="middle" class="sans" font-size="13.5" font-weight="500" fill="#94a3b8">阻止无休止的 <tspan class="mono" fill="#fca5a5">shit.md</tspan>  ·  给工作认知一个去处  ·  <tspan fill="#6ee7b7">让它成为继续认知的基底</tspan></text>
+</svg>

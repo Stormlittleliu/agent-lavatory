@@ -1,7 +1,7 @@
 {
   "name": "agent-lavatory",
   "version": "0.4.0",
-  "description": "Stop your coding agent from scattering PLAN.md/TODO.md everywhere — zero-tax project read funnel, sunk single-file .lavatory, and pure-static .restaurant.",
+  "description": "Keep coding-agent handoffs and decisions in Git-ignored .lavatory/HANDOFF.md instead of littering your repo root with PLAN.md and TODO.md.",
   "license": "MIT",
   "keywords": [
     "mcp",
