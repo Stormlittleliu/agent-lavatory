@@ -341,3 +341,163 @@ test('AGY nested PreToolUse protocol handles silent whitelist, scratch.md after 
     }
   });
 });
+
+function assertCrossRootMessage(msg, expectedRoot, forbiddenRoot) {
+  const resolvedRoot = path.resolve(expectedRoot);
+  assert.equal(msg.includes('node .lavatory/tools/lav.mjs'), false, 'Must not suggest relative .lavatory/tools/lav.mjs');
+  assert.ok(
+    msg.includes('`lavatory apply --workspace <absolute-project-root> --stdin`'),
+    'Must suggest trusted CLI with <absolute-project-root> placeholder',
+  );
+  assert.equal(msg.includes(`--workspace ${resolvedRoot}`), false, 'Must not interpolate path into command');
+  assert.equal(msg.includes(`--workspace "${resolvedRoot}"`), false, 'Must not interpolate quoted path into command');
+  const encoded = JSON.stringify({ workspace: resolvedRoot });
+  assert.ok(msg.includes(encoded), `Expected JSON-encoded target ${encoded} in message`);
+  assert.deepEqual(JSON.parse(encoded), { workspace: resolvedRoot });
+  if (forbiddenRoot) {
+    const resolvedForbidden = path.resolve(forbiddenRoot);
+    assert.equal(msg.includes(resolvedForbidden), false, 'Must not leak unrelated cwd workspace root');
+    assert.equal(msg.includes(JSON.stringify(resolvedForbidden)), false, 'Must not leak JSON-encoded unrelated cwd workspace root');
+  }
+}
+
+test('cross-workspace cwd A targeting project B suggests trusted CLI with JSON target (flat and nested)', () => {
+  withLavatoryWorkspace((wsA) => {
+    withLavatoryWorkspace((wsB) => {
+      const flat = runHook(
+        { tool_name: 'write_file', cwd: wsA, tool_input: { Path: path.join(wsB, 'PLAN.md') } },
+        { cwd: wsA },
+      );
+      assert.equal(flat.status, 0);
+      const flatParsed = JSON.parse(flat.stdout.trim());
+      assert.equal(flatParsed.hookSpecificOutput?.hookEventName, 'PreToolUse');
+      assert.equal(flatParsed.systemMessage, flatParsed.hookSpecificOutput?.additionalContext);
+      assertCrossRootMessage(flatParsed.hookSpecificOutput.additionalContext, wsB, wsA);
+
+      const nested = runHook(
+        {
+          hookEventName: 'PreToolUse',
+          toolCall: { id: 'call-cross', name: 'write_file', args: { path: path.join(wsB, 'NOTES.md') } },
+          cwd: wsA,
+        },
+        { cwd: wsA },
+      );
+      assert.equal(nested.status, 0);
+      const nestedParsed = JSON.parse(nested.stdout.trim());
+      assert.equal('decision' in nestedParsed, false);
+      assert.equal('overwrite' in nestedParsed, false);
+      assertCrossRootMessage(nestedParsed.reason, wsB, wsA);
+    });
+  });
+});
+
+test('nested subdir cwd uses trusted CLI with JSON target instead of relative command', () => {
+  withLavatoryWorkspace((ws) => {
+    const sub = path.join(ws, 'packages', 'app');
+    fs.mkdirSync(sub, { recursive: true });
+
+    const relTarget = runHook(
+      { tool_name: 'write_file', cwd: sub, tool_input: { path: 'NOTES.md' } },
+      { cwd: sub },
+    );
+    assert.equal(relTarget.status, 0);
+    const relParsed = JSON.parse(relTarget.stdout.trim());
+    assertCrossRootMessage(relParsed.hookSpecificOutput.additionalContext, ws);
+
+    const absTarget = runHook(
+      {
+        hookEventName: 'PreToolUse',
+        toolCall: { id: 'call-sub', name: 'write_file', args: { filePath: path.join(ws, 'PLAN.md') } },
+        cwd: sub,
+      },
+      { cwd: sub },
+    );
+    assert.equal(absTarget.status, 0);
+    const absParsed = JSON.parse(absTarget.stdout.trim());
+    assertCrossRootMessage(absParsed.reason, ws);
+  });
+});
+
+test('nested git repo without .lavatory stops upward search and does not nudge parent workspace', () => {
+  withLavatoryWorkspace((ws) => {
+    const child = path.join(ws, 'vendor', 'repo');
+    fs.mkdirSync(path.join(child, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(child, 'src'), { recursive: true });
+
+    const res = runHook(
+      { tool_name: 'write_file', cwd: child, tool_input: { Path: path.join(child, 'src', 'NOTES.md') } },
+      { cwd: child },
+    );
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout, '');
+  });
+});
+
+test('nested git worktree (.git file) without .lavatory stops upward search and does not nudge parent workspace', () => {
+  withLavatoryWorkspace((ws) => {
+    const child = path.join(ws, 'worktree');
+    fs.mkdirSync(child, { recursive: true });
+    fs.writeFileSync(path.join(child, '.git'), 'gitdir: ../.git/worktrees/worktree\n');
+
+    const res = runHook(
+      { tool_name: 'write_file', cwd: child, tool_input: { Path: path.join(child, 'PLAN.md') } },
+      { cwd: child },
+    );
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout, '');
+  });
+});
+
+test('unknown directory: no cwd fallback for outside target, and unknown cwd targeting known project nudges safely', () => {
+  withLavatoryWorkspace((ws) => {
+    const unknown = makeTempDir('lav-unknown-');
+    try {
+      const outsideTarget = runHook(
+        { tool_name: 'write_file', cwd: ws, tool_input: { Path: path.join(unknown, 'SCRATCH.md') } },
+        { cwd: ws },
+      );
+      assert.equal(outsideTarget.status, 0);
+      assert.equal(outsideTarget.stdout, '');
+
+      const unknownCwd = runHook(
+        { tool_name: 'write_file', cwd: unknown, tool_input: { Path: path.join(ws, 'PLAN.md') } },
+        { cwd: unknown },
+      );
+      assert.equal(unknownCwd.status, 0);
+      const parsed = JSON.parse(unknownCwd.stdout.trim());
+      assertCrossRootMessage(parsed.hookSpecificOutput.additionalContext, ws, unknown);
+    } finally {
+      fs.rmSync(unknown, { recursive: true, force: true });
+    }
+  });
+});
+
+test('project root with spaces encodes exact target as JSON separate from command and preserves same-root relative nudge', () => {
+  const base = makeTempDir('lav-spaces-');
+  const spacedWs = path.join(base, 'my project B');
+  const spacedSub = path.join(spacedWs, 'nested dir');
+  fs.mkdirSync(path.join(spacedWs, '.lavatory'), { recursive: true });
+  fs.mkdirSync(spacedSub, { recursive: true });
+  try {
+    const fromSub = runHook(
+      { tool_name: 'write_file', cwd: spacedSub, tool_input: { Path: path.join(spacedWs, 'SCRATCH.md') } },
+      { cwd: spacedSub },
+    );
+    assert.equal(fromSub.status, 0);
+    const fromSubParsed = JSON.parse(fromSub.stdout.trim());
+    assertCrossRootMessage(fromSubParsed.hookSpecificOutput.additionalContext, spacedWs);
+
+    const fromRoot = runHook(
+      { tool_name: 'write_file', cwd: spacedWs, tool_input: { Path: path.join(spacedWs, 'SCRATCH.md') } },
+      { cwd: spacedWs },
+    );
+    assert.equal(fromRoot.status, 0);
+    const fromRootParsed = JSON.parse(fromRoot.stdout.trim());
+    assert.ok(
+      fromRootParsed.hookSpecificOutput?.additionalContext?.includes('node .lavatory/tools/lav.mjs apply --stdin'),
+      'Same spaced root should still use relative command',
+    );
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

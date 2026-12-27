@@ -162,6 +162,51 @@ test('MCP invalid explicit and environment modes fail fast', () => {
   }
 });
 
+test('MCP startup rejects unknown options, extra positional args, and duplicate workspaces without hanging', () => {
+  const dir = makeTempDir('lav-v05-args-');
+  try {
+    const unknownCases = [
+      ['--workSpace', dir],
+      ['--workSpace=' + dir],
+      ['--workspace', dir, '--bogus', 'value'],
+    ];
+    for (const args of unknownCases) {
+      const res = runLauncher(args, { cwd: dir, timeout: 5000 });
+      assert.equal(res.error, undefined, `unknown option should fail fast: ${JSON.stringify(args)}`);
+      assert.equal(res.status, 1, res.stdout);
+      assert.match(res.stderr, /Unknown option/i);
+      assert.match(res.stderr, /--workSpace|--bogus/);
+    }
+
+    const positionalCases = [
+      ['--workspace', dir, 'extra'],
+      ['--mode', 'readonly', '--workspace', dir, 'stray-arg'],
+    ];
+    for (const args of positionalCases) {
+      const res = runLauncher(args, { cwd: dir, timeout: 5000 });
+      assert.equal(res.error, undefined, `extra positional arg should fail fast: ${JSON.stringify(args)}`);
+      assert.equal(res.status, 1, res.stdout);
+      assert.match(res.stderr, /Unexpected positional argument/i);
+      assert.match(res.stderr, /extra|stray-arg/);
+    }
+
+    const duplicateCases = [
+      ['--workspace', dir, '--workspace', dir],
+      ['--workspace=' + dir, '--workspace=' + dir],
+      ['--workspace', dir, '--workspace=' + dir],
+      ['--workspace=' + dir, '--workspace', dir],
+    ];
+    for (const args of duplicateCases) {
+      const res = runLauncher(args, { cwd: dir, timeout: 5000 });
+      assert.equal(res.error, undefined, `duplicate workspace should fail fast: ${JSON.stringify(args)}`);
+      assert.equal(res.status, 1, res.stdout);
+      assert.match(res.stderr, /Duplicate --workspace/i);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('lav_read with public_menu=true reads .restaurant/MENU.md when .lavatory/ is absent', async () => {
   const dir = makeTempDir();
   const restaurantDir = path.join(dir, '.restaurant');
@@ -551,6 +596,8 @@ test('MCP write successes surface projection_warning with committed, do-not-retr
     assert.match(saveText, /do not retry/i);
     assert.match(saveText, /projection_warning=HANDOFF_REFRESH_FAILED/);
     assert.match(saveText, /rebuild --json/);
+    assert.match(saveText, /lavatory rebuild --json --workspace <verified-absolute-project-root>/);
+    assert.equal(saveText.includes(dir), false, 'rebuild guidance must not interpolate the workspace path');
 
     const focusRes = await client.callTool({
       name: 'lav_focus',
@@ -670,579 +717,212 @@ test('MCP NOT_INITIALIZED guides workspace verification without creating .lavato
   }
 });
 
-function initRoutedWorkspace(dir, { projectId, cardTitle, cardSummary, cardBody, menuText }) {
-  initWorkspace({
-    workspace: dir,
-    projectId,
-    projectSummary: `${projectId} summary`,
-    domains: { core: 'Core domain' },
-  });
+function initRoot(dir, projectId, label, menuText) {
+  initWorkspace({ workspace: dir, projectId, projectSummary: `${projectId} summary`, domains: { core: 'Core domain' } });
   const saved = saveCard({
-    workspace: dir,
-    key: 'shared-card',
-    category: 'decision',
-    domain: 'core',
-    title: cardTitle,
-    summary: cardSummary,
-    body: cardBody,
-    expectedVersion: 0,
+    workspace: dir, key: 'shared-card', category: 'decision', domain: 'core',
+    title: `${label} Card`, summary: `${label} summary sentinel`, body: `${label.toUpperCase()}_UNIQUE_SENTINEL body.`, expectedVersion: 0,
   });
   assert.equal(saved.ok, true);
-  if (typeof menuText === 'string') {
-    const restaurantDir = path.join(dir, '.restaurant');
-    fs.mkdirSync(restaurantDir, { recursive: true });
-    fs.writeFileSync(path.join(restaurantDir, 'MENU.md'), menuText, 'utf8');
+  if (menuText) {
+    fs.mkdirSync(path.join(dir, '.restaurant'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.restaurant', 'MENU.md'), menuText, 'utf8');
   }
 }
 
-function assertOptionalWorkspaceSchema(tools) {
-  for (const tool of tools) {
-    assert.equal(
-      tool.inputSchema?.properties?.workspace?.type,
-      'string',
-      `${tool.name} should declare optional string workspace`,
-    );
-    assert.equal(
-      Array.isArray(tool.inputSchema?.required) && tool.inputSchema.required.includes('workspace'),
-      false,
-      `${tool.name} workspace must be optional`,
-    );
+function assertStrictWorkspaceSchemas(tools) {
+  for (const { name, inputSchema: s } of tools) {
+    assert.equal(s?.properties?.workspace?.type, 'string', `${name}: workspace string`);
+    assert.equal(s?.required?.includes('workspace') ?? false, false, `${name}: workspace optional`);
+    assert.equal(s?.additionalProperties, false, `${name}: strict schema`);
   }
 }
 
-test('MCP stateless routing in readonly mode mixes map/search/read/public_menu across two roots on one connection without changing default', async () => {
-  const rootA = makeTempDir('lav-v04-route-a-');
-  const rootB = makeTempDir('lav-v04-route-b-');
+const LEAK_SENTINELS = ['ALPHA_UNIQUE_SENTINEL', 'BETA_UNIQUE_SENTINEL', 'Alpha summary sentinel', 'Beta summary sentinel', 'Alpha Menu', 'Beta Menu'];
+
+function assertMismatch(res, label) {
+  assert.equal(res.isError, true, `${label}: expected error`);
+  const text = getToolText(res);
+  assert.match(text, /^ERROR WORKSPACE_MISMATCH:/, `${label}: ${text}`);
+  for (const s of LEAK_SENTINELS) assert.equal(text.includes(s), false, `${label}: leaked ${s}`);
+}
+
+test('RC5 one-project MCP: readonly/full all tools pin B (cwd A), reject mismatches and workSpace typo, writes only B', async () => {
+  const rootA = makeTempDir('lav-v05-a-');
+  const rootB = makeTempDir('lav-v05-b-');
   try {
-    initRoutedWorkspace(rootA, {
-      projectId: 'proj-alpha',
-      cardTitle: 'Alpha Card',
-      cardSummary: 'Alpha summary sentinel',
-      cardBody: 'ALPHA_UNIQUE_SENTINEL body in root A.',
-      menuText: '# Alpha Menu\n\nAlpha public menu.\n',
-    });
-    initRoutedWorkspace(rootB, {
-      projectId: 'proj-beta',
-      cardTitle: 'Beta Card',
-      cardSummary: 'Beta summary sentinel',
-      cardBody: 'BETA_UNIQUE_SENTINEL body in root B.',
-      menuText: '# Beta Menu\n\nBeta public menu.\n',
-    });
-
-    const { client } = await connectMcp(['--mode', 'readonly', '--workspace', rootA], {
-      env: { LAVATORY_WORKSPACES: JSON.stringify([rootB]) },
-    });
-    try {
-      const listed = await client.listTools();
-      assert.deepEqual(
-        listed.tools.map((t) => t.name).sort(),
-        ['lav_map', 'lav_read', 'lav_search'],
-      );
-      assertOptionalWorkspaceSchema(listed.tools);
-
-      // Default (omitted workspace) -> rootA
-      const mapDefault1 = await client.callTool({ name: 'lav_map', arguments: {} });
-      assert.notEqual(mapDefault1.isError, true);
-      const mapDefault1Text = getToolText(mapDefault1);
-      assert.doesNotMatch(mapDefault1Text, /^\s*\{/);
-      assert.match(mapDefault1Text, /- shared-card \(decision\): Alpha summary sentinel/);
-      assert.doesNotMatch(mapDefault1Text, /Beta summary sentinel/);
-
-      const readDefault1 = await client.callTool({
-        name: 'lav_read',
-        arguments: { keys: ['shared-card'], full: true },
-      });
-      assert.notEqual(readDefault1.isError, true);
-      assert.match(getToolText(readDefault1), /ALPHA_UNIQUE_SENTINEL/);
-      assert.doesNotMatch(getToolText(readDefault1), /BETA_UNIQUE_SENTINEL/);
-
-      // Explicit rootB across map, search, read, and public_menu on the same connection
-      const mapB = await client.callTool({ name: 'lav_map', arguments: { workspace: rootB } });
-      assert.notEqual(mapB.isError, true);
-      const mapBText = getToolText(mapB);
-      assert.doesNotMatch(mapBText, /^\s*\{/);
-      assert.match(mapBText, /- shared-card \(decision\): Beta summary sentinel/);
-      assert.doesNotMatch(mapBText, /Alpha summary sentinel/);
-
-      const searchB = await client.callTool({
-        name: 'lav_search',
-        arguments: { query: 'BETA_UNIQUE_SENTINEL', workspace: rootB },
-      });
-      assert.notEqual(searchB.isError, true);
-      const searchBText = getToolText(searchB);
-      assert.doesNotMatch(searchBText, /^\s*\{/);
-      assert.match(searchBText, /- shared-card \(decision\): .*BETA_UNIQUE_SENTINEL/);
-      assert.doesNotMatch(searchBText, /ALPHA_UNIQUE_SENTINEL/);
-
-      const searchCrossB = await client.callTool({
-        name: 'lav_search',
-        arguments: { query: 'ALPHA_UNIQUE_SENTINEL', workspace: rootB },
-      });
-      assert.notEqual(searchCrossB.isError, true);
-      assert.doesNotMatch(getToolText(searchCrossB), /shared-card/);
-
-      const readB = await client.callTool({
-        name: 'lav_read',
-        arguments: { keys: ['shared-card'], full: true, workspace: rootB },
-      });
-      assert.notEqual(readB.isError, true);
-      const readBText = getToolText(readB);
-      assert.match(readBText, /BETA_UNIQUE_SENTINEL/);
-      assert.doesNotMatch(readBText, /ALPHA_UNIQUE_SENTINEL/);
-
-      const menuB = await client.callTool({
-        name: 'lav_read',
-        arguments: { public_menu: true, workspace: rootB },
-      });
-      assert.notEqual(menuB.isError, true);
-      assert.equal(getToolText(menuB), '# Beta Menu\n\nBeta public menu.\n');
-
-      // Windows case-insensitive canonical realpath match
-      if (process.platform === 'win32') {
-        const flippedB = rootB === rootB.toUpperCase() ? rootB.toLowerCase() : rootB.toUpperCase();
-        const readFlippedB = await client.callTool({
-          name: 'lav_read',
-          arguments: { keys: ['shared-card'], full: true, workspace: flippedB },
-        });
-        assert.notEqual(readFlippedB.isError, true);
-        assert.match(getToolText(readFlippedB), /BETA_UNIQUE_SENTINEL/);
-      }
-
-      // Stateless: omitted workspace still resolves to startup default rootA (no sticky switch)
-      const mapDefault2 = await client.callTool({ name: 'lav_map', arguments: {} });
-      assert.notEqual(mapDefault2.isError, true);
-      const mapDefault2Text = getToolText(mapDefault2);
-      assert.match(mapDefault2Text, /- shared-card \(decision\): Alpha summary sentinel/);
-      assert.doesNotMatch(mapDefault2Text, /Beta summary sentinel/);
-
-      const searchDefault2 = await client.callTool({
-        name: 'lav_search',
-        arguments: { query: 'ALPHA_UNIQUE_SENTINEL' },
-      });
-      assert.notEqual(searchDefault2.isError, true);
-      const searchDefault2Text = getToolText(searchDefault2);
-      assert.match(searchDefault2Text, /- shared-card \(decision\): .*ALPHA_UNIQUE_SENTINEL/);
-      assert.doesNotMatch(searchDefault2Text, /BETA_UNIQUE_SENTINEL/);
-
-      const readDefault2 = await client.callTool({
-        name: 'lav_read',
-        arguments: { keys: ['shared-card'], full: true },
-      });
-      assert.notEqual(readDefault2.isError, true);
-      assert.match(getToolText(readDefault2), /ALPHA_UNIQUE_SENTINEL/);
-      assert.doesNotMatch(getToolText(readDefault2), /BETA_UNIQUE_SENTINEL/);
-
-      const menuDefault2 = await client.callTool({
-        name: 'lav_read',
-        arguments: { public_menu: true },
-      });
-      assert.notEqual(menuDefault2.isError, true);
-      assert.equal(getToolText(menuDefault2), '# Alpha Menu\n\nAlpha public menu.\n');
-
-      // Explicit startup default rootA is also selectable
-      const readExplicitA = await client.callTool({
-        name: 'lav_read',
-        arguments: { keys: ['shared-card'], full: true, workspace: rootA },
-      });
-      assert.notEqual(readExplicitA.isError, true);
-      assert.match(getToolText(readExplicitA), /ALPHA_UNIQUE_SENTINEL/);
-    } finally {
-      await client.close();
-    }
-  } finally {
-    fs.rmSync(rootA, { recursive: true, force: true });
-    fs.rmSync(rootB, { recursive: true, force: true });
-  }
-});
-
-test('MCP stateless routing rejects unknown, relative, blank, descendant, and parent targets with WORKSPACE_NOT_ALLOWED before access', async () => {
-  const rootA = makeTempDir('lav-v04-allow-a-');
-  const rootB = makeTempDir('lav-v04-allow-b-');
-  const unlistedRoot = makeTempDir('lav-v04-unlisted-');
-  const unlistedEmpty = makeTempDir('lav-v04-unlisted-empty-');
-  const subDir = path.join(rootB, 'nested-child');
-  const parentDir = path.dirname(rootB);
-
-  try {
-    initRoutedWorkspace(rootA, {
-      projectId: 'allow-a',
-      cardTitle: 'Allow A',
-      cardSummary: 'Allow A summary',
-      cardBody: 'ALLOW_A_SENTINEL',
-      menuText: '# Allow A Menu\n',
-    });
-    initRoutedWorkspace(rootB, {
-      projectId: 'allow-b',
-      cardTitle: 'Allow B',
-      cardSummary: 'Allow B summary',
-      cardBody: 'ALLOW_B_SENTINEL',
-      menuText: '# Allow B Menu\n',
-    });
-    initRoutedWorkspace(unlistedRoot, {
-      projectId: 'unlisted-proj',
-      cardTitle: 'Unlisted Secret',
-      cardSummary: 'Unlisted summary',
-      cardBody: 'UNLISTED_SECRET_SENTINEL',
-      menuText: '# Unlisted Secret Menu\n',
-    });
-    fs.mkdirSync(subDir, { recursive: true });
-    initRoutedWorkspace(subDir, {
-      projectId: 'nested-proj',
-      cardTitle: 'Nested Child',
-      cardSummary: 'Nested summary',
-      cardBody: 'NESTED_CHILD_SENTINEL',
-      menuText: '# Nested Menu\n',
-    });
-
-    const realA = fs.realpathSync(rootA);
+    initRoot(rootA, 'proj-alpha', 'Alpha', '# Alpha Menu\n');
+    initRoot(rootB, 'proj-beta', 'Beta', '# Beta Menu\n');
+    const subdir = path.join(rootB, 'nested-child');
+    fs.mkdirSync(subdir, { recursive: true });
     const realB = fs.realpathSync(rootB);
-    const relativeToB = path.relative(rootA, rootB) || '.';
-    const rejectedTargets = [
-      unlistedRoot,
-      unlistedEmpty,
-      subDir,
-      parentDir,
-      '.',
-      './nested-child',
-      relativeToB,
-      '',
-      '   ',
-    ];
 
-    function assertNotAllowed(res, label) {
-      assert.equal(res.isError, true, `${label} should fail`);
-      const text = getToolText(res);
-      assert.match(text, /^ERROR WORKSPACE_NOT_ALLOWED:/, `${label} should return WORKSPACE_NOT_ALLOWED, got: ${text}`);
-      assert.doesNotMatch(text, /ALLOW_A_SENTINEL|ALLOW_B_SENTINEL|UNLISTED_SECRET_SENTINEL|NESTED_CHILD_SENTINEL/);
-      assert.equal(text.includes(rootA), false, `${label} must not list allowed rootA`);
-      assert.equal(text.includes(rootB), false, `${label} must not list allowed rootB`);
-      assert.equal(text.includes(realA), false, `${label} must not list canonical rootA`);
-      assert.equal(text.includes(realB), false, `${label} must not list canonical rootB`);
+    // readonly: 3 tools; cwd=A, LAVATORY_WORKSPACE=A, --workspace=B pins B.
+    const ro = await connectMcp(['--mode', 'readonly', '--workspace', rootB], { cwd: rootA, env: { LAVATORY_WORKSPACE: rootA } });
+    try {
+      const listed = await ro.client.listTools();
+      assert.deepEqual(listed.tools.map((t) => t.name).sort(), ['lav_map', 'lav_read', 'lav_search']);
+      assertStrictWorkspaceSchemas(listed.tools);
+      const map = await ro.client.callTool({ name: 'lav_map', arguments: {} });
+      assert.notEqual(map.isError, true); const mapText = getToolText(map);
+      assert.match(mapText, /Beta summary sentinel/); assert.doesNotMatch(mapText, /Alpha summary sentinel/);
+      const read = await ro.client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true, workspace: rootB } });
+      assert.notEqual(read.isError, true); const readText = getToolText(read);
+      assert.match(readText, /BETA_UNIQUE_SENTINEL/); assert.doesNotMatch(readText, /ALPHA_UNIQUE_SENTINEL/);
+      const search = await ro.client.callTool({ name: 'lav_search', arguments: { query: 'BETA_UNIQUE_SENTINEL', workspace: realB } });
+      assert.notEqual(search.isError, true); const searchText = getToolText(search);
+      assert.match(searchText, /shared-card/); assert.doesNotMatch(searchText, /ALPHA_UNIQUE_SENTINEL/);
+      const menu = await ro.client.callTool({ name: 'lav_read', arguments: { public_menu: true } });
+      assert.equal(getToolText(menu), '# Beta Menu\n');
+      const typoRead = await ro.client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], workSpace: rootA } });
+      assert.equal(typoRead.isError, true);
+      assert.doesNotMatch(getToolText(typoRead), /ALPHA_UNIQUE_SENTINEL|BETA_UNIQUE_SENTINEL/);
+
+      const badTargets = [rootA, subdir, '.', './nested-child', path.relative(rootA, rootB) || '.', '', '   '];
+      for (const workspace of badTargets) {
+        const tag = JSON.stringify(workspace);
+        assertMismatch(await ro.client.callTool({ name: 'lav_map', arguments: { workspace } }), `ro lav_map ${tag}`);
+        assertMismatch(await ro.client.callTool({ name: 'lav_search', arguments: { query: 'shared', workspace } }), `ro lav_search ${tag}`);
+        assertMismatch(await ro.client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], workspace } }), `ro lav_read ${tag}`);
+        assertMismatch(await ro.client.callTool({ name: 'lav_read', arguments: { public_menu: true, workspace } }), `ro menu ${tag}`);
+      }
+    } finally {
+      await ro.client.close();
     }
 
-    const { client } = await connectMcp(['--mode', 'full', '--workspace', rootA], {
-      cwd: rootA,
-      env: { LAVATORY_WORKSPACES: JSON.stringify([rootB]) },
-    });
+    // full: all 5 tools and public_menu succeed on pinned B; mismatches rejected on every tool.
+    const full = await connectMcp(['--mode', 'full', '--workspace', rootB], { cwd: rootA });
     try {
-      for (const badWorkspace of rejectedTargets) {
-        assertNotAllowed(
-          await client.callTool({ name: 'lav_map', arguments: { workspace: badWorkspace } }),
-          `lav_map(${JSON.stringify(badWorkspace)})`,
-        );
-        assertNotAllowed(
-          await client.callTool({ name: 'lav_search', arguments: { query: 'shared', workspace: badWorkspace } }),
-          `lav_search(${JSON.stringify(badWorkspace)})`,
-        );
-        assertNotAllowed(
-          await client.callTool({
-            name: 'lav_read',
-            arguments: { keys: ['shared-card'], workspace: badWorkspace },
-          }),
-          `lav_read(${JSON.stringify(badWorkspace)})`,
-        );
-        assertNotAllowed(
-          await client.callTool({
-            name: 'lav_read',
-            arguments: { public_menu: true, workspace: badWorkspace },
-          }),
-          `lav_read(public_menu, ${JSON.stringify(badWorkspace)})`,
-        );
+      const listed = await full.client.listTools();
+      assert.deepEqual(listed.tools.map((t) => t.name).sort(), ['lav_focus', 'lav_map', 'lav_read', 'lav_search', 'lav_write']);
+      assertStrictWorkspaceSchemas(listed.tools);
+      const map = await full.client.callTool({ name: 'lav_map', arguments: { workspace: rootB } });
+      assert.notEqual(map.isError, true); assert.match(getToolText(map), /Beta summary sentinel/);
+      const search = await full.client.callTool({ name: 'lav_search', arguments: { query: 'BETA_UNIQUE_SENTINEL' } });
+      assert.notEqual(search.isError, true); assert.match(getToolText(search), /shared-card/);
+      const menu = await full.client.callTool({ name: 'lav_read', arguments: { public_menu: true, workspace: rootB } });
+      assert.equal(getToolText(menu), '# Beta Menu\n');
+
+      const badTargets = [rootA, subdir, '.', path.relative(rootA, rootB) || '.', '', '   '];
+      for (const workspace of badTargets) {
+        const tag = JSON.stringify(workspace);
+        assertMismatch(await full.client.callTool({ name: 'lav_map', arguments: { workspace } }), `full lav_map ${tag}`);
+        assertMismatch(await full.client.callTool({ name: 'lav_search', arguments: { query: 'shared', workspace } }), `full lav_search ${tag}`);
+        assertMismatch(await full.client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], workspace } }), `full lav_read ${tag}`);
+        assertMismatch(await full.client.callTool({ name: 'lav_read', arguments: { public_menu: true, workspace } }), `full menu ${tag}`);
+        assertMismatch(await full.client.callTool({ name: 'lav_focus', arguments: { summary: 'Blocked focus', workspace } }), `full lav_focus ${tag}`);
+        const writeArgs = { action: 'save', key: 'blocked-write', category: 'note', domain: 'core', title: 'Blocked', summary: 'No write', body: 'NO_WRITE', expected_version: 0, workspace };
+        assertMismatch(await full.client.callTool({ name: 'lav_write', arguments: writeArgs }), `full lav_write ${tag}`);
       }
 
-      // Also verify write tools reject unlisted/relative targets before touching disk
-      for (const badWorkspace of [unlistedRoot, unlistedEmpty, '.', '   ']) {
-        assertNotAllowed(
-          await client.callTool({
-            name: 'lav_write',
-            arguments: {
-              action: 'save',
-              key: 'blocked-write',
-              category: 'note',
-              domain: 'core',
-              title: 'Blocked',
-              summary: 'Should never commit',
-              body: 'Blocked write body',
-              expected_version: 0,
-              workspace: badWorkspace,
-            },
-          }),
-          `lav_write(${JSON.stringify(badWorkspace)})`,
-        );
-        assertNotAllowed(
-          await client.callTool({
-            name: 'lav_focus',
-            arguments: { summary: 'Blocked focus', workspace: badWorkspace },
-          }),
-          `lav_focus(${JSON.stringify(badWorkspace)})`,
-        );
-      }
+      const typo = await full.client.callTool({ name: 'lav_write', arguments: { workSpace: rootB, action: 'save', key: 'typo-write', category: 'note', domain: 'core', title: 'Typo', summary: 'No write', body: 'NO_WRITE', expected_version: 0 } });
+      assert.equal(typo.isError, true);
+      assert.match(getToolText(typo), /workSpace|unrecognized|invalid/i);
 
-      assert.equal(fs.existsSync(path.join(unlistedEmpty, '.lavatory')), false);
+      const save = await full.client.callTool({ name: 'lav_write', arguments: { action: 'save', key: 'only-in-b', category: 'decision', domain: 'core', title: 'Only In B', summary: 'Only B', body: 'ONLY_IN_B_SENTINEL', expected_version: 0, workspace: rootB } });
+      assert.equal(getToolText(save), 'OK save only-in-b v1');
+      const patch = await full.client.callTool({ name: 'lav_write', arguments: { action: 'patch', key: 'shared-card', old_text: 'BETA_UNIQUE_SENTINEL body.', new_text: 'BETA_UPDATED_SENTINEL body.', expected_version: 1, workspace: realB } });
+      assert.equal(getToolText(patch), 'OK patch shared-card v2');
+      const focus = await full.client.callTool({ name: 'lav_focus', arguments: { summary: 'Focus B only' } });
+      assert.equal(getToolText(focus), 'OK focus v1: Focus B only');
+
+      const readB = await full.client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card', 'only-in-b', 'current'], full: true } });
+      assert.notEqual(readB.isError, true); const textB = getToolText(readB);
+      assert.match(textB, /BETA_UPDATED_SENTINEL/); assert.match(textB, /ONLY_IN_B_SENTINEL/); assert.match(textB, /Focus B only/);
+      const blocked = await full.client.callTool({ name: 'lav_read', arguments: { keys: ['blocked-write', 'typo-write'] } });
+      assert.equal(blocked.isError, true); assert.match(getToolText(blocked), /^ERROR NOT_FOUND:/);
+    } finally {
+      await full.client.close();
+    }
+
+    // Separate pinned MCP for A proves A is unchanged by B writes or blocked calls.
+    const pinnedA = await connectMcp(['--mode', 'full', '--workspace', rootA], { cwd: rootB });
+    try {
+      const readA = await pinnedA.client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true } });
+      assert.notEqual(readA.isError, true); const readAText = getToolText(readA);
+      assert.match(readAText, /ALPHA_UNIQUE_SENTINEL/); assert.doesNotMatch(readAText, /BETA_UPDATED_SENTINEL|ONLY_IN_B_SENTINEL/);
+      for (const key of ['only-in-b', 'current', 'blocked-write', 'typo-write']) {
+        const miss = await pinnedA.client.callTool({ name: 'lav_read', arguments: { keys: [key] } });
+        assert.equal(miss.isError, true); assert.match(getToolText(miss), /^ERROR NOT_FOUND:/);
+      }
+    } finally {
+      await pinnedA.client.close();
+    }
+  } finally {
+    for (const dir of [rootA, rootB]) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('RC5 startup rejects retired LAVATORY_WORKSPACES and missing roots while existing uninitialized root stays NOT_INITIALIZED', async () => {
+  const rootA = makeTempDir('lav-v05-start-a-');
+  const rootB = makeTempDir('lav-v05-start-b-');
+  const uninit = makeTempDir('lav-v05-uninit-');
+  const scratch = makeTempDir('lav-v05-missing-');
+  const missing = path.join(scratch, 'absent-root');
+  try {
+    initRoot(rootA, 'start-a', 'Alpha');
+    initRoot(rootB, 'start-b', 'Beta');
+    const retired = runLauncher(['--mode', 'readonly', '--workspace', rootA], { env: { LAVATORY_WORKSPACES: JSON.stringify([rootB]) }, timeout: 5000 });
+    assert.equal(retired.error, undefined);
+    assert.equal(retired.status, 1, retired.stdout);
+    assert.match(retired.stderr, /LAVATORY_WORKSPACES/);
+    assert.match(retired.stderr, /migrat|--workspace|single|one\b.*\bproject|separate|remove|retire/i);
+
+    for (const [extraArgs, extraEnv] of [
+      [['--workspace', missing], {}],
+      [[], { LAVATORY_WORKSPACE: missing }],
+    ]) {
+      const res = runLauncher(['--mode', 'readonly', ...extraArgs], { cwd: rootA, env: extraEnv, timeout: 5000 });
+      assert.equal(res.error, undefined, 'missing startup root should fail fast');
+      assert.equal(res.status, 1, res.stdout);
+      assert.match(res.stderr, /does not exist|not exist|not found|missing|not a directory|ENOENT/i);
+      assert.match(res.stderr, /workspace|directory|path/i);
+    }
+    assert.equal(fs.existsSync(missing), false);
+
+    const { client } = await connectMcp(['--mode', 'readonly', '--workspace', uninit]);
+    try {
+      const mapRes = await client.callTool({ name: 'lav_map', arguments: {} });
+      assert.equal(mapRes.isError, true); assert.match(getToolText(mapRes), /^ERROR NOT_INITIALIZED:/);
+      assert.equal(fs.existsSync(path.join(uninit, '.lavatory')), false);
     } finally {
       await client.close();
     }
   } finally {
-    fs.rmSync(rootA, { recursive: true, force: true });
-    fs.rmSync(rootB, { recursive: true, force: true });
-    fs.rmSync(unlistedRoot, { recursive: true, force: true });
-    fs.rmSync(unlistedEmpty, { recursive: true, force: true });
+    for (const dir of [rootA, rootB, uninit, scratch]) fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('MCP multi-root full mode requires explicit workspace on writes and explicit B only changes B', async () => {
-  const rootA = makeTempDir('lav-v04-write-a-');
-  const rootB = makeTempDir('lav-v04-write-b-');
+test('RC5 symlink boot alias accepts canonical B and rejects retargeted alias on later calls', async () => {
+  const rootA = makeTempDir('lav-v05-link-a-');
+  const rootB = makeTempDir('lav-v05-link-b-');
+  const linkParent = makeTempDir('lav-v05-link-parent-');
+  const link = path.join(linkParent, 'project-link');
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
   try {
-    initRoutedWorkspace(rootA, {
-      projectId: 'write-a',
-      cardTitle: 'Shared A',
-      cardSummary: 'Original A summary',
-      cardBody: 'ALPHA_ORIGINAL_BODY',
-    });
-    initRoutedWorkspace(rootB, {
-      projectId: 'write-b',
-      cardTitle: 'Shared B',
-      cardSummary: 'Original B summary',
-      cardBody: 'BETA_ORIGINAL_BODY',
-    });
-
-    const { client } = await connectMcp(['--mode', 'full', '--workspace', rootA], {
-      cwd: rootA,
-      env: { LAVATORY_WORKSPACES: JSON.stringify([rootB]) },
-    });
+    initRoot(rootA, 'link-a', 'Alpha');
+    initRoot(rootB, 'link-b', 'Beta');
+    fs.symlinkSync(rootB, link, linkType);
+    const { client } = await connectMcp(['--mode', 'readonly', '--workspace', link]);
     try {
-      const listed = await client.listTools();
-      assert.deepEqual(
-        listed.tools.map((t) => t.name).sort(),
-        ['lav_focus', 'lav_map', 'lav_read', 'lav_search', 'lav_write'],
-      );
-      assertOptionalWorkspaceSchema(listed.tools);
+      const readAlias = await client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true, workspace: link } });
+      assert.notEqual(readAlias.isError, true); assert.match(getToolText(readAlias), /BETA_UNIQUE_SENTINEL/);
+      const readCanonical = await client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true, workspace: fs.realpathSync(rootB) } });
+      assert.notEqual(readCanonical.isError, true); assert.match(getToolText(readCanonical), /BETA_UNIQUE_SENTINEL/);
+      const readOmitted = await client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true } });
+      assert.notEqual(readOmitted.isError, true); assert.match(getToolText(readOmitted), /BETA_UNIQUE_SENTINEL/);
 
-      // Missing write target in multi-root mode -> ERROR WORKSPACE_REQUIRED
-      const missingSave = await client.callTool({
-        name: 'lav_write',
-        arguments: {
-          action: 'save',
-          key: 'untargeted-card',
-          category: 'note',
-          domain: 'core',
-          title: 'Untargeted',
-          summary: 'Must fail',
-          body: 'Should not write',
-          expected_version: 0,
-        },
-      });
-      assert.equal(missingSave.isError, true);
-      assert.match(getToolText(missingSave), /^ERROR WORKSPACE_REQUIRED:/);
-
-      const missingPatch = await client.callTool({
-        name: 'lav_write',
-        arguments: {
-          action: 'patch',
-          key: 'shared-card',
-          old_text: 'ALPHA_ORIGINAL_BODY',
-          new_text: 'MUTATED',
-          expected_version: 1,
-        },
-      });
-      assert.equal(missingPatch.isError, true);
-      assert.match(getToolText(missingPatch), /^ERROR WORKSPACE_REQUIRED:/);
-
-      const missingFocus = await client.callTool({
-        name: 'lav_focus',
-        arguments: { summary: 'Untargeted focus' },
-      });
-      assert.equal(missingFocus.isError, true);
-      assert.match(getToolText(missingFocus), /^ERROR WORKSPACE_REQUIRED:/);
-
-      // Explicit B writes only change B
-      const patchB = await client.callTool({
-        name: 'lav_write',
-        arguments: {
-          action: 'patch',
-          key: 'shared-card',
-          old_text: 'BETA_ORIGINAL_BODY',
-          new_text: 'BETA_UPDATED_BODY',
-          expected_version: 1,
-          workspace: rootB,
-        },
-      });
-      assert.notEqual(patchB.isError, true);
-      assert.equal(getToolText(patchB), 'OK patch shared-card v2');
-
-      const saveB = await client.callTool({
-        name: 'lav_write',
-        arguments: {
-          action: 'save',
-          key: 'only-in-b',
-          category: 'decision',
-          domain: 'core',
-          title: 'Only In B',
-          summary: 'Created only in root B',
-          body: 'ONLY_IN_B_SENTINEL',
-          expected_version: 0,
-          workspace: rootB,
-        },
-      });
-      assert.notEqual(saveB.isError, true);
-      assert.equal(getToolText(saveB), 'OK save only-in-b v1');
-
-      const focusB = await client.callTool({
-        name: 'lav_focus',
-        arguments: {
-          summary: 'Focus updated in B only',
-          workspace: rootB,
-        },
-      });
-      assert.notEqual(focusB.isError, true);
-      assert.equal(getToolText(focusB), 'OK focus v1: Focus updated in B only');
-
-      // Verify B reflects all writes
-      const readB = await client.callTool({
-        name: 'lav_read',
-        arguments: { keys: ['shared-card', 'only-in-b', 'current'], full: true, workspace: rootB },
-      });
-      assert.notEqual(readB.isError, true);
-      const readBText = getToolText(readB);
-      assert.match(readBText, /BETA_UPDATED_BODY/);
-      assert.match(readBText, /ONLY_IN_B_SENTINEL/);
-      assert.match(readBText, /Focus updated in B only/);
-
-      // Verify A is completely unchanged (both omitted default and explicit rootA)
-      const readADefault = await client.callTool({
-        name: 'lav_read',
-        arguments: { keys: ['shared-card'], full: true },
-      });
-      assert.notEqual(readADefault.isError, true);
-      const readADefaultText = getToolText(readADefault);
-      assert.match(readADefaultText, /ALPHA_ORIGINAL_BODY/);
-      assert.doesNotMatch(readADefaultText, /BETA_UPDATED_BODY/);
-
-      const readAMissingOnlyB = await client.callTool({
-        name: 'lav_read',
-        arguments: { keys: ['only-in-b'], workspace: rootA },
-      });
-      assert.equal(readAMissingOnlyB.isError, true);
-      assert.match(getToolText(readAMissingOnlyB), /^ERROR NOT_FOUND:/);
-
-      const readAMissingFocus = await client.callTool({
-        name: 'lav_read',
-        arguments: { keys: ['current'] },
-      });
-      assert.equal(readAMissingFocus.isError, true);
-      assert.match(getToolText(readAMissingFocus), /^ERROR NOT_FOUND:/);
+      fs.unlinkSync(link);
+      fs.symlinkSync(rootA, link, linkType);
+      assertMismatch(await client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true, workspace: link } }), 'retarget alias');
+      assertMismatch(await client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true } }), 'retarget omitted');
     } finally {
       await client.close();
     }
-
-    // Empty LAVATORY_WORKSPACES=[] preserves single-root write behavior (omitted workspace allowed)
-    const singleRootMcp = await connectMcp(['--mode', 'full', '--workspace', rootA], {
-      env: { LAVATORY_WORKSPACES: '[]' },
-    });
-    try {
-      const focusA = await singleRootMcp.client.callTool({
-        name: 'lav_focus',
-        arguments: { summary: 'Single-root focus on A' },
-      });
-      assert.notEqual(focusA.isError, true);
-      assert.equal(getToolText(focusA), 'OK focus v1: Single-root focus on A');
-    } finally {
-      await singleRootMcp.client.close();
-    }
   } finally {
-    fs.rmSync(rootA, { recursive: true, force: true });
-    fs.rmSync(rootB, { recursive: true, force: true });
-  }
-});
-
-test('MCP LAVATORY_WORKSPACES rejects invalid or missing extra roots on startup while allowing missing startup default', async () => {
-  const rootA = makeTempDir('lav-v04-env-a-');
-  const rootB = makeTempDir('lav-v04-env-b-');
-  const scratchDir = makeTempDir('lav-v04-env-scratch-');
-  const missingExtra = path.join(scratchDir, 'does-not-exist-extra');
-  const missingDefault = path.join(scratchDir, 'does-not-exist-default');
-  const regularFile = path.join(scratchDir, 'not-a-dir.txt');
-  fs.writeFileSync(regularFile, 'plain file', 'utf8');
-
-  try {
-    initRoutedWorkspace(rootA, {
-      projectId: 'env-a',
-      cardTitle: 'Env A Card',
-      cardSummary: 'Env A summary',
-      cardBody: 'ENV_A_SENTINEL',
-    });
-    initRoutedWorkspace(rootB, {
-      projectId: 'env-b',
-      cardTitle: 'Env B Card',
-      cardSummary: 'Env B summary',
-      cardBody: 'ENV_B_SENTINEL',
-    });
-
-    const invalidEnvValues = [
-      '{not-json',
-      '{"path":"' + rootB.replace(/\\/g, '\\\\') + '"}',
-      JSON.stringify(rootB),
-      JSON.stringify([123]),
-      JSON.stringify(['']),
-      JSON.stringify(['   ']),
-      JSON.stringify(['./relative-root']),
-      JSON.stringify([missingExtra]),
-      JSON.stringify([regularFile]),
-    ];
-
-    for (const rawValue of invalidEnvValues) {
-      const res = runLauncher(['--mode', 'readonly', '--workspace', rootA], {
-        env: { LAVATORY_WORKSPACES: rawValue },
-        timeout: 5000,
-      });
-      assert.equal(res.error, undefined, `invalid LAVATORY_WORKSPACES=${rawValue} should fail fast`);
-      assert.equal(res.status, 1, `invalid LAVATORY_WORKSPACES=${rawValue} should exit 1`);
-      assert.ok(res.stderr.trim().length > 0, `invalid LAVATORY_WORKSPACES=${rawValue} should write stderr`);
-    }
-
-    // Missing startup default is still allowed on startup; valid extra rootB remains reachable
-    const missingDefaultMcp = await connectMcp(['--mode', 'readonly', '--workspace', missingDefault], {
-      env: { LAVATORY_WORKSPACES: JSON.stringify([rootB]) },
-    });
     try {
-      const defaultMap = await missingDefaultMcp.client.callTool({ name: 'lav_map', arguments: {} });
-      assert.equal(defaultMap.isError, true);
-      assert.match(getToolText(defaultMap), /^ERROR NOT_INITIALIZED:/);
-      assert.equal(fs.existsSync(path.join(missingDefault, '.lavatory')), false);
-
-      const extraMap = await missingDefaultMcp.client.callTool({
-        name: 'lav_map',
-        arguments: { workspace: rootB },
-      });
-      assert.notEqual(extraMap.isError, true);
-      const extraMapText = getToolText(extraMap);
-      assert.match(extraMapText, /- shared-card \(decision\): Env B summary/);
-      assert.doesNotMatch(extraMapText, /Env A summary/);
-    } finally {
-      await missingDefaultMcp.client.close();
-    }
-
-    // Startup default precedence (--workspace > LAVATORY_WORKSPACE > cwd) preserved with LAVATORY_WORKSPACES
-    const precedenceMcp = await connectMcp(['--mode', 'readonly', '--workspace', rootA], {
-      cwd: scratchDir,
-      env: {
-        LAVATORY_WORKSPACE: rootB,
-        LAVATORY_WORKSPACES: JSON.stringify([rootB]),
-      },
-    });
-    try {
-      const mapRes = await precedenceMcp.client.callTool({ name: 'lav_map', arguments: {} });
-      assert.notEqual(mapRes.isError, true);
-      const mapText = getToolText(mapRes);
-      assert.match(mapText, /- shared-card \(decision\): Env A summary/);
-      assert.doesNotMatch(mapText, /Env B summary/);
-    } finally {
-      await precedenceMcp.client.close();
-    }
-  } finally {
-    fs.rmSync(rootA, { recursive: true, force: true });
-    fs.rmSync(rootB, { recursive: true, force: true });
-    fs.rmSync(scratchDir, { recursive: true, force: true });
+      fs.unlinkSync(link);
+    } catch {}
+    for (const dir of [rootA, rootB, linkParent]) fs.rmSync(dir, { recursive: true, force: true });
   }
 });

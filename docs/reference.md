@@ -19,6 +19,8 @@
 | `inspect` | `lavatory inspect [--json]` | 查看库体积、Schema、状态/类别/域统计与 `inbox` 列表 |
 | `doctor` | `lavatory doctor [--json]` | 只读、脱敏的环境/项目诊断；`--json` 固定字段见第 3 节 |
 
+> **编排器消费稳定 CLI**：外部编排器可直接消费稳定 CLI `lavatory map --workspace <ABS> --json` 与 `lavatory read --workspace <ABS> <keys...> --full --json`（每次最多 5 个 key）。`read` 按 key 可能返回尚保留的非 active 卡片，并非仅返回活跃卡片；消费端负责筛选 `active`，并核对项目身份、状态与版本。CLI 不恢复被覆写的正文，跨多次调用无原子快照；编排器维护各自独立的工作状态。CLI JSON 契约与核心行为不变。
+
 ### 维护相位（`lavatory help write`）
 
 | 命令 | 语法 | 说明 |
@@ -105,20 +107,21 @@
 
 **默认只读与 `full` 迁移**：无参数裸启动 MCP 原先默认 `full`，现在默认 `readonly`。依赖旧隐式写行为的配置请迁移为显式 `--mode full` 或环境变量 `LAVATORY_MODE=full`；两者同时存在时显式 `--mode` 优先，`LAVATORY_MODE` **不会覆盖**显式 `--mode readonly`。
 
-**无状态项目路由（`workspace` 与 `LAVATORY_WORKSPACES`）**：
-- 所有 5 个工具（含 `lav_read` 读取公开 `.restaurant/MENU.md` 菜单）均支持可选字符串参数 `workspace`（绝对项目根路径），保留原有 `readonly`/`full` 模式与输出结构；**无粘性切换、无任意文件系统访问**。
-- 省略 `workspace` 时使用启动默认根（`--workspace` > `LAVATORY_WORKSPACE` > 启动 `cwd`）；**多根模式**（配置了非空 `LAVATORY_WORKSPACES`）下，`--mode full` 的写工具 `lav_write`/`lav_focus` **必须**显式传入 `workspace`，否则返回 `ERROR WORKSPACE_REQUIRED`。
-- 显式 `workspace` 仅可命中启动默认根，或可选环境变量 `LAVATORY_WORKSPACES`（JSON 数组字符串，元素为已存在的绝对目录）中的额外可信根。启动时一次性对规范化 `realpath`（Windows 忽略大小写）做快照，**仅精确匹配、不做父/子目录搜索**；启动时拒绝缺失或非法的额外根，允许启动默认根缺失以保留既有行为。
-- 显式传入非法、相对、空白或未列入允许集合的 `workspace` 时，在访问前返回 `ERROR WORKSPACE_NOT_ALLOWED`，**不回退默认根，也不列出允许路径**。
-- **仅修改已配置根集合时才需重启 MCP，无需切换线程**；调用前应先检查工具 schema 确认存在 `workspace`，**旧版服务端会静默忽略未知字段**。任务根不同时，仍优先读目标绝对 `HANDOFF.md` 或用可信 CLI `lavatory map --workspace <ABS>`，绝不在错误 `cwd` 上执行 `init`。Windows JSON 配置样例（含 `env` 字符串 JSON）见 [宿主接入](hosts.md)。
+**单项目固定根与 `workspace` 断言（0.4.0 RC5）**：
+- 每个 MCP 实例启动时仅固定**单个已存在目录**（优先级：`--workspace` > `LAVATORY_WORKSPACE` > 启动 `cwd`），保留原有 3/5 工具数量、工具名、`readonly`/`full` 模式与输出结构，不改动 CLI JSON 或核心。
+- 启动目录不存在时在启动阶段明确报错失败；启动目录存在但未初始化时允许启动，工具调用返回 `NOT_INITIALIZED`。
+- 已废弃的 `LAVATORY_WORKSPACES` 若为非空，启动时直接拒绝并给出迁移提示，**绝不用于多根路由**。
+- 所有 5 个工具（含 `lav_read` 读取公开 `.restaurant/MENU.md` 菜单）均支持可选字符串参数 `workspace`，**仅作精确绝对路径断言**（匹配启动路径或规范 `realpath`，且每次调用重新核验根别名）：省略时使用已固定根；不匹配（含相对路径、空白）在访问前返回 `ERROR WORKSPACE_MISMATCH`，**绝不回退或初始化错误根目录**。
+- 严格 schema 拒绝未知参数键（含 `workSpace` 等大小写误写）。调用前应检查工具 schema——**旧版 MCP 服务可能会静默忽略未知参数**。
+- 任务根目录与宿主不同时，整次操作请使用可信 `lavatory` CLI 显式传 `--workspace <ABS>`（或直接读 `<ABS>/.lavatory/HANDOFF.md`），或为目标项目单独启动固定根 MCP 实例。单项目配置样例见 [宿主接入](hosts.md)。
 
 | 工具 | `--mode readonly`（默认 3 个） | `--mode full`（显式 5 个） | 职责 |
 | :--- | :---: | :---: | :--- |
-| `lav_map` | ✓ | ✓ | 对应 `map`，紧凑地图与域概览（支持可选 `workspace`） |
-| `lav_search` | ✓ | ✓ | 对应 `search`，FTS5/CJK 命中片段（支持可选 `workspace`） |
-| `lav_read` | ✓ | ✓ | 对应 `read`，支持批量 `1..5` key、过滤、`full` 与公开菜单（均支持可选 `workspace`） |
-| `lav_write` | — | ✓ | 对应 `save`/`patch`/`archive` 门禁写入（支持可选 `workspace`；多根模式必填） |
-| `lav_focus` | — | ✓ | 对应 `focus`，更新交接焦点并刷新 `HANDOFF.md`（支持可选 `workspace`；多根模式必填） |
+| `lav_map` | ✓ | ✓ | 对应 `map`，紧凑地图与域概览（支持可选 `workspace` 断言） |
+| `lav_search` | ✓ | ✓ | 对应 `search`，FTS5/CJK 命中片段（支持可选 `workspace` 断言） |
+| `lav_read` | ✓ | ✓ | 对应 `read`，支持批量 `1..5` key、过滤、`full` 与公开菜单（均支持可选 `workspace` 断言） |
+| `lav_write` | — | ✓ | 对应 `save`/`patch`/`archive` 门禁写入（支持可选 `workspace` 断言） |
+| `lav_focus` | — | ✓ | 对应 `focus`，更新交接焦点并刷新 `HANDOFF.md`（支持可选 `workspace` 断言） |
 
 ## 6. 退出码与错误码
 
@@ -138,8 +141,7 @@
 | `GIT_PRIVACY_UNSAFE` | `init` 发现 Git 已跟踪 `.lavatory/` 私有文件、存在明确否定忽略规则或写入忽略规则失败；不创建私有文件、不修改旧库 |
 | `ENGINE_DOWNGRADE_BLOCKED` | `init` 发现项目内已下沉引擎版本高于当前 CLI 版本，拒绝静默降级；不覆写现有引擎、薄垫片或旧库 |
 | `SQLITE_FTS5_UNAVAILABLE` | 内置 `node:sqlite` 成功加载但不含 FTS5（如 Node `22.13.0` 官方 Windows 构建）；`init` 在落盘前拒绝，不创建私有文件、不修改旧库；需升级到 Node.js >= 24.15.0 后重试。若整个内置模块被禁用，进程会在静态导入阶段报 `ERR_UNKNOWN_BUILTIN_MODULE`，未进入 CLI，无 JSON 保证，不落盘 |
-| `WORKSPACE_NOT_ALLOWED` | MCP 显式传入的 `workspace` 非法、相对、空白或未命中启动快照的允许集合；访问前返回 `ERROR WORKSPACE_NOT_ALLOWED`，不回退默认根，也不列出允许路径 |
-| `WORKSPACE_REQUIRED` | MCP 配置了非空 `LAVATORY_WORKSPACES`（多根模式）且处于 `--mode full` 时，`lav_write` 或 `lav_focus` 未显式传入 `workspace`；返回 `ERROR WORKSPACE_REQUIRED` |
+| `WORKSPACE_MISMATCH` | MCP 显式传入的 `workspace` 与启动固定根（启动路径或规范 `realpath`，每次调用重新核验根别名）不匹配，或为相对路径、空白；访问前返回 `ERROR WORKSPACE_MISMATCH`，绝不回退或初始化错误根 |
 | `UNKNOWN_COMMAND` / `ENGINE_ERROR` | 未知子命令或未捕获运行时异常 |
 
 投影刷新失败不是错误码：写入已提交时返回 `ok:true, committed:true, projection_warning:"HANDOFF_REFRESH_FAILED"`，按第 4 节重建。
