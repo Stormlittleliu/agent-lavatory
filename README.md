@@ -3,9 +3,9 @@
 **简体中文** | [English](README.en.md)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/handoff-zh-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/handoff-zh-light.svg">
-  <img alt="Agent Lavatory" src="docs/assets/handoff-zh-dark.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Stormlittleliu/agent-lavatory/main/docs/assets/handoff-zh-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Stormlittleliu/agent-lavatory/main/docs/assets/handoff-zh-light.svg">
+  <img alt="Agent Lavatory" src="https://raw.githubusercontent.com/Stormlittleliu/agent-lavatory/main/docs/assets/handoff-zh-dark.svg" width="100%">
 </picture>
 
 # 你的 Agent 又在项目仓库里到处拉 shit.md 了？
@@ -16,7 +16,7 @@
 
 </div>
 
-![跨会话交接终端演示](docs/assets/demo-terminal.svg)
+![跨会话交接终端演示](https://raw.githubusercontent.com/Stormlittleliu/agent-lavatory/main/docs/assets/demo-terminal.svg)
 
 <p align="center"><a href="docs/demo.md"><b>查看真实跨会话交接案例与盲测复现 →</b></a></p>
 
@@ -27,14 +27,14 @@
 ```text
 请按 https://github.com/Stormlittleliu/agent-lavatory 为当前项目接入 Agent Lavatory。
 先确认根目录；如已有 .lavatory/，停写并库外备份，按 docs/hosts.md 升级。
-新项目安装 agent-lavatory@0.4.0，初始化后运行 lavatory doctor --json 检查 Git 忽略。
+新项目安装 agent-lavatory@0.4.1，初始化后运行 lavatory doctor --json 检查 Git 忽略。
 接手先读 .lavatory/HANDOFF.md，重要决定用 CLI 记录，别在根目录堆临时文档。
 ```
 
 **方式二：自己试一次**（需 Node.js >= 24.15.0，内置 SQLite FTS5）
 
 ```sh
-npm install -g agent-lavatory@0.4.0
+npm install -g agent-lavatory@0.4.1
 lavatory init && lavatory doctor --json
 lavatory save --key test-db-migration --category decision --title "测试库重建走迁移" --summary "启动重建会丢手改表，修在 migrations/" --body "重启后确认列还在。"
 lavatory read test-db-migration

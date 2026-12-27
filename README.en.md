@@ -3,9 +3,9 @@
 [简体中文](README.md) | **English**
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/handoff-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/handoff-light.svg">
-  <img alt="Agent Lavatory" src="docs/assets/handoff-dark.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Stormlittleliu/agent-lavatory/main/docs/assets/handoff-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Stormlittleliu/agent-lavatory/main/docs/assets/handoff-light.svg">
+  <img alt="Agent Lavatory" src="https://raw.githubusercontent.com/Stormlittleliu/agent-lavatory/main/docs/assets/handoff-dark.svg" width="100%">
 </picture>
 
 # Stop letting your agent dump shit.md all over your repo.
@@ -16,7 +16,7 @@
 
 </div>
 
-![Cross-session handoff terminal demo](docs/assets/demo-terminal.svg)
+![Cross-session handoff terminal demo](https://raw.githubusercontent.com/Stormlittleliu/agent-lavatory/main/docs/assets/demo-terminal.svg)
 
 <p align="center"><a href="docs/demo.md"><b>See a real cross-session handoff case &amp; blind test →</b></a></p>
 
@@ -27,14 +27,14 @@
 ```text
 Set up Agent Lavatory for this project from https://github.com/Stormlittleliu/agent-lavatory.
 Confirm the project root first. If .lavatory/ exists, stop writers, back it up outside the repo, and upgrade via docs/hosts.md.
-Otherwise install agent-lavatory@0.4.0, initialize it, and run lavatory doctor --json to verify Git ignore.
+Otherwise install agent-lavatory@0.4.1, initialize it, and run lavatory doctor --json to verify Git ignore.
 Read .lavatory/HANDOFF.md first, save durable decisions via CLI, and keep the repo root clean.
 ```
 
 **Option 2: Try it in 30 seconds** (Node.js >= 24.15.0 with built-in SQLite FTS5)
 
 ```sh
-npm install -g agent-lavatory@0.4.0
+npm install -g agent-lavatory@0.4.1
 lavatory init && lavatory doctor --json
 lavatory save --key test-db-migration --category decision --title "Test DB fixes go in migrations" --summary "Startup rebuild wipes edits; fix in migrations/" --body "Restart and verify the column remains."
 lavatory read test-db-migration

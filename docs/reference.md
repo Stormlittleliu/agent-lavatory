@@ -1,7 +1,7 @@
 # 参考手册（CLI / MCP / 错误码 / 目录布局）
 
-> 适用版本：**`0.4.0`**；固定版本安装使用 `npm install -g agent-lavatory@0.4.0`（离线可用本地 tgz）。请以本地已安装的离线 CLI（`lavatory`）或项目内薄垫片使用。Schema **`v3` 不变**（`SCHEMA_VERSION=3`），引擎常量 `ENGINE_VERSION='0.4.0'`，要求 **Node.js >= 24.15.0** 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。
-> 实际 CLI 命令是 `lavatory`（不是 `lav`）；项目内薄垫片是 `node .lavatory/tools/lav.mjs`。两者均支持 `--workspace <dir>` 与 `--json`；`lavatory --version` 显示包版本，薄垫片 `--version` 输出包含引擎版本 `0.4.0`。已安装的 CLI 与薄垫片均在本地离线运行，不调用额外模型，也不提供自动会话历史采集或自动上下文/提示注入；首次离线安装本地包仍依赖本机 npm 缓存已有依赖。安装、只读/写入切换、卸载、备份恢复与脱敏反馈见 [宿主接入](hosts.md)。
+> 适用版本：**`0.4.1`**；固定版本安装使用 `npm install -g agent-lavatory@0.4.1`（离线可用本地 tgz）。请以本地已安装的离线 CLI（`lavatory`）或项目内薄垫片使用。Schema **`v3` 不变**（`SCHEMA_VERSION=3`），引擎常量 `ENGINE_VERSION='0.4.1'`，要求 **Node.js >= 24.15.0** 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。
+> 实际 CLI 命令是 `lavatory`（不是 `lav`）；项目内薄垫片是 `node .lavatory/tools/lav.mjs`。两者均支持 `--workspace <dir>` 与 `--json`；`lavatory --version` 显示包版本，薄垫片 `--version` 输出包含引擎版本 `0.4.1`。已安装的 CLI 与薄垫片均在本地离线运行，不调用额外模型，也不提供自动会话历史采集或自动上下文/提示注入；首次离线安装本地包仍依赖本机 npm 缓存已有依赖。安装、只读/写入切换、卸载、备份恢复与脱敏反馈见 [宿主接入](hosts.md)。
 
 ## 1. CLI 命令参考
 
@@ -55,7 +55,7 @@
   - `apply` 的 `focus` 对象支持可选 `expectedVersion` 或 `expected_version`；CLI 支持可选 `lavatory focus --expected-version <n>`。提供版本时若与当前焦点版本不匹配，返回 `VERSION_CONFLICT`（附 `current_version`），不覆写；省略版本时沿用旧行为：**最后写入者胜**（无版本校验，并发下可能互相覆盖）。
 - `HANDOFF.md` 自适应：**Inline**（`<= 12` 张活跃非 focus 卡、正文 `<= 4200` 字符、最终 `<= 120` 行且 `<= 6400` 字符）内联完整正文并给出停止信号 `Complete snapshot: all N active card(s) are inlined below — no extra lav read needed.`，同时移除 `.lavatory/views/`；**Index**（`<= 18` 张且超 Inline 预算）内联兄弟卡片 key 与摘要；**Folded**（`> 18` 张）折叠为域计数与最多 5 条关键决策。Index/Folded 严格 `<= 50` 行，`## Watchouts`（`note:negative`，最多 5 条）紧随 `## Focus`，并确定性生成 `.lavatory/views/<domain>.md`（`global` + 该域，watchouts 优先）。卡片标题的 `[vN]` 仅表示版本，不代表新鲜度或已验证。
 - `MENU.md` 上限 `60` 行；`prep` 输出上限 `2200` 字符；`audit` 默认 `stale_days=14`、`max_files=500`、`max_file_bytes=256KB`。
-- 薄垫片 `.lavatory/tools/lav.mjs` 只负责转发到 `.lavatory/.internal/lav-engine.mjs`（完整零依赖引擎）；**不要直接读取 `.lavatory/.internal/`**。核心能力缺失时平滑降级，但非无损（例如无 shell 且超出内联阈值时读不到 SQLite 正文）。薄垫片 `node .lavatory/tools/lav.mjs --version` 输出包含引擎版本 `0.4.0`。
+- 薄垫片 `.lavatory/tools/lav.mjs` 只负责转发到 `.lavatory/.internal/lav-engine.mjs`（完整零依赖引擎）；**不要直接读取 `.lavatory/.internal/`**。核心能力缺失时平滑降级，但非无损（例如无 shell 且超出内联阈值时读不到 SQLite 正文）。薄垫片 `node .lavatory/tools/lav.mjs --version` 输出包含引擎版本 `0.4.1`。
 
 ## 3. 诊断与 `doctor --json` 契约
 
@@ -64,9 +64,9 @@
 ```json
 {
   "ok": true,
-  "version": "0.4.0",
-  "engine_version": "0.4.0",
-  "project_engine_version": "0.4.0",
+  "version": "0.4.1",
+  "engine_version": "0.4.1",
+  "project_engine_version": "0.4.1",
   "schema_version": 3,
   "node_version": "v24.15.0",
   "initialized": true,
@@ -78,8 +78,8 @@
 | 字段 | 类型 / 取值 | 说明 |
 | :--- | :--- | :--- |
 | `ok` | `true` | 仅表示诊断成功执行；需结合其余字段核对，不是健康或版本匹配结论 |
-| `version` | `string` | CLI/包版本（`0.4.0`） |
-| `engine_version` | `string` | 当前引擎常量 `ENGINE_VERSION='0.4.0'` |
+| `version` | `string` | CLI/包版本（`0.4.1`） |
+| `engine_version` | `string` | 当前引擎常量 `ENGINE_VERSION='0.4.1'` |
 | `project_engine_version` | `string \| null` | 项目内已下沉引擎版本；未初始化或不可读时为 `null` |
 | `schema_version` | `number \| null` | 项目数据库 Schema 版本（当前为 `3`）；未初始化或不可读时为 `null` |
 | `node_version` | `string` | Node.js 运行时版本 |
@@ -107,7 +107,7 @@
 
 **默认只读与 `full` 迁移**：无参数裸启动 MCP 原先默认 `full`，现在默认 `readonly`。依赖旧隐式写行为的配置请迁移为显式 `--mode full` 或环境变量 `LAVATORY_MODE=full`；两者同时存在时显式 `--mode` 优先，`LAVATORY_MODE` **不会覆盖**显式 `--mode readonly`。
 
-**单项目固定根与 `workspace` 断言（0.4.0）**：
+**单项目固定根与 `workspace` 断言（0.4.1）**：
 - 每个 MCP 实例启动时仅固定**单个已存在目录**（优先级：`--workspace` > `LAVATORY_WORKSPACE` > 启动 `cwd`），保留原有 3/5 工具数量、工具名、`readonly`/`full` 模式与输出结构，不改动 CLI JSON 或核心。
 - 启动目录不存在时在启动阶段明确报错失败；启动目录存在但未初始化时允许启动，工具调用返回 `NOT_INITIALIZED`。
 - 已废弃的 `LAVATORY_WORKSPACES` 若为非空，启动时直接拒绝并给出迁移提示，**绝不用于多根路由**。

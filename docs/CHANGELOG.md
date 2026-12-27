@@ -5,6 +5,15 @@ All notable changes to `agent-lavatory` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-28
+
+> Storefront, documentation, and metadata sync release (no breaking runtime or schema changes; Schema `v3` unchanged).
+
+### Changed
+
+- **Bilingual README storefront refresh**: Added adaptive dark/light SVG hero banners in Chinese and English (`docs/assets/handoff-zh-{dark,light}.svg`, `docs/assets/handoff-{dark,light}.svg`), a lightweight animated terminal demo SVG (`docs/assets/demo-terminal.svg`), clearer active/experimental/vision modules with scoped local examples, and an open discussion invitation.
+- **npm & cross-host metadata sync**: Switched README image URLs to absolute GitHub raw links for clean rendering on npmjs.com, replaced internal jargon in `package.json` and plugin manifest descriptions with clear developer-facing copy, and added a quick `0.4.1` CLI note to `docs/dsh.md` while keeping the offline isolated-prefix DSH registration steps intact.
+
 ## [0.4.0]
 
 > `0.4.0` release notes. Install the pinned version with `npm install -g agent-lavatory@0.4.0`, or offline from a local tarball; once installed, the CLI (`lavatory`), thin shim (`node .lavatory/tools/lav.mjs`), and local MCP run offline with no extra model calls. Historical `[0.4.0-rc.1]` and earlier entries below are preserved as history.

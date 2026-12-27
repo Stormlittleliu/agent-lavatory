@@ -1,6 +1,6 @@
 # Contributing
 
-感谢参与 `agent-lavatory` 贡献。本文档面向 `0.4.0`；历史版本保留在 Git 历史与标签。
+感谢参与 `agent-lavatory` 贡献。本文档面向 `0.4.1`；历史版本保留在 Git 历史与标签。
 
 ## 环境要求
 

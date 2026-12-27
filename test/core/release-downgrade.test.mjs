@@ -25,8 +25,8 @@ function engineShimPath(workspace) {
   return path.join(workspace, '.lavatory', 'tools', 'lav.mjs');
 }
 
-test('ENGINE_VERSION is 0.4.0', () => {
-  assert.equal(ENGINE_VERSION, '0.4.0');
+test('ENGINE_VERSION is 0.4.1', () => {
+  assert.equal(ENGINE_VERSION, '0.4.1');
 });
 
 test('compareSemver handles numeric segments and prerelease precedence', () => {
@@ -55,7 +55,7 @@ test('compareSemver handles numeric segments and prerelease precedence', () => {
 });
 
 test('init rejects newer same-schema engine with ENGINE_DOWNGRADE_BLOCKED even with force and before any writes including .gitignore', () => {
-  for (const newerVersion of ['0.4.1', '0.4.1-rc.1', '0.10.0', '1.0.0-alpha.1']) {
+  for (const newerVersion of ['0.4.2', '0.4.2-rc.1', '0.10.0', '1.0.0-alpha.1']) {
     const dir = makeTempDir('lav-downgrade-');
     try {
       const seed = initWorkspace({ workspace: dir, projectId: 'demo' });
@@ -128,7 +128,7 @@ test('init allows upgrades from 0.3.1 and 0.4.0-rc.1 and preserves existing card
       const upgraded = initWorkspace({ workspace: dir });
       assert.equal(upgraded.ok, true, `upgrade from ${oldVersion} should succeed`);
       const updatedSource = readFileSync(internalEnginePath(dir), 'utf8');
-      assert.match(updatedSource, /export const ENGINE_VERSION = '0\.4\.0';/);
+      assert.match(updatedSource, /export const ENGINE_VERSION = '0\.4\.1';/);
 
       const readBack = readCards({ workspace: dir, keys: ['keep-me'] });
       assert.equal(readBack.ok, true);
@@ -245,7 +245,7 @@ test('init accepts standard v0.3.1 shim with LF or CRLF and preserves legacy ful
 
     const upgraded = initWorkspace({ workspace: dirCrlf });
     assert.equal(upgraded.ok, true);
-    assert.match(readFileSync(internalEnginePath(dirCrlf), 'utf8'), /export const ENGINE_VERSION = '0\.4\.0';/);
+    assert.match(readFileSync(internalEnginePath(dirCrlf), 'utf8'), /export const ENGINE_VERSION = '0\.4\.1';/);
   } finally {
     rmSync(dirCrlf, { recursive: true, force: true });
   }
@@ -259,7 +259,7 @@ test('init accepts standard v0.3.1 shim with LF or CRLF and preserves legacy ful
 
     const res = initWorkspace({ workspace: dirLegacyOk, projectId: 'legacy-ok' });
     assert.equal(res.ok, true);
-    assert.match(readFileSync(internalEnginePath(dirLegacyOk), 'utf8'), /export const ENGINE_VERSION = '0\.4\.0';/);
+    assert.match(readFileSync(internalEnginePath(dirLegacyOk), 'utf8'), /export const ENGINE_VERSION = '0\.4\.1';/);
   } finally {
     rmSync(dirLegacyOk, { recursive: true, force: true });
   }
@@ -268,7 +268,7 @@ test('init accepts standard v0.3.1 shim with LF or CRLF and preserves legacy ful
   try {
     mkdirSync(path.join(dirLegacyNewer, '.lavatory', 'tools'), { recursive: true });
     const gitignorePath = path.join(dirLegacyNewer, '.gitignore');
-    const newerLegacyEngine = `export const SCHEMA_VERSION = ${SCHEMA_VERSION};\nexport const ENGINE_VERSION = '0.4.1';\n`;
+    const newerLegacyEngine = `export const SCHEMA_VERSION = ${SCHEMA_VERSION};\nexport const ENGINE_VERSION = '0.4.2';\n`;
     writeFileSync(engineShimPath(dirLegacyNewer), newerLegacyEngine, 'utf8');
 
     const res = initWorkspace({ workspace: dirLegacyNewer, force: true });
