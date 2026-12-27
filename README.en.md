@@ -65,9 +65,9 @@ Longer term, we want to build a **semantic scheduling layer for Agent Harnesses*
 
 ## Open Discussion: Let's Figure This Out Together
 
-Context engineering—and figuring out how to actually get the most out of AI—is still wide open. We're experimenting, falsifying our own assumptions, and revising as we go.
+Honestly, our biggest competitor might just be **good documentation habits**—but then again, isn't the whole point of using a coding agent to stay fast and skip the chores?
 
-If you're also tired of stray temp docs, amnesiac handoffs, or long sessions going dull, drop by [GitHub Issues](https://github.com/Stormlittleliu/agent-lavatory/issues). Tell us how you manage context in real projects, share what you've tried for agent handoffs, or poke holes in our approach—even a quick rant or counterexample helps move the conversation forward.
+Context engineering—and getting the most out of AI—still has no settled playbook; we're experimenting and falsifying our own assumptions as we go. If stray temp docs, amnesiac handoffs, or dull long sessions bug you too, drop by [GitHub Issues](https://github.com/Stormlittleliu/agent-lavatory/issues) to share your workflow or poke holes in ours—even a quick rant or counterexample helps.
 
 ## Host Support
 
