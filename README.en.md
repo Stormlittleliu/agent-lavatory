@@ -1,65 +1,64 @@
 [简体中文](README.md) | **English**
 
-# Is Your Coding Agent Still Dumping shit.md in Your Repo?
+![Agent Lavatory](docs/assets/handoff.svg)
 
-Store private decisions and handoffs in Git-ignored `.lavatory/HANDOFF.md` instead of cluttering your repo root.
+[![npm](https://img.shields.io/npm/v/agent-lavatory?style=flat)](https://www.npmjs.com/package/agent-lavatory) [![CI](https://img.shields.io/github/actions/workflow/status/Stormlittleliu/agent-lavatory/ci.yml?branch=main&style=flat)](https://github.com/Stormlittleliu/agent-lavatory/actions/workflows/ci.yml) [![MIT](https://img.shields.io/badge/license-MIT-blue?style=flat)](https://github.com/Stormlittleliu/agent-lavatory/blob/main/LICENSE)
 
-**Limits:** explicit writes only (`init` never auto-captures); partial reminders (optional hooks soft-nudge some writes, never block, miss shell redirects/other hosts). No extra LLM calls.
+# Stop letting your agent drop shit.md all over your repo.
 
-## Before / After
+What one session just figured out is easy to lose in the next. Agent Lavatory keeps decisions, reasons, and next steps in `.lavatory/` inside the project. Next time you open the same working directory, have the new agent read `.lavatory/HANDOFF.md` first.
+
+## Example handoff
+
+> **You**: Why did the column I added by hand disappear when the test DB restarted?
+>
+> **Agent**: This project rebuilds the test DB on every start. Put the change in migrations/, restart, and check whether the column is still there.
+
+To test it, open a new session and ask one standalone question without naming the key, path, or tool.
+
+[See an example cross-session handoff](docs/demo.md)
+
+## Prompt for your agent
 
 ```text
-Before (cluttered)        After (clean + private)
-|- PLAN.md  TODO.md       |- src/  migrations/  docs/
-|- shit.md  HANDOFF_v2.md `- .lavatory/       (Git-ignored)
-`- src/  migrations/         |- HANDOFF.md    (read first)
-                             |- tools/lav.mjs (shim)
-                             `- .internal/    (SQLite)
+Please set up Agent Lavatory for this project following https://github.com/Stormlittleliu/agent-lavatory.
+Confirm the project root first. If .lavatory/ already exists, stop writers, back up outside the repo, and upgrade via the repo's docs/hosts.md.
+For a new project, install agent-lavatory@0.4.0, initialize it, then run lavatory doctor --json in the project to check Git ignore and snapshots.
+When taking over, read .lavatory/HANDOFF.md first, record important decisions with the CLI, and don't pile handoff notes in the repo root.
 ```
 
-## Sample Decision & Questions
+## Try it yourself
 
-- **Decision (`test-db-migration`):** Test DB rebuilds on startup, wiping direct edits; fix in `migrations/`, verify after restart (human review).
-- **New agent (`HANDOFF.md`):** *"Why did my edit vanish?"* (startup rebuild) | *"Where to fix?"* (`migrations/`) | *"How to verify?"* (restart & confirm).
-
-## 0.4.0 Setup (Pinned Version)
-
-Install the pinned version with `npm install -g agent-lavatory@0.4.0`; for offline installs or local artifacts use the tarball route below. Requires **Node >= 24.15.0** + **SQLite FTS5** (`init` fails closed without it). CLI: `lavatory`; shim: `node .lavatory/tools/lav.mjs`. Run lines separately (no `&&` in PS 5.1). First offline install from a local tarball still requires dependencies already available in the local npm cache.
-
-Existing `.lavatory/`? Stop writers, back it up outside the repo, and follow the [upgrade guide](docs/hosts.md) instead of fresh setup below.
+Run this in the root of an empty Git test repo (requires Node.js >= 24.15.0 with built-in SQLite FTS5):
 
 ```sh
-# 1. Pinned install:
 npm install -g agent-lavatory@0.4.0
 lavatory --version
-
-# Offline (artifact .tgz: install it from the artifact dir; from source: pack first):
-# cd /path/to/agent-lavatory
-# npm pack --ignore-scripts
-# npm install -g ./agent-lavatory-0.4.0.tgz
-# lavatory --version
-
-# 2. Verify 0.4.0, cd to target project, check dir, then init:
-cd /path/to/your-project
-pwd
 lavatory init
 lavatory doctor --json
-
-# 3. Save explicitly; new agents read HANDOFF.md first:
-lavatory save --key test-db-migration --category decision --title "Test DB resets" --summary "Startup rebuilds DB; direct edits vanish. Fix in migrations/." --body "Verify: fix in migrations/, restart, confirm persistence." --expected-version 0
-lavatory read --all
+lavatory save --key test-db-migration --category decision --title "Test DB fixes go in migrations" --summary "Startup rebuild wipes table edits, so fix in migrations/" --body "Restart and confirm the column is still there."
+lavatory read test-db-migration
 ```
 
-## Assistant Prompt
+Source demo (no model calls): [handoff demo](docs/demo.md). Run `node scripts/demo-handoff.mjs` from the source root.
 
-```text
-If .lavatory/ already exists, stop writers, back it up outside the repo, upgrade via docs/hosts.md, and skip below.
-Install 0.4.0 (run lines separately; no && in PS 5.1): `npm install -g agent-lavatory@0.4.0`.
-Offline: in the artifact dir run `npm install -g ./agent-lavatory-0.4.0.tgz`; from source, `cd` to source, `npm pack --ignore-scripts`, then install that tarball (first offline install still needs dependencies in the local npm cache).
-Verify `lavatory --version` is 0.4.0, `cd` to target project, check `pwd` before `lavatory init`, and check all `lavatory doctor --json` fields (not just ok:true).
-Read .lavatory/HANDOFF.md first; use `lavatory read --all` (or `node .lavatory/tools/lav.mjs read --all`) as needed. Never read .lavatory/.internal/ or scatter PLAN.md/TODO.md; write explicitly only when decisions change.
-```
+## Boundaries
 
-Demo needs source repo; Hosts: `readonly` MCP default; DSH: optional limits/recovery; legacy v0.2.x: tag `0.2.1`.
+- Private `.lavatory/` is Git-ignored and not cloned. Do not read `.internal/` by hand.
+- Public `.restaurant/` is tracked. Static Markdown is generated one way only by explicit `lavatory promote --apply`.
+- Formal `docs/` stay in the repo, separate from the private directory.
+- Writes are explicit only. `init` never auto-captures. The optional hook only soft-nudges some `.md` writes, without blocking or covering shell redirections.
+- The CLI makes no model calls. MCP defaults to read-only, with writes only in explicit full mode.
 
-[Menu](.restaurant/MENU.md) | [Demo](docs/demo.md) | [Hosts](docs/hosts.md) | [DSH](docs/dsh.md) | [Architecture](docs/architecture.md) | [CLI/MCP](docs/reference.md) | [Restaurant](docs/restaurant.md) | [Changelog](docs/CHANGELOG.md) | [Contributing](docs/CONTRIBUTING.md) | [Privacy](docs/PRIVACY.md) | [Security](docs/SECURITY.md)
+## Hosts
+
+- **DSH**: optional local plugin, registered offline per profile. Uninstalling keeps `.lavatory/`.
+- **Codex**: isolated read-only MCP is verified. `HANDOFF.md` with the CLI also works.
+- **Claude Code**: plugin and marketplace validation passed. Hook is simulation-tested only.
+- **Antigravity**: dedicated plugin package validation passed. No injection is promised. Hook is simulation-tested only.
+
+Real host lifecycles for Claude Code and Antigravity are untested. See [host matrix](docs/hosts.md) and [DSH guide](docs/dsh.md).
+
+---
+
+[Upgrade/offline](docs/hosts.md) · [Demo](docs/demo.md) · [Public menu](.restaurant/MENU.md) · [Reference](docs/reference.md) · [Contributing](docs/CONTRIBUTING.md) · [Privacy](docs/PRIVACY.md) · [Security](docs/SECURITY.md) · [Changelog](docs/CHANGELOG.md)
