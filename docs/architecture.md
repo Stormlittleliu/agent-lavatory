@@ -1,6 +1,6 @@
 # 架构与产品边界
 
-Agent Lavatory `0.4.0`（预发布准备，版本以 `package.json` 为准；尚未发布到 npm）是一个可选的本地离线项目记忆与仓库卫生工具：把项目事实保存在本机私有库，再通过只读视图、本地已安装 CLI/薄垫片或默认只读的可选本地 MCP 提供给 Agent。它不替代源码和正式文档，也不承诺上线、支持计划、性能或收益提升；记忆过期或写错时可能误导 Agent，最终事实以源码与测试为准。
+Agent Lavatory `0.4.0`（版本以 `package.json` 为准）是一个可选的本地离线项目记忆与仓库卫生工具：把项目事实保存在本机私有库，再通过只读视图、本地已安装 CLI/薄垫片或默认只读的可选本地 MCP 提供给 Agent。它不替代源码和正式文档，也不承诺上线、支持计划、性能或收益提升；记忆过期或写错时可能误导 Agent，最终事实以源码与测试为准。
 
 ## 1. 产品模块
 
@@ -30,7 +30,7 @@ Agent Lavatory `0.4.0`（预发布准备，版本以 `package.json` 为准；尚
 ## 2. 关键约束
 
 - **无自动会话采集、无旧正文历史与无自动注入**：`0.4.0` 不包含 R1 自动会话采集 hooks、`history_*` 取证库或旧正文历史快照；更新卡片会覆盖当前正文，版本号仅用于乐观并发控制而非历史回放。工具不自动向模型注入提示或上下文：宿主层完全可选，DSH 默认不注册观察监听，显式 `shadow: true` 时仅本地统计且不注入上下文、不改工具结果，预取默认关闭。
-- **显式离线本地安装 CLI**：日常通过本地已安装的 `lavatory` CLI、项目内薄垫片 `node .lavatory/tools/lav.mjs` 或本地启动的可选 MCP 使用（不依赖 `npx` 远端拉取）；已安装后完全离线运行，不调用额外模型。
+- **固定版本与离线本地安装 CLI**：通过 `npm install -g agent-lavatory@0.4.0` 固定版本安装（离线可用本地 tgz）；日常使用本地已安装的 `lavatory` CLI、项目内薄垫片 `node .lavatory/tools/lav.mjs` 或本地启动的可选 MCP，已安装后完全离线运行，不调用额外模型。
 - **无授权不改项目规则**：`init` 只在项目内创建/更新 `.lavatory/` 与 `.gitignore` 条目；不会改写用户 `AGENTS.md`、`README.md`、正式文档，也不会自动创建 `.restaurant/`。
 - **Git 私有边界与拒绝风险**：`init` 会检查 `.lavatory/` 是否被 Git 忽略；若检测到私有文件已被 Git 跟踪、`.gitignore` 存在明确否定规则（例如重新纳入 `.lavatory/` 的规则），或忽略规则写入失败，则返回 `ok:false`、`code:GIT_PRIVACY_UNSAFE`，且不创建私有文件、不修改旧库。`.gitignore` 只防误提交，不是访问控制或加密；手动强制添加或提交私有文件仍会泄露，本工具不承诺云同步或并发多机同步。
 - **引擎降级保护（`ENGINE_DOWNGRADE_BLOCKED`）**：若项目内已下沉的 `.lavatory/.internal/lav-engine.mjs` 版本高于当前运行的 CLI 引擎版本，`init` 返回 `ok:false`、`code:ENGINE_DOWNGRADE_BLOCKED`，拒绝静默降级且不覆写现有引擎、薄垫片或旧库。

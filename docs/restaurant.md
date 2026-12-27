@@ -1,6 +1,6 @@
 # `.restaurant/` 纯静态 L2 规范
 
-`.restaurant/` 是 Agent Lavatory `0.4.0`（预发布准备，版本以 `package.json` 为准；尚未发布到 npm）的 **L2 公开静态层**：100% 纯静态 Markdown，零脚本、零可执行指令、零运行时依赖、纳入 Git 管理，是面向人类、外部协作者和零配置 Agent 的公开静态分享产物。
+`.restaurant/` 是 Agent Lavatory `0.4.0`（版本以 `package.json` 为准）的 **L2 公开静态层**：100% 纯静态 Markdown，零脚本、零可执行指令、零运行时依赖、纳入 Git 管理，是面向人类、外部协作者和零配置 Agent 的公开静态分享产物。
 
 ## 1. 与 `.lavatory/` 的单向边界
 

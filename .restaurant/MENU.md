@@ -2,7 +2,7 @@
 
 Project-companion cognitive gatekeeper and repo hygiene layer: low-tax read funnel plus pure-static .restaurant.
 
-> Static, zero-script project overview. Safe for humans and unconfigured agents. Current distribution: 0.4.0 (prepublication, not yet published to npm).
+> Static, zero-script project overview. Safe for humans and unconfigured agents. Current distribution: 0.4.0.
 
 ## Concepts
 - [global](concepts/global.md) (1)

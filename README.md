@@ -22,20 +22,24 @@ Before (根目录散落)         After (干净仓库 + 私有记忆)
 - **已存决策（`test-db-migration`）：** 测试库启动重建，直接改表会丢；修复写进 `migrations/`，重启后确认变更保留（需人工确认）。
 - **新 Agent 读 `.lavatory/HANDOFF.md` 即答：** 手改表为何消失（启动重建）· 修哪（`migrations/`）· 怎么验（重启后确认迁移变更保留）。
 
-## 本地 0.4.0 安装（未发布）
+## 安装 0.4.0（版本固定）
 
-仅本地预发布（**未上 npm**，勿用 `npx`）。需 **Node.js >= 24.15.0** 且内置 **SQLite FTS5**（缺 FTS5 则 `init` 拒绝）。CLI 为 `lavatory`，垫片为 `node .lavatory/tools/lav.mjs`。
+固定版本安装命令为 `npm install -g agent-lavatory@0.4.0`；离线或需本地产物时使用下方 tgz 方式。需 **Node.js >= 24.15.0** 且内置 **SQLite FTS5**（缺 FTS5 则 `init` 拒绝）。CLI 为 `lavatory`，垫片为 `node .lavatory/tools/lav.mjs`。
 
 已有 .lavatory/？先停写、库外备份，按[升级指南](docs/hosts.md)隔离升级，勿照下方新装。
 
-已有 `.tgz` 直接在产物目录安装；从源码先 `cd` 打包再全局安装。逐行执行（PS 5.1 不支持 `&&`）；演示需源码。
+逐行执行（PS 5.1 不支持 `&&`）；演示需源码。首次离线安装本地 tgz 仍依赖本机 npm 缓存中已有依赖。
 
 ```sh
-# 1. 源码先打包再安装（已有 .tgz 跳过前两行，在产物目录安装）：
-cd /path/to/agent-lavatory
-npm pack --ignore-scripts
-npm install -g ./agent-lavatory-0.4.0.tgz
+# 1. 固定版本安装：
+npm install -g agent-lavatory@0.4.0
 lavatory --version
+
+# 离线安装（已有 .tgz 时在产物目录直接安装；从源码则先打包）：
+# cd /path/to/agent-lavatory
+# npm pack --ignore-scripts
+# npm install -g ./agent-lavatory-0.4.0.tgz
+# lavatory --version
 
 # 2. 确认 0.4.0 后切入目标项目，先核对目录再 init：
 cd /path/to/your-project
@@ -52,8 +56,8 @@ lavatory read --all
 
 ```text
 如已有 .lavatory/，停写并库外备份，按 docs/hosts.md 升级，跳过下文。
-产物 .tgz：产物目录运行 npm install -g ./agent-lavatory-0.4.0.tgz（逐行，PS 5.1 无 &&）。
-从源码：cd 源码目录，npm pack --ignore-scripts，再 npm install -g ./agent-lavatory-0.4.0.tgz。
+安装 0.4.0（逐行，PS 5.1 无 &&）：npm install -g agent-lavatory@0.4.0。
+离线安装：产物目录运行 npm install -g ./agent-lavatory-0.4.0.tgz；从源码先 cd 源码目录，npm pack --ignore-scripts，再安装该 tgz（首次离线安装仍依赖本机 npm 缓存已有依赖）。
 运行 lavatory --version 确认 0.4.0；cd 目标项目并 pwd 核对，执行 lavatory init 与 lavatory doctor --json（查全部字段，勿只看 ok:true）。
 后续先读 .lavatory/HANDOFF.md，按需 lavatory read --all（或 node .lavatory/tools/lav.mjs read --all）；勿读 .internal/，勿散落 PLAN.md/TODO.md，仅决策变化时写入。
 ```

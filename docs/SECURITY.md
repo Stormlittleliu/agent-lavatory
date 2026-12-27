@@ -10,18 +10,18 @@
 
 ## 版本状态
 
-当前仓库处于 `0.4.0` 预发布准备阶段（版本以 `package.json` 为准，Schema `v3` 保持不变，尚未发布到 npm）。本项目当前未承诺单独的安全支持计划或发布日程；历史版本按 Git 历史与标签保留：
+当前文档面向 `0.4.0`（版本以 `package.json` 为准，Schema `v3` 保持不变）。本项目当前未承诺单独的安全支持计划或发布日程；历史版本按 Git 历史与标签保留：
 
 | 版本线 | 状态 |
 | :--- | :--- |
-| `0.4.0` | 当前预发布准备（未发布到 npm） |
+| `0.4.0` | 当前版本线（固定版本安装 `agent-lavatory@0.4.0`） |
 | `0.3.x` | 历史版本线，保留在 Git 历史 |
 | `0.2.x` | 仅作为历史代码保留在 Git 标签 `0.2.1` |
 | `< 0.2.0` | 历史 |
 
 ## 安全边界
 
-- **零外部运行时依赖与离线本地 CLI**：`src/core/lav-engine.mjs`（以及项目内下沉副本 `.lavatory/.internal/lav-engine.mjs`，由薄垫片 `.lavatory/tools/lav.mjs` 调用）仅使用 Node.js 内置模块（`node:sqlite`、`node:fs`、`node:path`、`node:crypto`、`node:url`），要求 Node.js >= 24.15.0 且内置 SQLite 含 FTS5；本地已安装的 `lavatory` CLI 与薄垫片离线运行，无原生二进制编译、无远端网络调用、不依赖 `npx` 拉取，也不调用额外模型。
+- **零外部运行时依赖与离线本地 CLI**：`src/core/lav-engine.mjs`（以及项目内下沉副本 `.lavatory/.internal/lav-engine.mjs`，由薄垫片 `.lavatory/tools/lav.mjs` 调用）仅使用 Node.js 内置模块（`node:sqlite`、`node:fs`、`node:path`、`node:crypto`、`node:url`），要求 Node.js >= 24.15.0 且内置 SQLite 含 FTS5；本地已安装的 `lavatory` CLI 与薄垫片离线运行，无原生二进制编译、无远端网络调用，也不调用额外模型。
 - **引擎版本契约与降级保护**：引擎导出 `ENGINE_VERSION='0.4.0'` 与 `SCHEMA_VERSION=3`；薄垫片 `--version` 输出包含引擎版本；若项目内已下沉引擎版本高于当前 CLI 版本，`init` 返回 `ok:false`、`code:ENGINE_DOWNGRADE_BLOCKED`，拒绝静默降级且不覆写现有引擎、薄垫片或旧库。`doctor --json` 只返回 `ok`、`version`、`engine_version`、`project_engine_version`、`schema_version`、`node_version`、`initialized`、`git_privacy`、`handoff` 字段，不输出项目标识、路径、正文或环境变量；`ok:true` 只表示诊断成功执行，必须逐项核对各字段。
 - **MCP 默认只读、无自动历史与无自动注入**：裸启动 MCP 默认 `readonly`（3 个读工具），显式 `--mode full` 或 `LAVATORY_MODE=full` 才暴露写工具；不包含自动会话采集、`history_*` 取证库或旧正文历史快照；不向模型自动注入提示或上下文（DSH 插件默认不观察，显式 `shadow: true` 仅本地统计，预取默认关闭）；不承诺云同步或并发多机同步。
 - **Git 私有边界 fail-closed**：若 `.lavatory/` 私有文件已被 Git 跟踪、`.gitignore` 存在明确否定规则或忽略规则写入失败，`init` 返回 `ok:false`、`code:GIT_PRIVACY_UNSAFE`，且不创建私有文件、不修改已有旧库。`.gitignore` 不是加密或访问控制，手动强制添加/提交私有文件仍会泄露；`doctor --json` 的 `git_privacy` 仅报告 `ignored` / `tracked` / `not_ignored` / `not_git` / `unknown`。

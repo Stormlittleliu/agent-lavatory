@@ -1,6 +1,6 @@
 # 参考手册（CLI / MCP / 错误码 / 目录布局）
 
-> 适用版本：**`0.4.0`（预发布准备，尚未发布到 npm）**；请以本地已安装的离线 CLI（`lavatory`）或项目内薄垫片使用，勿宣称已发布到 npm，也不要使用旧 `npx` 远端拉取命令。Schema **`v3` 不变**（`SCHEMA_VERSION=3`），引擎常量 `ENGINE_VERSION='0.4.0'`，要求 **Node.js >= 24.15.0** 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。
+> 适用版本：**`0.4.0`**；固定版本安装使用 `npm install -g agent-lavatory@0.4.0`（离线可用本地 tgz）。请以本地已安装的离线 CLI（`lavatory`）或项目内薄垫片使用。Schema **`v3` 不变**（`SCHEMA_VERSION=3`），引擎常量 `ENGINE_VERSION='0.4.0'`，要求 **Node.js >= 24.15.0** 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。
 > 实际 CLI 命令是 `lavatory`（不是 `lav`）；项目内薄垫片是 `node .lavatory/tools/lav.mjs`。两者均支持 `--workspace <dir>` 与 `--json`；`lavatory --version` 显示包版本，薄垫片 `--version` 输出包含引擎版本 `0.4.0`。已安装的 CLI 与薄垫片均在本地离线运行，不调用额外模型，也不提供自动会话历史采集或自动上下文/提示注入；首次离线安装本地包仍依赖本机 npm 缓存已有依赖。安装、只读/写入切换、卸载、备份恢复与脱敏反馈见 [宿主接入](hosts.md)。
 
 ## 1. CLI 命令参考
@@ -103,11 +103,11 @@
 
 ## 5. MCP 工具参考（可选）
 
-**Tier-0 默认主推荐为零 MCP 纯下沉 + 软提醒**（MCP schema 常驻税 = 0）。stdio MCP 是 **可选路径**，适合无 shell 或偏好结构化工具的工作流。MCP 配置应显式传入绝对路径 `--workspace <绝对工作区路径>`，并通过本地已安装的 `agent-lavatory` 或绝对路径 `node <绝对路径>/src/mcp/launcher.mjs ...` 离线本地启动（不依赖旧 `npx` 远端拉取）。具体启动样例见 [宿主接入](hosts.md)。
+**Tier-0 默认主推荐为零 MCP 纯下沉 + 软提醒**（MCP schema 常驻税 = 0）。stdio MCP 是 **可选路径**，适合无 shell 或偏好结构化工具的工作流。MCP 配置应显式传入绝对路径 `--workspace <绝对工作区路径>`，并通过本地已安装的 `agent-lavatory` 或绝对路径 `node <绝对路径>/src/mcp/launcher.mjs ...` 离线本地启动。具体启动样例见 [宿主接入](hosts.md)。
 
 **默认只读与 `full` 迁移**：无参数裸启动 MCP 原先默认 `full`，现在默认 `readonly`。依赖旧隐式写行为的配置请迁移为显式 `--mode full` 或环境变量 `LAVATORY_MODE=full`；两者同时存在时显式 `--mode` 优先，`LAVATORY_MODE` **不会覆盖**显式 `--mode readonly`。
 
-**单项目固定根与 `workspace` 断言（0.4.0 RC5）**：
+**单项目固定根与 `workspace` 断言（0.4.0）**：
 - 每个 MCP 实例启动时仅固定**单个已存在目录**（优先级：`--workspace` > `LAVATORY_WORKSPACE` > 启动 `cwd`），保留原有 3/5 工具数量、工具名、`readonly`/`full` 模式与输出结构，不改动 CLI JSON 或核心。
 - 启动目录不存在时在启动阶段明确报错失败；启动目录存在但未初始化时允许启动，工具调用返回 `NOT_INITIALIZED`。
 - 已废弃的 `LAVATORY_WORKSPACES` 若为非空，启动时直接拒绝并给出迁移提示，**绝不用于多根路由**。

@@ -22,18 +22,22 @@ Before (cluttered)        After (clean + private)
 - **Decision (`test-db-migration`):** Test DB rebuilds on startup, wiping direct edits; fix in `migrations/`, verify after restart (human review).
 - **New agent (`HANDOFF.md`):** *"Why did my edit vanish?"* (startup rebuild) | *"Where to fix?"* (`migrations/`) | *"How to verify?"* (restart & confirm).
 
-## Local 0.4.0 Setup
+## 0.4.0 Setup (Pinned Version)
 
-Unpublished (**not on npm**; no `npx`). Requires **Node >= 24.15.0** + **SQLite FTS5** (`init` fails closed without it). CLI: `lavatory`; shim: `node .lavatory/tools/lav.mjs`. Run lines separately (no `&&` in PS 5.1).
+Install the pinned version with `npm install -g agent-lavatory@0.4.0`; for offline installs or local artifacts use the tarball route below. Requires **Node >= 24.15.0** + **SQLite FTS5** (`init` fails closed without it). CLI: `lavatory`; shim: `node .lavatory/tools/lav.mjs`. Run lines separately (no `&&` in PS 5.1). First offline install from a local tarball still requires dependencies already available in the local npm cache.
 
 Existing `.lavatory/`? Stop writers, back it up outside the repo, and follow the [upgrade guide](docs/hosts.md) instead of fresh setup below.
 
 ```sh
-# 1. Supplied .tgz: skip to npm install -g in artifact dir. Source:
-cd /path/to/agent-lavatory
-npm pack --ignore-scripts
-npm install -g ./agent-lavatory-0.4.0.tgz
+# 1. Pinned install:
+npm install -g agent-lavatory@0.4.0
 lavatory --version
+
+# Offline (artifact .tgz: install it from the artifact dir; from source: pack first):
+# cd /path/to/agent-lavatory
+# npm pack --ignore-scripts
+# npm install -g ./agent-lavatory-0.4.0.tgz
+# lavatory --version
 
 # 2. Verify 0.4.0, cd to target project, check dir, then init:
 cd /path/to/your-project
@@ -50,9 +54,8 @@ lavatory read --all
 
 ```text
 If .lavatory/ already exists, stop writers, back it up outside the repo, upgrade via docs/hosts.md, and skip below.
-Fresh setup: run lines separately (no && in PS 5.1).
-Supplied .tgz: in artifact dir, run `npm install -g ./agent-lavatory-0.4.0.tgz` (no pack).
-From source: `cd` to source, `npm pack --ignore-scripts`, then `npm install -g ./agent-lavatory-0.4.0.tgz`.
+Install 0.4.0 (run lines separately; no && in PS 5.1): `npm install -g agent-lavatory@0.4.0`.
+Offline: in the artifact dir run `npm install -g ./agent-lavatory-0.4.0.tgz`; from source, `cd` to source, `npm pack --ignore-scripts`, then install that tarball (first offline install still needs dependencies in the local npm cache).
 Verify `lavatory --version` is 0.4.0, `cd` to target project, check `pwd` before `lavatory init`, and check all `lavatory doctor --json` fields (not just ok:true).
 Read .lavatory/HANDOFF.md first; use `lavatory read --all` (or `node .lavatory/tools/lav.mjs read --all`) as needed. Never read .lavatory/.internal/ or scatter PLAN.md/TODO.md; write explicitly only when decisions change.
 ```

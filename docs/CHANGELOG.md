@@ -5,9 +5,9 @@ All notable changes to `agent-lavatory` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.0] - prepublication (unpublished)
+## [0.4.0]
 
-> Prepublication release notes: prepared in this repository for `0.4.0`, **not yet published to npm**. Do not treat `0.4.0` as already published or live on npm. Use the explicit offline local installed CLI (`lavatory` / thin shim `node .lavatory/tools/lav.mjs` / locally installed `agent-lavatory`) rather than remote `npx` pulls. Historical `[0.4.0-rc.1]` and earlier entries below are preserved as history.
+> `0.4.0` release notes. Install the pinned version with `npm install -g agent-lavatory@0.4.0`, or offline from a local tarball; once installed, the CLI (`lavatory`), thin shim (`node .lavatory/tools/lav.mjs`), and local MCP run offline with no extra model calls. Historical `[0.4.0-rc.1]` and earlier entries below are preserved as history.
 
 ### Added
 
@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Explicit offline local installed CLI & MCP**: Standardized 0.4.0 documentation on the locally installed offline CLI (`lavatory`, project thin shim `node .lavatory/tools/lav.mjs`, and locally installed `agent-lavatory` / absolute-path `node <abs-path>/src/mcp/launcher.mjs --workspace <abs-path> --mode readonly`), removing stale RC and old `npx` quickstart references while preserving historical entries.
+- **Pinned install & offline CLI/MCP**: Standardized 0.4.0 documentation on the version-pinned install `npm install -g agent-lavatory@0.4.0` (with offline local tarball support), the locally installed CLI (`lavatory`), project thin shim `node .lavatory/tools/lav.mjs`, and local MCP startup (`node <abs-path>/src/mcp/launcher.mjs --workspace <abs-path> --mode readonly`), removing stale RC quickstart references while preserving historical entries.
 - **MCP default `readonly`**: Bare MCP startup defaults to `readonly` (3 tools: `lav_map`, `lav_search`, `lav_read`). Configs needing writes must opt in via `--mode full` or `LAVATORY_MODE=full` (explicit `--mode` takes precedence).
 - **Accurate boundaries**: Clarified across docs that the CLI calls no extra model and works offline once installed, there is no automatic session history capture or old-body history, and there is no automatic prompt or context injection (DSH native plugin is optional development-only shadow observation with `shadow: true`, prefetch off by default; `PreToolUse` `.md` nudge is exit-0 non-blocking).
 
@@ -57,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> These changes are in this repository only; they are **not published to npm**. The published `agent-lavatory@0.3.1` package remains unchanged until a release.
+> Historical notes from before `[0.4.0-rc.1]`, retained for history; current install, quickstart, and host guidance is superseded by `0.4.0` above.
 
 ### Changed
 

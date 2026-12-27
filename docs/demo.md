@@ -1,6 +1,6 @@
 # 零模型交接演示（Handoff Demo）
 
-> 适用版本：**`0.4.0` 预发布（prepublication）**，要求 **Node.js >= 24.15.0**（内置 `node:sqlite` 含 FTS5）。
+> 适用版本：**`0.4.0`**，要求 **Node.js >= 24.15.0**（内置 `node:sqlite` 含 FTS5）。
 > 本演示完全离线、零额外模型、零外部依赖，仅使用 Node.js 内置模块与本仓库 CLI。
 
 ## 1. 运行方式
