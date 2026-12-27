@@ -183,7 +183,7 @@ function runHookChecks(agyDir) {
       (group?.PreToolUse || []).some(
         (e) =>
           typeof e?.matcher === 'string' &&
-          new RegExp(`^(?:${e.matcher})$`).test('write_to_file') &&
+          new RegExp(`^(?:${e.matcher})$`).test('write_file') &&
           (e.hooks || []).some((h) => String(h?.command || '').includes('md-nudge.mjs'))
       )
     );
@@ -191,7 +191,7 @@ function runHookChecks(agyDir) {
     hasAgyHook = false;
   }
   if (!hasAgyHook || !fs.existsSync(agyHookScript)) {
-    record('FAIL', 'hook PreToolUse AGY write_to_file wiring', 'missing write_to_file hook or md-nudge.mjs');
+    record('FAIL', 'hook PreToolUse AGY write_file wiring', 'missing write_file hook or md-nudge.mjs');
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lav-opt-hosts-'));
@@ -238,35 +238,47 @@ function runHookChecks(agyDir) {
 
     if (hasAgyHook && fs.existsSync(agyHookScript)) {
       const agyDocsRes = runHook(agyHookScript, {
-        hook_event_name: 'PreToolUse',
-        tool_name: 'write_to_file',
-        tool_input: { TargetFile: path.join(tmpDir, 'docs', 'guide.md') },
+        hookEventName: 'PreToolUse',
+        toolCall: {
+          id: 'call-agy-docs',
+          name: 'write_file',
+          args: { path: path.join(tmpDir, 'docs', 'guide.md') },
+        },
         cwd: tmpDir,
+        conversationId: 'conv-opt-hosts-agy',
       });
       if (agyDocsRes.error || agyDocsRes.status !== 0 || (agyDocsRes.stdout || '').trim() || (agyDocsRes.stderr || '').trim()) {
-        record('FAIL', 'hook PreToolUse AGY write_to_file TargetFile docs/** silent', `exit ${agyDocsRes.status ?? 'err'}`);
+        record('FAIL', 'hook PreToolUse AGY write_file docs/** silent', `exit ${agyDocsRes.status ?? 'err'}`);
       } else {
-        record('PASS', 'hook PreToolUse AGY write_to_file TargetFile docs/** silent');
+        record('PASS', 'hook PreToolUse AGY write_file docs/** silent');
       }
 
       const agyScratchRes = runHook(agyHookScript, {
-        hook_event_name: 'PreToolUse',
-        tool_name: 'write_to_file',
-        tool_input: { TargetFile: path.join(tmpDir, 'scratch.md') },
+        hookEventName: 'PreToolUse',
+        toolCall: {
+          id: 'call-agy-scratch',
+          name: 'write_file',
+          args: { path: path.join(tmpDir, 'scratch.md') },
+        },
         cwd: tmpDir,
+        conversationId: 'conv-opt-hosts-agy',
       });
       const agyParsed = parseJson(agyScratchRes.stdout);
-      const agyCtx = agyParsed?.hookSpecificOutput?.additionalContext;
+      const agyReason = agyParsed?.reason;
+      const hasForbiddenKey =
+        Boolean(agyParsed) &&
+        typeof agyParsed === 'object' &&
+        ('decision' in agyParsed || 'overwrite' in agyParsed);
       if (
         agyScratchRes.error ||
         agyScratchRes.status !== 0 ||
-        agyParsed?.hookSpecificOutput?.hookEventName !== 'PreToolUse' ||
-        typeof agyCtx !== 'string' ||
-        !agyCtx.trim()
+        typeof agyReason !== 'string' ||
+        !agyReason.trim() ||
+        hasForbiddenKey
       ) {
-        record('FAIL', 'hook PreToolUse AGY write_to_file TargetFile scratch.md context', `exit ${agyScratchRes.status ?? 'err'}`);
+        record('FAIL', 'hook PreToolUse AGY write_file scratch.md reason', `exit ${agyScratchRes.status ?? 'err'}`);
       } else {
-        record('PASS', 'hook PreToolUse AGY write_to_file TargetFile scratch.md context');
+        record('PASS', 'hook PreToolUse AGY write_file scratch.md reason');
       }
     }
   } finally {

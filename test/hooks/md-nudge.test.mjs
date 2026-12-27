@@ -157,11 +157,11 @@ test('non-write tools and non-markdown files exit 0 silently', () => {
   });
 });
 
-test('stray markdown files nudge cleanly with exit 0 across Antigravity, Claude, and Codex payloads', () => {
+test('stray markdown files nudge cleanly with exit 0 across Claude, Codex, and flat payloads', () => {
   withLavatoryWorkspace((dir) => {
     const cases = [
       {
-        label: 'Antigravity PLAN.md',
+        label: 'Flat write_file Path PLAN.md',
         payload: { tool_name: 'write_file', tool_input: { Path: path.join(dir, 'PLAN.md') } },
       },
       {
@@ -241,6 +241,100 @@ test('per-session cooldown nudges once per session and still nudges without sess
       );
       assert.equal(noSession.status, 0);
       assert.equal(JSON.parse(noSession.stdout.trim()).hookSpecificOutput?.hookEventName, 'PreToolUse');
+    } finally {
+      fs.rmSync(m1, { force: true });
+      fs.rmSync(m2, { force: true });
+    }
+  });
+});
+
+test('AGY nested PreToolUse protocol handles silent whitelist, scratch.md after README.md, cooldown, and filePath alias', () => {
+  withLavatoryWorkspace((dir) => {
+    const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const conv1 = `agy-conv-1-${nonce}`;
+    const conv2 = `agy-conv-2-${nonce}`;
+    const markerFor = (cid) =>
+      path.join(
+        os.tmpdir(),
+        `lav-nudge-${createHash('sha256').update(`${path.resolve(dir)}\0${cid}`).digest('hex').slice(0, 16)}.flag`,
+      );
+    const m1 = markerFor(conv1);
+    const m2 = markerFor(conv2);
+
+    try {
+      // Whitelisted README.md and docs/** exit 0 silently and must not trigger cooldown.
+      const readmeRes = runHook(
+        {
+          hookEventName: 'PreToolUse',
+          toolCall: { id: 'call-readme', name: 'write_file', args: { path: path.join(dir, 'README.md') } },
+          cwd: dir,
+          conversationId: conv1,
+        },
+        { cwd: dir },
+      );
+      assert.equal(readmeRes.status, 0);
+      assert.equal(readmeRes.stdout, '');
+
+      const docsRes = runHook(
+        {
+          hookEventName: 'PreToolUse',
+          toolCall: { id: 'call-docs', name: 'write_file', args: { path: path.join(dir, 'docs', 'guide.md') } },
+          cwd: dir,
+          conversationId: conv1,
+        },
+        { cwd: dir },
+      );
+      assert.equal(docsRes.status, 0);
+      assert.equal(docsRes.stdout, '');
+
+      // scratch.md after README.md whitelist in the same conversationId nudges with reason only (no decision/overwrite).
+      const scratchRes = runHook(
+        {
+          hookEventName: 'PreToolUse',
+          toolCall: { id: 'call-scratch', name: 'write_file', args: { path: path.join(dir, 'scratch.md') } },
+          cwd: dir,
+          conversationId: conv1,
+        },
+        { cwd: dir },
+      );
+      assert.equal(scratchRes.status, 0);
+      const scratchParsed = JSON.parse(scratchRes.stdout.trim());
+      assert.equal(typeof scratchParsed.reason, 'string');
+      assert.ok(scratchParsed.reason.trim().length > 0);
+      assert.ok(scratchParsed.reason.includes('node .lavatory/tools/lav.mjs apply --stdin'));
+      assert.equal('decision' in scratchParsed, false, 'AGY output must not include decision');
+      assert.equal('overwrite' in scratchParsed, false, 'AGY output must not include overwrite');
+
+      // Second stray markdown write in the same conversationId is suppressed by cooldown.
+      const cooldownRes = runHook(
+        {
+          hookEventName: 'PreToolUse',
+          toolCall: { id: 'call-notes', name: 'write_file', args: { path: path.join(dir, 'NOTES.md') } },
+          cwd: dir,
+          conversationId: conv1,
+        },
+        { cwd: dir },
+      );
+      assert.equal(cooldownRes.status, 0);
+      assert.equal(cooldownRes.stdout, '');
+
+      // filePath alias in a fresh conversationId nudges with reason and no decision/overwrite.
+      const filePathRes = runHook(
+        {
+          hookEventName: 'PreToolUse',
+          toolCall: { id: 'call-filepath', name: 'write_file', args: { filePath: path.join(dir, 'PLAN.md') } },
+          cwd: dir,
+          conversationId: conv2,
+        },
+        { cwd: dir },
+      );
+      assert.equal(filePathRes.status, 0);
+      const filePathParsed = JSON.parse(filePathRes.stdout.trim());
+      assert.equal(typeof filePathParsed.reason, 'string');
+      assert.ok(filePathParsed.reason.trim().length > 0);
+      assert.ok(filePathParsed.reason.includes('node .lavatory/tools/lav.mjs apply --stdin'));
+      assert.equal('decision' in filePathParsed, false, 'AGY output must not include decision');
+      assert.equal('overwrite' in filePathParsed, false, 'AGY output must not include overwrite');
     } finally {
       fs.rmSync(m1, { force: true });
       fs.rmSync(m2, { force: true });

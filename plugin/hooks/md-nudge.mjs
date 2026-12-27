@@ -36,11 +36,14 @@ function main() {
   const payload = JSON.parse(raw);
   if (!payload || typeof payload !== 'object') return;
 
-  const toolName = payload.tool_name || payload.toolName || payload.name || '';
+  const tc = payload.toolCall && typeof payload.toolCall === 'object' && !Array.isArray(payload.toolCall) ? payload.toolCall : null;
+  const toolName = tc?.name || payload.tool_name || payload.toolName || payload.name || '';
   if (!WRITE_TOOL_RE.test(String(toolName))) return;
 
-  const input = payload.tool_input || payload.toolInput || payload.input || payload.arguments || payload;
-  const target = input?.Path || input?.path || input?.file_path || input?.TargetFile || input?.target_file;
+  const input = tc?.args || payload.tool_input || payload.toolInput || payload.input || payload.arguments || payload;
+  const target =
+    input?.Path || input?.path || input?.file_path || input?.filePath ||
+    input?.FilePath || input?.TargetFile || input?.targetFile || input?.target_file || input?.filepath;
   if (typeof target !== 'string' || !target.toLowerCase().endsWith('.md')) return;
 
   const cwd = typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : process.cwd();
@@ -68,10 +71,12 @@ function main() {
 
   const msg =
     'Note: this workspace keeps working notes in .lavatory/—run `node .lavatory/tools/lav.mjs apply --stdin` (or `help write`) to store process knowledge, or ignore this note and continue if this is an intentional formal document.';
-  const out = {
-    hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: msg },
-    systemMessage: msg,
-  };
+  const out = tc
+    ? { reason: msg }
+    : {
+        hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: msg },
+        systemMessage: msg,
+      };
   process.stdout.write(`${JSON.stringify(out)}\n`);
 }
 
