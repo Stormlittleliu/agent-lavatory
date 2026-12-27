@@ -1120,6 +1120,23 @@ function findGitMarker(dir) {
   return null;
 }
 
+function realpathNative(target) {
+  return typeof realpathSync.native === 'function' ? realpathSync.native(target) : realpathSync(target);
+}
+
+function resolvePhysicalPathMaybeMissing(dir) {
+  let cur = path.resolve(dir);
+  const suffix = [];
+  while (!existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    suffix.unshift(path.basename(cur));
+    cur = parent;
+  }
+  const realBase = realpathNative(cur);
+  return suffix.length > 0 ? path.join(realBase, ...suffix) : realBase;
+}
+
 function nearestExistingDir(dir) {
   let cur = path.resolve(dir);
   while (!existsSync(cur)) {
@@ -1127,7 +1144,7 @@ function nearestExistingDir(dir) {
     if (parent === cur) break;
     cur = parent;
   }
-  return cur;
+  return realpathNative(cur);
 }
 
 const GIT_ENV_OVERRIDES = [
@@ -1178,33 +1195,61 @@ function runGit(cwd, args) {
 }
 
 function detectGitRepo(workspace) {
-  const marker = findGitMarker(workspace);
-  const probeCwd = nearestExistingDir(workspace);
+  const logicalMarker = findGitMarker(workspace);
+  let probeCwd;
+  try {
+    probeCwd = nearestExistingDir(workspace);
+  } catch {
+    return { state: 'unknown' };
+  }
+  const marker = logicalMarker || findGitMarker(probeCwd);
   const top = runGit(probeCwd, ['rev-parse', '--show-toplevel']);
   if (top.unavailable) {
     return marker ? { state: 'unknown' } : { state: 'not_git' };
   }
-  if (top.status === 0 && top.stdout.trim()) {
-    const topLevel = path.resolve(top.stdout.trim().split(/\r?\n/)[0]);
-    if (!isWithin(topLevel, workspace)) return { state: 'not_git' };
+  if (top.status === 0) {
+    const firstLine = top.stdout.trim().split(/\r?\n/)[0];
+    if (!firstLine) return { state: 'unknown' };
+    let topLevel;
+    let physicalWorkspace;
+    try {
+      topLevel = realpathNative(path.resolve(firstLine));
+      physicalWorkspace = resolvePhysicalPathMaybeMissing(workspace);
+    } catch {
+      return { state: 'unknown' };
+    }
+    if (!isWithin(topLevel, physicalWorkspace)) return { state: 'unknown' };
     return { state: 'git', topLevel };
   }
   return marker ? { state: 'unknown' } : { state: 'not_git' };
 }
 
 function privatePathRelativeToRepo(gitState, workspace) {
-  const rawRel = path.relative(gitState.topLevel, path.resolve(workspace));
-  if (isRelativeOutside(rawRel)) return '.lavatory';
+  let physicalWorkspace;
+  try {
+    physicalWorkspace = resolvePhysicalPathMaybeMissing(workspace);
+  } catch {
+    return null;
+  }
+  const rawRel = path.relative(gitState.topLevel, physicalWorkspace);
+  if (isRelativeOutside(rawRel)) return null;
   const rel = rawRel.replace(/\\/g, '/');
   return rel && rel !== '.' ? `${rel}/.lavatory` : '.lavatory';
 }
 
 function hasPrivateNegationRule(workspace, gitState) {
+  let physicalWorkspace;
+  try {
+    physicalWorkspace = resolvePhysicalPathMaybeMissing(workspace);
+  } catch {
+    return { error: true, negated: false };
+  }
   const files = [];
   if (gitState.state === 'git') {
     let cur = gitState.topLevel;
     files.push({ file: path.join(cur, '.gitignore'), dir: cur });
-    const rel = path.relative(cur, path.resolve(workspace));
+    const rel = path.relative(cur, physicalWorkspace);
+    if (isRelativeOutside(rel)) return { error: true, negated: false };
     for (const part of rel.split(path.sep).filter((p) => p && p !== '.' && p !== '..')) {
       cur = path.join(cur, part);
       files.push({ file: path.join(cur, '.gitignore'), dir: cur });
@@ -1218,7 +1263,7 @@ function hasPrivateNegationRule(workspace, gitState) {
       return { error: true, negated: false };
     }
   } else {
-    const root = path.resolve(workspace);
+    const root = physicalWorkspace;
     files.push({ file: path.join(root, '.gitignore'), dir: root });
   }
 
@@ -1247,7 +1292,7 @@ function hasPrivateNegationRule(workspace, gitState) {
     return new RegExp(`${re}$`).test(value);
   };
 
-  const privateRoot = path.join(path.resolve(workspace), '.lavatory');
+  const privateRoot = path.join(physicalWorkspace, '.lavatory');
   for (const { file, dir } of files) {
     if (!existsSync(file)) continue;
     let st;
@@ -1293,6 +1338,7 @@ function hasPrivateNegationRule(workspace, gitState) {
 
 function gitTrackedPrivateFiles(gitState, workspace) {
   const base = privatePathRelativeToRepo(gitState, workspace);
+  if (!base) return { error: true, tracked: false };
   const res = runGit(gitState.topLevel, ['--literal-pathspecs', 'ls-files', '--', base]);
   if (res.unavailable || res.status !== 0) return { error: true, tracked: false };
   return { error: false, tracked: res.stdout.trim().length > 0 };
@@ -1300,6 +1346,7 @@ function gitTrackedPrivateFiles(gitState, workspace) {
 
 function gitPrivateIgnored(gitState, workspace) {
   const base = privatePathRelativeToRepo(gitState, workspace);
+  if (!base) return { error: true, ignored: false };
   const probes = [
     `${base}/`,
     `${base}/${INTERNAL_DIR}/${DB_FILENAME}`,

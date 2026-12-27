@@ -659,7 +659,7 @@ test('MCP NOT_INITIALIZED guides workspace verification without creating .lavato
       assert.equal(mapRes.isError, true);
       const text = getToolText(mapRes);
       assert.match(text, /^ERROR NOT_INITIALIZED:/);
-      assert.equal(text.includes(path.resolve(wrongDir)), true);
+      assert.equal(text.includes(fs.realpathSync.native(wrongDir)), true);
       assert.doesNotMatch(text, /Run "lavatory init" first/i);
       assert.match(text, /verify/i);
       assert.match(text, /target project/i);
@@ -755,7 +755,7 @@ test('RC5 one-project MCP: readonly/full all tools pin B (cwd A), reject mismatc
     initRoot(rootB, 'proj-beta', 'Beta', '# Beta Menu\n');
     const subdir = path.join(rootB, 'nested-child');
     fs.mkdirSync(subdir, { recursive: true });
-    const realB = fs.realpathSync(rootB);
+    const realB = fs.realpathSync.native(rootB);
 
     // readonly: 3 tools; cwd=A, LAVATORY_WORKSPACE=A, --workspace=B pins B.
     const ro = await connectMcp(['--mode', 'readonly', '--workspace', rootB], { cwd: rootA, env: { LAVATORY_WORKSPACE: rootA } });
@@ -907,7 +907,7 @@ test('RC5 symlink boot alias accepts canonical B and rejects retargeted alias on
     try {
       const readAlias = await client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true, workspace: link } });
       assert.notEqual(readAlias.isError, true); assert.match(getToolText(readAlias), /BETA_UNIQUE_SENTINEL/);
-      const readCanonical = await client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true, workspace: fs.realpathSync(rootB) } });
+      const readCanonical = await client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true, workspace: fs.realpathSync.native(rootB) } });
       assert.notEqual(readCanonical.isError, true); assert.match(getToolText(readCanonical), /BETA_UNIQUE_SENTINEL/);
       const readOmitted = await client.callTool({ name: 'lav_read', arguments: { keys: ['shared-card'], full: true } });
       assert.notEqual(readOmitted.isError, true); assert.match(getToolText(readOmitted), /BETA_UNIQUE_SENTINEL/);

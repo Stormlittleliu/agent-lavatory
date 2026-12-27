@@ -56,7 +56,7 @@ function verifyPinnedWorkspace(serverConfig) {
   let currentRealPath;
   let stat;
   try {
-    currentRealPath = fs.realpathSync(serverConfig.bootPath);
+    currentRealPath = fs.realpathSync.native(serverConfig.bootPath);
     stat = fs.statSync(currentRealPath);
   } catch {
     return workspaceMismatchError(serverConfig.realPath);
@@ -140,7 +140,7 @@ function parseServerArgs(argv, env) {
   let realPath;
   let stat;
   try {
-    realPath = fs.realpathSync(bootPath);
+    realPath = fs.realpathSync.native(bootPath);
     stat = fs.statSync(realPath);
   } catch {
     throw new Error(`Startup workspace "${bootPath}" does not exist.`);

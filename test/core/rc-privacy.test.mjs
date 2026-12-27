@@ -454,3 +454,118 @@ test('.gitignore dangling symlink is refused and left untouched', (t) => {
     cleanup(sandbox);
   }
 });
+
+function shortPath83(dir) {
+  if (process.platform !== 'win32') return null;
+  const res = spawnSync(process.env.ComSpec || 'cmd.exe', [
+    '/d', '/s', '/c', `for %I in ("${dir}") do @echo %~sI`,
+  ], {
+    encoding: 'utf8',
+    windowsVerbatimArguments: true,
+    timeout: 5000,
+    env: childEnv(null),
+  });
+  if (res.error || res.status !== 0) return null;
+  const short = String(res.stdout || '').trim().split(/\r?\n/)[0];
+  if (!short || !fs.existsSync(short)) return null;
+  try {
+    const real = (p) => (typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native(p) : fs.realpathSync(p));
+    if (path.resolve(short).toLowerCase() === path.resolve(dir).toLowerCase()) return null;
+    if (real(short).toLowerCase() !== real(dir).toLowerCase()) return null;
+  } catch {
+    return null;
+  }
+  return short;
+}
+
+function assertNestedAliasForceReject(sandbox, nested, access, projectId) {
+  const filePath = dbPath(nested);
+  const handoffPath = path.join(nested, '.lavatory', 'HANDOFF.md');
+  const dbHashBefore = hashFile(filePath);
+  const handoffHashBefore = hashFile(handoffPath);
+  const before = snapshotTree(nested);
+  const res = initWorkspace({ workspace: access, force: true, projectId: 'must-not-replace' });
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'GIT_PRIVACY_UNSAFE');
+  assert.equal(hashFile(filePath), dbHashBefore);
+  assert.equal(hashFile(handoffPath), handoffHashBefore);
+  assert.deepEqual(snapshotTree(nested), before);
+  const map = readMap({ workspace: nested });
+  assert.equal(map.project.project_id, projectId);
+}
+
+function assertNestedAliasPrivacy(sandbox, repo, nested, access, projectId) {
+  const init = initWorkspace({ workspace: access, projectId });
+  assert.equal(init.ok, true, init.message);
+  assert.equal(doctorGitPrivacy(sandbox, access), 'ignored');
+  assertIgnored(sandbox, repo, 'packages/nested-app/.lavatory/HANDOFF.md');
+  assertIgnored(sandbox, access, '.lavatory/HANDOFF.md');
+  const status = runGit(sandbox, repo, ['status', '--porcelain', '--untracked-files=all']);
+  assert.equal(status.status, 0, status.stderr);
+  assert.equal(status.stdout.split(/\r?\n/).some((line) => line.includes('.lavatory')), false, status.stdout);
+
+  const nestedGitignore = path.join(nested, '.gitignore');
+  const originalGitignore = fs.readFileSync(nestedGitignore, 'utf8');
+
+  fs.writeFileSync(nestedGitignore, `${originalGitignore.trimEnd()}\n!.lavatory/\n`, 'utf8');
+  assertNotIgnored(sandbox, repo, 'packages/nested-app/.lavatory/HANDOFF.md');
+  assert.equal(doctorGitPrivacy(sandbox, access), 'not_ignored');
+  assertNestedAliasForceReject(sandbox, nested, access, projectId);
+  fs.writeFileSync(nestedGitignore, originalGitignore, 'utf8');
+
+  fs.rmSync(nestedGitignore);
+  const rootGitignore = path.join(repo, '.gitignore');
+  fs.writeFileSync(rootGitignore, '.lavatory/\n!packages/nested-app/.lavatory/\n', 'utf8');
+  assertNotIgnored(sandbox, repo, 'packages/nested-app/.lavatory/HANDOFF.md');
+  assert.equal(doctorGitPrivacy(sandbox, access), 'not_ignored');
+  assertNestedAliasForceReject(sandbox, nested, access, projectId);
+  fs.rmSync(rootGitignore);
+  fs.writeFileSync(nestedGitignore, originalGitignore, 'utf8');
+  assert.equal(doctorGitPrivacy(sandbox, access), 'ignored');
+
+  const handoffPath = path.join(nested, '.lavatory', 'HANDOFF.md');
+  const sentinel = 'TRACKED_NESTED_HANDOFF_SENTINEL\n';
+  fs.writeFileSync(handoffPath, sentinel, 'utf8');
+  const add = runGit(sandbox, repo, ['add', '-f', 'packages/nested-app/.lavatory/HANDOFF.md']);
+  assert.equal(add.status, 0, add.stderr);
+  assert.equal(doctorGitPrivacy(sandbox, access), 'tracked');
+  assertNestedAliasForceReject(sandbox, nested, access, projectId);
+  assert.equal(fs.readFileSync(handoffPath, 'utf8'), sentinel);
+}
+
+test('nested Git workspace through directory alias stays ignored and refuses negation and tracked HANDOFF', (t) => {
+  const sandbox = makeSandbox('lav-rc-alias-dirlink-');
+  const repo = path.join(sandbox.base, 'repo');
+  const nested = path.join(repo, 'packages', 'nested-app');
+  try {
+    fs.mkdirSync(nested, { recursive: true });
+    initGitRepo(sandbox, repo);
+    const access = path.join(sandbox.base, 'nested-alias');
+    if (!symlinkOrSkip(t, nested, access, process.platform === 'win32' ? 'junction' : 'dir')) return;
+    assertNestedAliasPrivacy(sandbox, repo, nested, access, 'alias-nested-demo');
+  } finally {
+    cleanup(sandbox);
+  }
+});
+
+test('nested Git workspace through Windows 8.3 path stays ignored and refuses negation and tracked HANDOFF', (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('8.3 short-path alias is Windows-specific');
+    return;
+  }
+  const sandbox = makeSandbox('lav-rc-alias-short83-');
+  const repo = path.join(sandbox.base, 'repo');
+  const nested = path.join(repo, 'packages', 'nested-app');
+  try {
+    fs.mkdirSync(nested, { recursive: true });
+    initGitRepo(sandbox, repo);
+    const access = shortPath83(nested);
+    if (!access) {
+      t.skip('8.3 short path unavailable for temporary fixture directory');
+      return;
+    }
+    assertNestedAliasPrivacy(sandbox, repo, nested, access, 'short83-nested-demo');
+  } finally {
+    cleanup(sandbox);
+  }
+});
