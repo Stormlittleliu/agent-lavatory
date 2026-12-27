@@ -90,7 +90,10 @@ node "/abs/path/to/your-project/.lavatory/tools/lav.mjs" read --all --workspace 
 **可选本地 MCP**：
 - 默认 `--mode readonly`，仅暴露 3 个只读工具（`lav_map`、`lav_search`、`lav_read`）；显式 `--mode full` 或 `LAVATORY_MODE=full` 才暴露 5 个（增加 `lav_write`、`lav_focus`）。显式 `--mode` 优先，`LAVATORY_MODE` **不会覆盖** `--mode readonly`。
 - **配置在启动时钉定 MCP 根目录**：工作区解析顺序为显式 `--workspace` > 环境变量 `LAVATORY_WORKSPACE` > 启动时进程目录 `process.cwd()`，MCP 进程启动后根目录即被钉定，且目标路径应与 CLI `--workspace` 指向同一已初始化项目。**切换目标项目或修改工作区配置后，必须先更新配置并停止/重启宿主（或重启 MCP 进程）**，否则会继续读取启动时钉定的旧根目录（stale root）。
-- **不走 `npx`**：本地 `0.4.0` 打包版使用 `node` 启动隔离 prefix 中已安装的 `launcher.mjs` 绝对路径（Linux / macOS 示例，Windows 将路径换为 `"C:\path\to\lavatory-prefix\..."` 与 `"C:\path\to\your-project"`）：
+- **Codex 线程 `cwd` 与 shell `cd` 的区别**：在 Codex 中，shell 里执行 `cd` 只改变该次命令的工作目录，**不会**改变 Codex 线程根目录或已启动 MCP 进程的工作区。当实际目标项目与线程根目录不同时：先核对目标项目的绝对路径，**绝不在错误的 `cwd` 上执行 `init`**；单次 CLI 操作显式传 `--workspace "/abs/path/to/your-project"`，或先 `cd` 进入目标项目再运行该项目内的 `.lavatory/tools/lav.mjs` 薄垫片；若需 Codex 会话或 MCP 指向该目标，请直接以目标目录重新打开为 Codex 项目，或在**该项目的专用 MCP 进程**中钉定 `--workspace` 后重启宿主/MCP（**不要在全局/共享 MCP 配置中全局钉定单一路径**）。
+- **不走 `npx`（显式 `node` 启动隔离安装）**：本地 `0.4.0` 打包版使用 `node` 启动隔离 prefix 中已安装的 `launcher.mjs` 绝对路径，并显式传入 `--workspace`（JSON 中勿使用未转义单反斜杠，Windows 路径统一使用正斜杠 `C:/...`）：
+
+Linux / macOS：
 
 ```json
 {
@@ -100,17 +103,36 @@ node "/abs/path/to/your-project/.lavatory/tools/lav.mjs" read --all --workspace 
       "args": [
         "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/mcp/launcher.mjs",
         "--mode",
-        "readonly"
-      ],
-      "env": {
-        "LAVATORY_WORKSPACE": "/abs/path/to/your-project"
-      }
+        "readonly",
+        "--workspace",
+        "/abs/path/to/your-project"
+      ]
     }
   }
 }
 ```
 
-（若宿主支持直接传参，也可改用 `"--workspace", "/abs/path/to/your-project"` 替代环境变量。）
+Windows：
+
+```json
+{
+  "mcpServers": {
+    "mcp-agent-lavatory": {
+      "command": "node",
+      "args": [
+        "C:/path/to/lavatory-prefix/node_modules/agent-lavatory/src/mcp/launcher.mjs",
+        "--mode",
+        "readonly",
+        "--workspace",
+        "C:/path/to/your-project"
+      ]
+    }
+  }
+}
+```
+
+（若宿主不便传参，也可改用 `"env": { "LAVATORY_WORKSPACE": "..." }` 替代 `--workspace`。）
+- **随包 `plugin/.mcp.json` 的适用前提**：随包默认的 `plugin/.mcp.json` 依赖 `PATH` 能解析到正确版本的 `agent-lavatory`；仅执行 `npm install --prefix` 并不会把它加入 `PATH`。在隔离 `--prefix` 安装场景下，请直接使用上方显式 `node` + `launcher.mjs` 绝对路径配置，而不要直接套用随包 `plugin/.mcp.json`。
 
 **显式写入**（推荐，不依赖 MCP；无需 `cd`）：
 

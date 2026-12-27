@@ -26,6 +26,8 @@ Before (cluttered)        After (clean + private)
 
 Unpublished (**not on npm**; no `npx`). Requires **Node >= 24.15.0** + **SQLite FTS5** (`init` fails closed without it). CLI: `lavatory`; shim: `node .lavatory/tools/lav.mjs`. Run lines separately (no `&&` in PS 5.1).
 
+Existing `.lavatory/`? Stop writers, back it up outside the repo, and follow the [upgrade guide](docs/hosts.md) instead of fresh setup below.
+
 ```sh
 # 1. Supplied .tgz: skip to npm install -g in artifact dir. Source:
 cd /path/to/agent-lavatory
@@ -47,7 +49,8 @@ lavatory read --all
 ## Assistant Prompt
 
 ```text
-Stop writers and back up any existing .lavatory/ outside the repo first. Run lines separately (no && in PS 5.1).
+If .lavatory/ already exists, stop writers, back it up outside the repo, upgrade via docs/hosts.md, and skip below.
+Fresh setup: run lines separately (no && in PS 5.1).
 Supplied .tgz: in artifact dir, run `npm install -g ./agent-lavatory-0.4.0.tgz` (no pack).
 From source: `cd` to source, `npm pack --ignore-scripts`, then `npm install -g ./agent-lavatory-0.4.0.tgz`.
 Verify `lavatory --version` is 0.4.0, `cd` to target project, check `pwd` before `lavatory init`, and check all `lavatory doctor --json` fields (not just ok:true).

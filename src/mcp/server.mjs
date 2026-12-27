@@ -40,7 +40,7 @@ function parseServerArgs(argv, env) {
       mode = token.slice('--mode='.length).trim();
     } else if (token === '--workspace') {
       const next = argv[i + 1];
-      if (!next || next.startsWith('--')) {
+      if (!next || next.startsWith('--') || !next.trim()) {
         throw new Error('Missing value for --workspace.');
       }
       workspace = next.trim();
@@ -62,6 +62,24 @@ function parseServerArgs(argv, env) {
 }
 
 function formatError(payload) {
+  if (payload.code === 'NOT_INITIALIZED') {
+    const rawMessage = typeof payload.message === 'string' ? payload.message.trim() : '';
+    const baseMessage = rawMessage
+      .replace(/\s*Run\s+"lavatory init"\s+first\.?\s*$/i, '')
+      .trim();
+    const workspacePath =
+      typeof payload.workspace === 'string' && payload.workspace.trim()
+        ? payload.workspace.trim()
+        : '';
+    const location =
+      baseMessage || (workspacePath ? `No .lavatory store found at ${workspacePath}.` : 'No .lavatory store found.');
+    const locationWithPeriod = location.endsWith('.') ? location : `${location}.`;
+    return (
+      `ERROR NOT_INITIALIZED: ${locationWithPeriod} ` +
+      'Verify this is the target project before running init. ' +
+      'If this MCP server is pointing at the wrong directory, pass --workspace <target-dir> or set LAVATORY_WORKSPACE=<target-dir> and restart the MCP server.'
+    );
+  }
   let text = `ERROR ${payload.code}: ${payload.message}`;
   if (payload.current_version !== undefined) {
     text += ` (current_version=${payload.current_version})`;

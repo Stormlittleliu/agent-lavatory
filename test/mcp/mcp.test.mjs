@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { ENGINE_VERSION, initWorkspace } from '../../src/core/lav-engine.mjs';
+import { ENGINE_VERSION, initWorkspace, saveCard } from '../../src/core/lav-engine.mjs';
 import { PACKAGE_VERSION } from '../../src/core/version.mjs';
 
 const LAUNCHER_PATH = path.resolve('src/mcp/launcher.mjs');
@@ -579,5 +579,92 @@ test('MCP write successes surface projection_warning with committed, do-not-retr
   } finally {
     await client.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('MCP NOT_INITIALIZED guides workspace verification without creating .lavatory, explicit target reads right project across cwd, and whitespace --workspace is rejected', async () => {
+  const wrongDir = makeTempDir('lav-v04-wrong-cwd-');
+  const targetDir = makeTempDir('lav-v04-target-ws-');
+  try {
+    initWorkspace({
+      workspace: targetDir,
+      projectId: 'explicit-target-demo',
+      projectSummary: 'Explicit target workspace test',
+      domains: { core: 'Core domain' },
+    });
+    const saved = saveCard({
+      workspace: targetDir,
+      key: 'target-workspace-card',
+      category: 'decision',
+      domain: 'core',
+      title: 'Target Workspace Card',
+      summary: 'Explicit target sentinel',
+      body: 'Card stored only in the explicit target workspace.',
+      expectedVersion: 0,
+    });
+    assert.equal(saved.ok, true);
+
+    // 1. Wrong cwd -> actionable NOT_INITIALIZED guidance, no .lavatory/ created
+    const wrongMcp = await connectMcp([], { cwd: wrongDir });
+    try {
+      const mapRes = await wrongMcp.client.callTool({ name: 'lav_map', arguments: {} });
+      assert.equal(mapRes.isError, true);
+      const text = getToolText(mapRes);
+      assert.match(text, /^ERROR NOT_INITIALIZED:/);
+      assert.equal(text.includes(path.resolve(wrongDir)), true);
+      assert.doesNotMatch(text, /Run "lavatory init" first/i);
+      assert.match(text, /verify/i);
+      assert.match(text, /target project/i);
+      assert.match(text, /--workspace/);
+      assert.match(text, /LAVATORY_WORKSPACE/);
+      assert.match(text, /restart/i);
+      assert.equal(fs.existsSync(path.join(wrongDir, '.lavatory')), false);
+    } finally {
+      await wrongMcp.client.close();
+    }
+
+    // 2. Explicit --workspace with different cwd reads the target project and never creates .lavatory/ in wrongDir
+    const flagMcp = await connectMcp(['--workspace', targetDir], { cwd: wrongDir });
+    try {
+      const readRes = await flagMcp.client.callTool({
+        name: 'lav_read',
+        arguments: { keys: ['target-workspace-card'] },
+      });
+      assert.notEqual(readRes.isError, true);
+      const readText = getToolText(readRes);
+      assert.match(readText, /\[target-workspace-card\]/);
+      assert.match(readText, /Explicit target sentinel/);
+      assert.equal(fs.existsSync(path.join(wrongDir, '.lavatory')), false);
+    } finally {
+      await flagMcp.client.close();
+    }
+
+    // 3. Explicit LAVATORY_WORKSPACE with different cwd also reads the target project
+    const envMcp = await connectMcp([], {
+      cwd: wrongDir,
+      env: { LAVATORY_WORKSPACE: targetDir },
+    });
+    try {
+      const mapRes = await envMcp.client.callTool({ name: 'lav_map', arguments: {} });
+      assert.notEqual(mapRes.isError, true);
+      assert.match(getToolText(mapRes), /target-workspace-card/);
+      assert.equal(fs.existsSync(path.join(wrongDir, '.lavatory')), false);
+    } finally {
+      await envMcp.client.close();
+    }
+
+    // 4. Whitespace-only --workspace (separate-form and equals-form) fails fast rather than falling back to cwd
+    const separateWhitespace = runLauncher(['--workspace', '   '], { cwd: targetDir });
+    assert.equal(separateWhitespace.error, undefined, 'whitespace --workspace should not hang');
+    assert.equal(separateWhitespace.status, 1);
+    assert.match(separateWhitespace.stderr, /Missing value for --workspace\./);
+
+    const equalsWhitespace = runLauncher(['--workspace=   '], { cwd: targetDir });
+    assert.equal(equalsWhitespace.error, undefined, 'whitespace --workspace= should not hang');
+    assert.equal(equalsWhitespace.status, 1);
+    assert.match(equalsWhitespace.stderr, /Missing value for --workspace\./);
+  } finally {
+    fs.rmSync(wrongDir, { recursive: true, force: true });
+    fs.rmSync(targetDir, { recursive: true, force: true });
   }
 });

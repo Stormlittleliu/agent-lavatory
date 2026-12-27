@@ -26,7 +26,9 @@ Before (根目录散落)         After (干净仓库 + 私有记忆)
 
 仅本地预发布（**未上 npm**，勿用 `npx`）。需 **Node.js >= 24.15.0** 且内置 **SQLite FTS5**（缺 FTS5 则 `init` 拒绝）。CLI 为 `lavatory`，垫片为 `node .lavatory/tools/lav.mjs`。
 
-已有产物 `.tgz` 直接在产物目录安装（无需打包）；从源码则先 `cd` 源码打包再全局安装。逐行执行（Windows PowerShell 5.1 不支持 `&&`）；演示需源码仓库。
+已有 .lavatory/？先停写、库外备份，按[升级指南](docs/hosts.md)隔离升级，勿照下方新装。
+
+已有 `.tgz` 直接在产物目录安装；从源码先 `cd` 打包再全局安装。逐行执行（PS 5.1 不支持 `&&`）；演示需源码。
 
 ```sh
 # 1. 源码先打包再安装（已有 .tgz 跳过前两行，在产物目录安装）：
@@ -46,13 +48,13 @@ lavatory save --key test-db-migration --category decision --title "测试库重�
 lavatory read --all
 ```
 
-## 可复制助手提示（备份、安装与验证）
+## 可复制助手提示
 
 ```text
-安装/升级前停写并把已有 .lavatory/ 备到仓库外；逐行执行（Windows PowerShell 5.1 勿用 &&）。
-产物 .tgz：在产物目录直接 npm install -g ./agent-lavatory-0.4.0.tgz（无需打包）。
-从源码：先 cd 源码目录，运行 npm pack --ignore-scripts，再 npm install -g ./agent-lavatory-0.4.0.tgz。
-运行 lavatory --version 确认 0.4.0，再 cd 目标项目、先 pwd 核对目录，执行 lavatory init 和 lavatory doctor --json（查全部字段，勿只看 ok:true）。
+如已有 .lavatory/，停写并库外备份，按 docs/hosts.md 升级，跳过下文。
+产物 .tgz：产物目录运行 npm install -g ./agent-lavatory-0.4.0.tgz（逐行，PS 5.1 无 &&）。
+从源码：cd 源码目录，npm pack --ignore-scripts，再 npm install -g ./agent-lavatory-0.4.0.tgz。
+运行 lavatory --version 确认 0.4.0；cd 目标项目并 pwd 核对，执行 lavatory init 与 lavatory doctor --json（查全部字段，勿只看 ok:true）。
 后续先读 .lavatory/HANDOFF.md，按需 lavatory read --all（或 node .lavatory/tools/lav.mjs read --all）；勿读 .internal/，勿散落 PLAN.md/TODO.md，仅决策变化时写入。
 ```
 
