@@ -846,8 +846,10 @@ async function main() {
         );
       }
 
+      const jotWorkspace = path.join(tempRoot, 'jot-dedup-workspace');
+      let jotFirstKey = null;
+      let jotFirstSummary = null;
       await check('installed CLI jot deduplicates repeated short Chinese notes via show --json', () => {
-        const jotWorkspace = path.join(tempRoot, 'jot-dedup-workspace');
         const jotText = '安装后中文记录去重验证';
         const callCliJson = (args, label, cwd = jotWorkspace) => {
           const json = parseJsonOutput(
@@ -882,8 +884,116 @@ async function main() {
         assert.equal(card.key, firstKey, 'show --json card.key must match jot card.key');
         assert.equal(card.version, 1, 'show --json card.version must be 1');
         assert.equal(card.summary, jotText, 'show --json card.summary must match jot text');
+        jotFirstKey = firstKey;
+        jotFirstSummary = jotText;
         return `1 card, key=${firstKey}, active=1, duplicate=false->true, v1`;
       });
+
+      if (jotFirstKey) {
+        let jotDomain = null;
+        let jotUpdatedBody = null;
+        await check('installed CLI read KEY --json matches show and detects stale v1 snapshot after v2 update', () => {
+          const callCliJson = (args, label) => {
+            const json = parseJsonOutput(
+              runNode([cliPath, ...args, '--workspace', jotWorkspace, '--json'], { cwd: tempRoot, label }),
+              label,
+            );
+            assert.equal(json.ok, true, `${label} did not return ok=true`);
+            return json;
+          };
+
+          const readV1 = callCliJson(['read', jotFirstKey], 'installed CLI read v1');
+          assert.ok(Array.isArray(readV1.cards), 'read v1 cards must be an array');
+          assert.equal(readV1.cards.length, 1, `expected 1 card from read v1, got ${readV1.cards.length}`);
+          const cardV1 = readV1.cards[0];
+          assert.equal(cardV1.key, jotFirstKey, 'read v1 card.key must match jot key');
+          assert.equal(cardV1.version, 1, 'read v1 card.version must be 1');
+          assert.equal(cardV1.status, 'active', 'read v1 card.status must be active');
+
+          const showV1 = callCliJson(['show'], 'installed CLI show v1 compare');
+          assert.equal(showV1.cards?.length, 1, 'show v1 must contain 1 card');
+          assert.equal(showV1.cards[0].key, cardV1.key, 'show v1 key must match read v1 key');
+          assert.equal(showV1.cards[0].version, cardV1.version, 'show v1 version must match read v1 version');
+          assert.equal(showV1.cards[0].summary, jotFirstSummary, 'show v1 summary must match jot text');
+
+          const updatedSummary = '安装后中文记录已更新至v2';
+          const updatedBody = 'VERIFY_INSTALLED_JOT_UPDATED_V2';
+          const domain = cardV1.domain || 'global';
+          const savedV2 = callCliJson(
+            [
+              'save',
+              '--key',
+              jotFirstKey,
+              '--category',
+              'note',
+              '--domain',
+              domain,
+              '--title',
+              cardV1.title || 'Jot Verification Note',
+              '--summary',
+              updatedSummary,
+              '--body',
+              updatedBody,
+              '--expected-version',
+              '1',
+            ],
+            'installed CLI save jot card to v2',
+          );
+          assert.equal(savedV2.card?.key, jotFirstKey, 'save v2 card.key must match jot key');
+          assert.equal(savedV2.card?.version, 2, 'save v2 card.version must be 2');
+          assert.equal(savedV2.card?.status, 'active', 'save v2 card.status must be active');
+
+          const readV2 = callCliJson(['read', jotFirstKey], 'installed CLI read v2');
+          assert.ok(Array.isArray(readV2.cards), 'read v2 cards must be an array');
+          assert.equal(readV2.cards.length, 1, `expected 1 card from read v2, got ${readV2.cards.length}`);
+          const cardV2 = readV2.cards[0];
+          assert.equal(cardV2.key, jotFirstKey, 'read v2 card.key must match jot key');
+          assert.equal(cardV2.version, 2, 'read v2 card.version must be 2');
+          assert.equal(cardV2.status, 'active', 'read v2 card.status must be active');
+          assert.notEqual(cardV2.version, cardV1.version, 'v1 snapshot must be stale after v2 update');
+          assert.equal(cardV2.summary, updatedSummary, 'read v2 summary must reflect update');
+          assert.equal(cardV2.body, updatedBody, 'read v2 body must reflect update');
+
+          const showV2 = callCliJson(['show'], 'installed CLI show v2 after update');
+          assert.equal(showV2.cards?.length, 1, `expected no duplicates after v2 update, got ${showV2.cards?.length}`);
+          assert.equal(showV2.counts?.active, 1, `expected counts.active=1 after v2 update, got ${showV2.counts?.active}`);
+          assert.equal(showV2.cards[0].key, jotFirstKey, 'show v2 key must match jot key');
+          assert.equal(showV2.cards[0].version, 2, 'show v2 version must be 2');
+          assert.equal(showV2.cards[0].summary, updatedSummary, 'show v2 summary must reflect update');
+          jotDomain = domain;
+          jotUpdatedBody = updatedBody;
+          return `read/show aligned v1->v2, status=active, key=${jotFirstKey}, no duplicates`;
+        });
+
+        if (jotUpdatedBody && jotDomain) {
+          await check('installed CLI show --html after v2 update renders domain distribution, verify command, v2, and redacts body', () => {
+            const htmlRes = runNode(
+              [cliPath, 'show', '--html', '--workspace', jotWorkspace],
+              { cwd: tempRoot, label: 'installed CLI show --html after v2 update' },
+            );
+            const html = htmlRes.stdout;
+            assert.match(html, /^<!doctype html>/i, 'show --html must emit an HTML document');
+            assert.ok(html.includes('class="domain-panel"'), 'show --html missing domain-panel section');
+            assert.ok(html.includes('领域分布'), 'show --html missing 领域分布 title');
+            assert.ok(
+              html.includes(`<td class="domain-col-name">${jotDomain}</td>`),
+              `show --html missing domain ${jotDomain} in domain distribution table`,
+            );
+            const verifyCmd = `lavatory read ${jotFirstKey}`;
+            assert.ok(html.includes(`<code>${verifyCmd}</code>`), `show --html missing verify command: ${verifyCmd}`);
+            assert.ok(html.includes('<code>status=active</code>'), 'show --html missing status=active verify hint');
+            assert.ok(html.includes('<code>v2</code>'), 'show --html missing v2 in verify hint');
+            assert.ok(html.includes('<span class="meta-version">v2</span>'), 'show --html missing v2 in card metadata');
+            assert.equal(html.includes(jotUpdatedBody), false, `show --html leaked card body marker ${jotUpdatedBody}`);
+            assert.equal(
+              htmlRes.stderr.includes(jotUpdatedBody),
+              false,
+              `show --html stderr leaked card body marker ${jotUpdatedBody}`,
+            );
+            return `html domain=${jotDomain}, verify=${verifyCmd}, v2, body marker redacted`;
+          });
+        }
+      }
     } else if (!cliPath || !launcherPath) {
       await check('functional checks require installed bin entries', () => {
         throw new Error('installed bin entries are unavailable');

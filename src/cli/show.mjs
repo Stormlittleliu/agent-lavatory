@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { summarizeCards } from './show-insights.mjs';
 
 const SHOW_HELP = [
   'lavatory — Agent Lavatory (show)',
@@ -269,10 +270,20 @@ export function renderTerminal(report) {
       lines.push('  2) lavatory show --open（重新生成并打开快照；终端查看用 lavatory show）');
     }
   } else {
+    const insights = summarizeCards(cards);
+    const unknownPart = insights.unknown > 0 ? ` | 未知=${insights.unknown}` : '';
+    lines.push(`版本分布 (当前有效卡): 首版=${insights.first} | 多版本=${insights.multi}${unknownPart}`);
+    const topDomains = insights.domains.slice(0, 3).map((item) => {
+      const latestPart = item.latest ? `, ${item.latest}` : '';
+      return `${safeText(item.domain)}(${item.total}${latestPart})`;
+    });
+    const remaining = insights.domains.length - topDomains.length;
+    lines.push(`领域分布 (卡片数, 最近更新 UTC): ${topDomains.join(' / ')}${remaining > 0 ? ` | 其余 ${remaining} 域` : ''}`);
     lines.push(`有效卡片 (${cards.length}):`);
     for (const card of cards) {
       lines.push(`  - [${safeText(card?.key)}] ${safeText(card?.title)} | v${safeText(card?.version)}`);
     }
+    lines.push('核验: 在同一项目运行 lavatory read <key>，对照 status=active 和版本号。');
   }
 
   return lines.join('\n');

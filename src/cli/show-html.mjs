@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { extractUtcDate, summarizeCards } from './show-insights.mjs';
 
 const SCRIPT = `
 (() => {
@@ -594,6 +595,100 @@ h1 {
   color: var(--muted-2);
   font-size: 11.5px;
 }
+.stats-note {
+  margin: -10px 0 14px;
+  color: var(--muted-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.domain-panel {
+  margin: 0 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--card);
+  overflow: hidden;
+  min-width: 0;
+}
+.domain-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  padding: 9px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.domain-summary::-webkit-details-marker { display: none; }
+.domain-summary:focus-visible { outline-offset: -2px; border-radius: 10px; }
+.domain-panel[open] .chevron { transform: rotate(90deg); }
+.domain-title {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+.domain-meta {
+  margin-left: auto;
+  color: var(--muted-2);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.domain-body {
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.domain-note {
+  margin: 8px 0;
+  color: var(--muted-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.domain-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.domain-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.domain-table th,
+.domain-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+  vertical-align: top;
+}
+.domain-table th {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  background: #faf8f3;
+}
+.domain-table tbody tr:last-child td { border-bottom: 0; }
+.domain-table td.domain-col-name {
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.domain-table th.domain-col-num,
+.domain-table td.domain-col-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.domain-table th.domain-col-date,
+.domain-table td.domain-col-date {
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 .error-panel {
   margin: 0 0 16px;
@@ -968,6 +1063,19 @@ h1 {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+.first-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #3730a3;
+  font-size: 10px;
+  font-weight: 700;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .promotion-flag {
   flex: none;
   padding: 2px 8px;
@@ -998,6 +1106,25 @@ h1 {
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   background: #f8fafc;
+}
+.card-verify {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #faf8f3;
+}
+.card-verify-title {
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+.card-verify-desc {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 .card-optional-title {
   color: #334155;
@@ -1443,6 +1570,7 @@ h1 {
   .review-flag { font-size: 10px; padding: 1px 6px; }
   .promotion-flag { font-size: 10px; padding: 1px 6px; }
   .recent-meta { margin-left: 0; }
+  .domain-meta { margin-left: 0; }
   .review-jump { margin-left: 0; }
   .handoff-box,
   .recent-panel,
@@ -1501,10 +1629,7 @@ function formatSnapshotTime(date = new Date()) {
 }
 
 function formatDate(value) {
-  const raw = asText(value).trim();
-  if (raw === '') return '—';
-  const match = raw.match(/^(\d{4}-\d{2}-\d{2})/);
-  return match ? match[1] : raw;
+  return extractUtcDate(value) ?? '—';
 }
 
 function promotedInfo(card) {
@@ -1527,7 +1652,15 @@ const INVISIBLE_CONTROL_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\
 const MAX_VERSION_LENGTH = 64;
 const SAFE_SEMVER_RE = /^[vV]?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const SAFE_CARD_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const VERIFY_CARD_KEY_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 const SAFE_CARD_VERSION_RE = /^[vV]?\d{1,6}$/;
+
+function cardVersionKind(value) {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1) {
+    return value === 1 ? 'first' : 'multi';
+  }
+  return 'unknown';
+}
 const MAX_SAFE_PATH_LENGTH = 200;
 const MAX_SAFE_PATH_SEGMENTS = 16;
 const SAFE_PATH_SEGMENT_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
@@ -1706,7 +1839,19 @@ function renderCardOptionalHints(optionalList) {
   </div>`;
 }
 
-function renderCard(card, hints, index) {
+function renderCardVerify(card, allowVerify = true) {
+  if (!allowVerify) return '';
+  const rawKey = card.key;
+  const rawVersion = card.version;
+  if (typeof rawKey !== 'string' || !VERIFY_CARD_KEY_RE.test(rawKey)) return '';
+  if (typeof rawVersion !== 'number' || !Number.isSafeInteger(rawVersion) || rawVersion < 1) return '';
+  return `<div class="card-verify" data-no-search="true">
+        <span class="card-verify-title">核对当前版本</span>
+        <p class="card-verify-desc">在同一项目根目录运行 <code>lavatory read ${escapeHtml(rawKey)}</code>，对照 <code>status=active</code> 和 <code>v${escapeHtml(rawVersion)}</code>；实时结果可能与当前快照不同。</p>
+      </div>`;
+}
+
+function renderCard(card, hints, index, allowVerify = true) {
   const key = asText(card.key);
   const title = asText(card.title) || '未命名卡片';
   const category = asText(card.category);
@@ -1730,7 +1875,7 @@ function renderCard(card, hints, index) {
   const hasReview = cardReviewHints.length > 0;
   const hasPromotionGap = cardOptionalHints.length > 0;
   const cardTextPrompt = buildCardTextPrompt(card);
-  const isUpdated = typeof card.version === 'number' && Number.isFinite(card.version) && card.version > 1;
+  const isUpdated = cardVersionKind(card.version) === 'multi';
 
   let diffText;
   if (!promoted.has) {
@@ -1773,6 +1918,7 @@ function renderCard(card, hints, index) {
       </dl>
       ${renderCardHints(cardReviewHints, card)}
       ${renderCardOptionalHints(cardOptionalHints)}
+      ${renderCardVerify(card, allowVerify)}
       <div class="card-copy-box copy-box" data-no-search="true">
         <div class="card-copy-actions">
           <button class="copy-btn-secondary" type="button" data-action="copy-card-text" hidden>复制单卡文本</button>
@@ -1801,13 +1947,13 @@ export function renderHtml(report) {
   const isError = source.ok === false;
   const project = asText(source.project).trim() || '未命名项目';
   const packageVersion = safePackageVersion(source.package_version);
-  const counts = source.counts && typeof source.counts === 'object' && !Array.isArray(source.counts)
+  const counts = !isError && source.counts && typeof source.counts === 'object' && !Array.isArray(source.counts)
     ? source.counts
     : {};
-  const cards = Array.isArray(source.cards)
+  const cards = !isError && Array.isArray(source.cards)
     ? source.cards.filter((card) => card && typeof card === 'object' && !Array.isArray(card))
     : [];
-  const hints = Array.isArray(source.hints)
+  const hints = !isError && Array.isArray(source.hints)
     ? source.hints.filter((hint) => hint && typeof hint === 'object' && !Array.isArray(hint))
     : [];
 
@@ -1821,6 +1967,8 @@ export function renderHtml(report) {
   const archivedCount = toCount(counts.archived, 0);
   const supersededCount = toCount(counts.superseded, 0);
   const updatedCount = toCount(counts.updated, 0);
+  const showInsights = !isError && cards.length > 0;
+  const insights = showInsights ? summarizeCards(cards) : null;
   const reviewHints = hints.filter((hint) => asText(hint.kind) !== 'promotion_gap');
   const promotionGapHints = hints.filter((hint) => asText(hint.kind) === 'promotion_gap');
   const reviewCardCount = cards.filter((card) => {
@@ -1924,26 +2072,68 @@ export function renderHtml(report) {
       </details>
     </section>`;
 
+  const domainHtml = showInsights && insights.domains.length > 0
+    ? `<details class="domain-panel">
+        <summary class="domain-summary">
+          ${CHEVRON_SVG}
+          <span class="domain-title">领域分布</span>
+          <span class="domain-meta">共 ${escapeHtml(insights.domains.length)} 个领域</span>
+        </summary>
+        <div class="domain-body">
+          <p class="domain-note">按有效卡数排列，最近更新时间按 UTC。</p>
+          <div class="domain-table-wrap">
+            <table class="domain-table">
+              <thead>
+                <tr>
+                  <th scope="col">领域</th>
+                  <th scope="col" class="domain-col-num">有效数</th>
+                  <th scope="col" class="domain-col-date">最近更新日</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${insights.domains.map((item) => {
+                  const latest = item.latest ? escapeHtml(item.latest) : '';
+                  const latestCell = latest
+                    ? `<time datetime="${latest}">${latest}</time>`
+                    : '—';
+                  return `<tr>
+                  <td class="domain-col-name">${escapeHtml(item.domain)}</td>
+                  <td class="domain-col-num">${escapeHtml(item.total)}</td>
+                  <td class="domain-col-date">${latestCell}</td>
+                </tr>`;
+                }).join('\n                ')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </details>`
+    : '';
+
   const recentCards = cards.slice(0, 5);
   const recentHtml = recentCards.length > 0
     ? `<section class="recent-panel" aria-label="最近变化">
         <div class="recent-head">
           <h2 class="recent-title">最近变化</h2>
-          <span class="recent-sub">按更新时间倒序 · 前 ${escapeHtml(recentCards.length)} 张</span>
+          <span class="recent-sub">按更新时间倒序 · 前 ${escapeHtml(recentCards.length)} 张（当前有效卡，不代表本轮）</span>
         </div>
         <ul class="recent-list">
           ${recentCards.map((card, idx) => {
             const cat = asText(card.category);
             const catClass = Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, cat) ? cat : 'other';
             const catLabel = CATEGORY_LABELS[cat] || cat || '未分类';
-            const isUpdated = typeof card.version === 'number' && Number.isFinite(card.version) && card.version > 1;
+            const versionKind = cardVersionKind(card.version);
+            const versionTag = versionKind === 'first'
+              ? '<span class="first-tag">首版</span>'
+              : versionKind === 'multi'
+                ? '<span class="updated-tag">已更新</span>'
+                : '';
             const dateStr = formatDate(card.updated_at);
             return `<li class="recent-item">
               <a class="recent-link" href="#card-${idx}">${escapeHtml(asText(card.title) || asText(card.key) || '未命名卡片')}</a>
               <span class="recent-meta">
                 <span class="badge cat-${catClass}">${escapeHtml(catLabel)}</span>
                 <span>${escapeHtml(versionLabel(card.version))}</span>
-                ${isUpdated ? '<span class="updated-tag">已更新</span>' : ''}
+                ${versionTag}
                 <time>${escapeHtml(dateStr)}</time>
               </span>
             </li>`;
@@ -1959,7 +2149,7 @@ export function renderHtml(report) {
       </div>`
     : '';
 
-  const cardsHtml = cards.map((card, idx) => renderCard(card, hints, idx)).join('\n');
+  const cardsHtml = cards.map((card, idx) => renderCard(card, hints, idx, !isError)).join('\n');
   const snapshotTime = formatSnapshotTime();
   const hasHistoryOnly = cards.length === 0 && (archivedCount > 0 || supersededCount > 0);
   const emptyStateHtml = isError || cards.length > 0
@@ -2033,8 +2223,13 @@ export function renderHtml(report) {
         <span class="stat"><span class="stat-value">${escapeHtml(decisionCount)}</span><span class="stat-label">决策</span></span>
         <span class="stat"><span class="stat-value">${escapeHtml(archivedCount)}</span><span class="stat-label">归档</span></span>
         <span class="stat"><span class="stat-value">${escapeHtml(supersededCount)}</span><span class="stat-label">已替代</span></span>
-        <span class="stat"><span class="stat-value">${escapeHtml(updatedCount)}</span><span class="stat-label">已更新</span></span>
+        ${showInsights
+          ? `<span class="stat"><span class="stat-value">${escapeHtml(insights.first)}</span><span class="stat-label">首版</span></span>
+        <span class="stat"><span class="stat-value">${escapeHtml(insights.multi)}</span><span class="stat-label">多版本</span></span>${insights.unknown > 0 ? `\n        <span class="stat"><span class="stat-value">${escapeHtml(insights.unknown)}</span><span class="stat-label">版本未知</span></span>` : ''}`
+          : `<span class="stat"><span class="stat-value">${escapeHtml(updatedCount)}</span><span class="stat-label">已更新</span></span>`}
       </div>
+      ${showInsights ? '<p class="stats-note">首版是 v1，多版本是 v2 及以上。两项只统计当前有效卡。</p>' : ''}
+      ${domainHtml}
 
       ${errorHtml}
       ${emptyStateHtml}
