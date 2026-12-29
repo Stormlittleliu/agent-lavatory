@@ -1057,3 +1057,84 @@ test('renderHtml uses fixed handoff prompt without dynamic injection and sanitiz
   assert.match(html, /\.review-flag\s*\{[\s\S]*?overflow-wrap:\s*anywhere;/);
   assert.match(html, /\.promotion-flag\s*\{[\s\S]*?overflow-wrap:\s*anywhere;/);
 });
+
+test('show empty-state HTML and terminal distinguish empty store vs history-only, include static snapshot timestamp, and leave JSON unchanged', (t) => {
+  const dir = createGitProject({ projectId: 'empty-onboarding', packageVersion: '0.4.2-rc.1' });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // 1. Truly empty store: JSON shape unchanged (no snapshot timestamp field added)
+  const { report: emptyReport } = showJson(dir);
+  assertReportShape(emptyReport);
+  assert.equal(emptyReport.cards.length, 0);
+  assert.equal(emptyReport.counts.active, 0);
+  assert.equal(emptyReport.counts.archived, 0);
+  assert.equal(emptyReport.counts.superseded, 0);
+  assert.equal(Object.prototype.hasOwnProperty.call(emptyReport, 'snapshot_time'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(emptyReport, 'generated_at'), false);
+
+  const { html: emptyHtml } = showHtml(dir);
+  assert.match(emptyHtml, /快照生成于\s*<time datetime="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z">\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC<\/time>/);
+  assert.match(emptyHtml, /静态快照不会自动更新/);
+  assert.match(emptyHtml, /刷新本页不会读取新记录/);
+  assert.match(emptyHtml, /在同一项目目录重新运行 <code>lavatory show --open<\/code> 查看最新/);
+  assert.doesNotMatch(emptyHtml, /还没有记录任何记忆/);
+  assert.doesNotMatch(emptyHtml, /记下第一条决定、概念或焦点/);
+  assert.doesNotMatch(emptyHtml, /\.empty-cmd\b/);
+  assert.match(emptyHtml, /<section id="empty-state" class="[^"]*\bempty-onboarding\b[^"]*"/);
+  assert.match(emptyHtml, /暂无有效卡片 · 两步开始/);
+  assert.match(emptyHtml, /lavatory jot "一条示例笔记"/);
+  assert.match(emptyHtml, /记一条仅保存在本机的项目笔记。/);
+  assert.match(emptyHtml, /最近变化/);
+  assert.match(emptyHtml, /搜索/);
+  assert.equal(emptyHtml.includes(dir), false, 'HTML must not embed workspace filesystem path');
+  assert.ok(emptyHtml.indexOf('id="empty-state"') < emptyHtml.indexOf('class="handoff-box'), 'empty onboarding should appear above handoff box');
+
+  const { text: emptyText } = showTerminal(dir);
+  assert.match(emptyText, /有效卡片 \(0\): 无/);
+  assert.match(emptyText, /1\) lavatory jot "一条示例笔记"（记一条仅保存在本机的项目笔记）/);
+  assert.match(emptyText, /2\) lavatory show --open/);
+  assert.doesNotMatch(emptyText, /你的第一条项目记忆/);
+  assert.equal(emptyText.includes(dir), false, 'terminal empty hint must not embed workspace path');
+
+  // 2. History-only store (archived card, zero active cards)
+  saveCardCli(dir, {
+    key: 'archived-note',
+    category: 'note',
+    title: 'Archived Note',
+    summary: 'Archived summary',
+    body: 'Archived body.',
+  });
+  archiveCli(dir, 'archived-note', 1);
+
+  const { report: historyReport } = showJson(dir);
+  assertReportShape(historyReport);
+  assert.equal(historyReport.cards.length, 0);
+  assert.equal(historyReport.counts.archived, 1);
+
+  const { html: historyHtml } = showHtml(dir);
+  assert.match(historyHtml, /<section id="empty-state" class="[^"]*\bempty-history\b[^"]*"/);
+  assert.match(historyHtml, /已有历史记录（归档 1、已替代 0）。/);
+  assert.doesNotMatch(historyHtml, /并非从未记录记忆/);
+  assert.doesNotMatch(historyHtml, /<section id="empty-state" class="[^"]*\bempty-onboarding\b[^"]*"/);
+  assert.doesNotMatch(historyHtml, /暂无有效卡片 · 两步开始/);
+  assert.doesNotMatch(historyHtml, /还没有记录任何记忆/);
+
+  const { text: historyText } = showTerminal(dir);
+  assert.match(historyText, /已有历史记录（归档=1，已替代=0）/);
+  assert.match(historyText, /lavatory jot "一条示例笔记"/);
+  assert.match(historyText, /lavatory show/);
+
+  // 3. Active card present: empty-state omitted, snapshot timestamp & static notice still present
+  saveCardCli(dir, {
+    key: 'live-note',
+    category: 'note',
+    title: 'Live Note',
+    summary: 'Live summary',
+    body: 'Live body.',
+  });
+  const { html: liveHtml } = showHtml(dir);
+  assert.match(liveHtml, /快照生成于\s*<time datetime="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z">\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC<\/time>/);
+  assert.match(liveHtml, /静态快照不会自动更新/);
+  assert.doesNotMatch(liveHtml, /id="empty-state"/);
+  assert.match(liveHtml, /Live Note/);
+});

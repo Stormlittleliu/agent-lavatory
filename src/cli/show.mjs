@@ -257,8 +257,17 @@ export function renderTerminal(report) {
   }
 
   if (cards.length === 0) {
+    const archived = Number(counts.archived) || 0;
+    const superseded = Number(counts.superseded) || 0;
     lines.push('有效卡片 (0): 无');
-    lines.push('提示: 使用 lavatory jot "<你的第一条项目记忆>" 快速记录。');
+    if (archived > 0 || superseded > 0) {
+      lines.push(`说明: 当前无有效卡片，已有历史记录（归档=${safeNumber(counts.archived)}，已替代=${safeNumber(counts.superseded)}）。`);
+      lines.push('提示: 如需记录新普通笔记，在项目根目录先运行 lavatory jot "一条示例笔记"，再运行 lavatory show（或 lavatory show --open）查看最新快照。');
+    } else {
+      lines.push('提示: 在项目根目录按顺序运行：');
+      lines.push('  1) lavatory jot "一条示例笔记"（记一条仅保存在本机的项目笔记）');
+      lines.push('  2) lavatory show --open（重新生成并打开快照；终端查看用 lavatory show）');
+    }
   } else {
     lines.push(`有效卡片 (${cards.length}):`);
     for (const card of cards) {

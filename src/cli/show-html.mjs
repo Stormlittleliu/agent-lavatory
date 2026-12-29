@@ -560,6 +560,14 @@ h1 {
   color: var(--muted);
   font-size: 13px;
 }
+.snapshot-meta {
+  margin: 7px 0 0;
+  color: var(--muted-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.snapshot-meta code { font-size: 11px; }
 
 .stats {
   display: flex;
@@ -1044,19 +1052,6 @@ h1 {
   resize: vertical;
   overflow-wrap: anywhere;
 }
-.empty-cmd {
-  display: inline-block;
-  margin-top: 10px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: #f1eef7;
-  color: #312e81;
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-  font-size: 12px;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
 
 .list-bar {
   display: flex;
@@ -1352,6 +1347,49 @@ h1 {
   margin: 0;
   font-size: 12.5px;
 }
+.empty-onboarding {
+  margin: 0 0 18px;
+  padding: 18px 20px;
+  text-align: left;
+  border-style: solid;
+  border-color: #c7d2fe;
+  background: linear-gradient(135deg, #f5f7ff 0%, var(--card) 100%);
+}
+.empty-history {
+  margin: 0 0 18px;
+  text-align: left;
+}
+.empty-steps {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+}
+.empty-steps li {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.empty-steps code {
+  align-self: flex-start;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: #f1eef7;
+  color: #312e81;
+  font-size: 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.empty-steps span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.empty-sub {
+  margin-top: 8px;
+}
 
 @media (max-width: 760px) {
   .app { grid-template-columns: 1fr; }
@@ -1455,6 +1493,11 @@ function versionLabel(value) {
   const raw = asText(value).trim();
   if (raw === '') return '—';
   return /^v/i.test(raw) ? raw : `v${raw}`;
+}
+
+function formatSnapshotTime(date = new Date()) {
+  const iso = date.toISOString();
+  return { iso, display: `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` };
 }
 
 function formatDate(value) {
@@ -1917,6 +1960,24 @@ export function renderHtml(report) {
     : '';
 
   const cardsHtml = cards.map((card, idx) => renderCard(card, hints, idx)).join('\n');
+  const snapshotTime = formatSnapshotTime();
+  const hasHistoryOnly = cards.length === 0 && (archivedCount > 0 || supersededCount > 0);
+  const emptyStateHtml = isError || cards.length > 0
+    ? ''
+    : hasHistoryOnly
+      ? `<section id="empty-state" class="empty-state empty-history" aria-label="当前无有效卡片">
+        <strong>当前没有有效卡片</strong>
+        <p>已有历史记录（归档 ${escapeHtml(archivedCount)}、已替代 ${escapeHtml(supersededCount)}）。</p>
+        <p class="empty-sub">如需新增一条仅保存在本机的项目笔记，在项目根目录先运行 <code>lavatory jot "一条示例笔记"</code>，再运行 <code>lavatory show --open</code> 查看最新快照。</p>
+      </section>`
+      : `<section id="empty-state" class="empty-state empty-onboarding" aria-label="开始使用">
+        <strong>暂无有效卡片 · 两步开始</strong>
+        <p>在当前项目根目录按顺序运行以下两条命令：</p>
+        <ol class="empty-steps">
+          <li><code>lavatory jot "一条示例笔记"</code><span>记一条仅保存在本机的项目笔记。</span></li>
+          <li><code>lavatory show --open</code><span>重新生成并打开新快照，在「最近变化」或搜索中找到它。</span></li>
+        </ol>
+      </section>`;
   const csp = `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${SCRIPT_HASH}'; base-uri 'none'; form-action 'none'`;
 
   return `<!doctype html>
@@ -1964,6 +2025,7 @@ export function renderHtml(report) {
         <div class="eyebrow">LOCAL MEMORY · 只读快照</div>
         <h1>项目记忆</h1>
         <p class="lede">从本机快照浏览项目决策、概念与笔记；展开卡片查看 key、摘要与版本提示。</p>
+        <p class="snapshot-meta">快照生成于 <time datetime="${escapeHtml(snapshotTime.iso)}">${escapeHtml(snapshotTime.display)}</time> · 静态快照不会自动更新，刷新本页不会读取新记录，在同一项目目录重新运行 <code>lavatory show --open</code> 查看最新。</p>
       </header>
 
       <div class="stats" aria-label="快照统计">
@@ -1975,6 +2037,7 @@ export function renderHtml(report) {
       </div>
 
       ${errorHtml}
+      ${emptyStateHtml}
       ${handoffHtml}
       ${spotlightHtml}
       ${recentHtml}
@@ -1992,11 +2055,6 @@ export function renderHtml(report) {
         <noscript><span class="noscript-note">未启用脚本：筛选、搜索与一键复制不可用，全部卡片及提示文本仍可展开阅读并手动选择复制。</span></noscript>
         <div id="card-list" class="card-list">
           ${cardsHtml}
-        </div>
-        <div id="empty-state" class="empty-state"${cards.length === 0 ? '' : ' hidden'}>
-          <strong>暂无有效卡片</strong>
-          <p>当前本地快照还没有记录任何记忆。可以先用 <code>jot</code> 快速记下第一条决定、概念或焦点，再回来查看。</p>
-          <div class="empty-cmd">lavatory jot "记录你的第一条项目记忆"</div>
         </div>
         <div id="no-results" class="empty-state" hidden>
           <strong>没有匹配的卡片</strong>
