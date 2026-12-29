@@ -1361,19 +1361,17 @@ h1 {
 }
 .empty-steps {
   margin: 10px 0 0;
-  padding-left: 20px;
+  padding-left: 22px;
   display: grid;
   gap: 8px;
 }
 .empty-steps li {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  display: list-item;
   font-size: 12.5px;
   color: var(--ink);
 }
 .empty-steps code {
-  align-self: flex-start;
+  display: inline-block;
   padding: 5px 9px;
   border-radius: 7px;
   background: #f1eef7;
@@ -1384,6 +1382,8 @@ h1 {
   word-break: break-word;
 }
 .empty-steps span {
+  display: block;
+  margin-top: 3px;
   color: var(--muted);
   font-size: 12px;
 }

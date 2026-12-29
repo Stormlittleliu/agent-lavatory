@@ -1138,3 +1138,50 @@ test('show empty-state HTML and terminal distinguish empty store vs history-only
   assert.doesNotMatch(liveHtml, /id="empty-state"/);
   assert.match(liveHtml, /Live Note/);
 });
+
+test('renderHtml keeps ordered list markers visible, handles superseded-only history, and hides onboarding on error', async () => {
+  const { renderHtml } = await import(pathToFileURL(SHOW_HTML_PATH).href);
+
+  // 1. Ordered list CSS keeps native numbering visible
+  const emptyFixtureHtml = renderHtml({
+    ok: true,
+    project: 'ol-css-fixture',
+    package_version: '0.4.2-rc.1',
+    counts: { active: 0, archived: 0, superseded: 0, updated: 0, decisions: 0 },
+    cards: [],
+    hints: [],
+  });
+  assert.match(emptyFixtureHtml, /\.empty-steps li\s*\{[^}]*display:\s*list-item;/);
+  assert.match(emptyFixtureHtml, /\.empty-steps code\s*\{[^}]*display:\s*inline-block;/);
+  assert.match(emptyFixtureHtml, /\.empty-steps span\s*\{[^}]*display:\s*block;/);
+
+  // 2. Superseded-only history (archived=0, superseded=2, active=0)
+  const supersededHtml = renderHtml({
+    ok: true,
+    project: 'superseded-fixture',
+    package_version: '0.4.2-rc.1',
+    counts: { active: 0, archived: 0, superseded: 2, updated: 0, decisions: 0 },
+    cards: [],
+    hints: [],
+  });
+  assert.match(supersededHtml, /<section id="empty-state" class="[^"]*\bempty-history\b[^"]*"/);
+  assert.match(supersededHtml, /已有历史记录（归档 0、已替代 2）。/);
+  assert.doesNotMatch(supersededHtml, /<section id="empty-state" class="[^"]*\bempty-onboarding\b[^"]*"/);
+  assert.doesNotMatch(supersededHtml, /暂无有效卡片 · 两步开始/);
+
+  // 3. Error report with zero cards shows error panel and no onboarding/history empty-state
+  const errorHtml = renderHtml({
+    ok: false,
+    code: 'NOT_INITIALIZED',
+    error: 'Workspace not initialized',
+    project: 'error-fixture',
+    counts: { active: 0, archived: 0, superseded: 0, updated: 0, decisions: 0 },
+    cards: [],
+    hints: [],
+  });
+  assert.match(errorHtml, /class="error-panel"/);
+  assert.match(errorHtml, /NOT_INITIALIZED/);
+  assert.doesNotMatch(errorHtml, /id="empty-state"/);
+  assert.doesNotMatch(errorHtml, /暂无有效卡片 · 两步开始/);
+  assert.doesNotMatch(errorHtml, /已有历史记录/);
+});
