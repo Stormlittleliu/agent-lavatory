@@ -845,6 +845,45 @@ async function main() {
           },
         );
       }
+
+      await check('installed CLI jot deduplicates repeated short Chinese notes via show --json', () => {
+        const jotWorkspace = path.join(tempRoot, 'jot-dedup-workspace');
+        const jotText = '安装后中文记录去重验证';
+        const callCliJson = (args, label, cwd = jotWorkspace) => {
+          const json = parseJsonOutput(
+            runNode([cliPath, ...args, '--workspace', jotWorkspace, '--json'], { cwd, label }),
+            label,
+          );
+          assert.equal(json.ok, true, `${label} did not return ok=true`);
+          return json;
+        };
+        const assertJot = (json, expectedDup, label) => {
+          assert.equal(json.duplicate, expectedDup, `${label} duplicate must be ${expectedDup}`);
+          assert.equal(typeof json.card?.key, 'string', `${label} card.key must be a string`);
+          assert.ok(json.card.key.length > 0, `${label} card.key must be non-empty`);
+          assert.equal(json.card.version, 1, `${label} card.version must be 1`);
+          return json.card.key;
+        };
+
+        callCliJson(
+          ['init', '--project', 'verify-jot-dedup', '--summary', 'Installed package jot dedup verification'],
+          'installed jot init',
+          tempRoot,
+        );
+        const firstKey = assertJot(callCliJson(['jot', jotText], 'installed CLI jot (first)'), false, 'first jot');
+        const secondKey = assertJot(callCliJson(['jot', jotText], 'installed CLI jot (duplicate)'), true, 'duplicate jot');
+        assert.equal(secondKey, firstKey, 'duplicate jot card.key must match first jot card.key');
+
+        const showJson = callCliJson(['show'], 'installed CLI show --json after duplicate jot');
+        assert.ok(Array.isArray(showJson.cards), 'show --json cards must be an array');
+        assert.equal(showJson.cards.length, 1, `expected 1 card after duplicate jot, got ${showJson.cards.length}`);
+        assert.equal(showJson.counts?.active, 1, `expected counts.active=1, got ${showJson.counts?.active}`);
+        const card = showJson.cards[0];
+        assert.equal(card.key, firstKey, 'show --json card.key must match jot card.key');
+        assert.equal(card.version, 1, 'show --json card.version must be 1');
+        assert.equal(card.summary, jotText, 'show --json card.summary must match jot text');
+        return `1 card, key=${firstKey}, active=1, duplicate=false->true, v1`;
+      });
     } else if (!cliPath || !launcherPath) {
       await check('functional checks require installed bin entries', () => {
         throw new Error('installed bin entries are unavailable');
