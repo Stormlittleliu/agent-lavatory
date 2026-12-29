@@ -77,7 +77,7 @@ function makeInstalledProfile(dir, { includeLauncher = true } = {}) {
     path.join(pkgDir, 'package.json'),
     JSON.stringify({
       name: 'agent-lavatory',
-      version: '0.4.1',
+      version: '0.4.2-rc.1',
       type: 'module',
       exports: {
         './launcher.mjs': './src/mcp/launcher.mjs',

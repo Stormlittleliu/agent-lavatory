@@ -1,11 +1,26 @@
 # 参考手册（CLI / MCP / 错误码 / 目录布局）
 
-> 适用版本：**`0.4.1`**；固定版本安装使用 `npm install -g agent-lavatory@0.4.1`（离线可用本地 tgz）。请以本地已安装的离线 CLI（`lavatory`）或项目内薄垫片使用。Schema **`v3` 不变**（`SCHEMA_VERSION=3`），引擎常量 `ENGINE_VERSION='0.4.1'`，要求 **Node.js >= 24.15.0** 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。
-> 实际 CLI 命令是 `lavatory`（不是 `lav`）；项目内薄垫片是 `node .lavatory/tools/lav.mjs`。两者均支持 `--workspace <dir>` 与 `--json`；`lavatory --version` 显示包版本，薄垫片 `--version` 输出包含引擎版本 `0.4.1`。已安装的 CLI 与薄垫片均在本地离线运行，不调用额外模型，也不提供自动会话历史采集或自动上下文/提示注入；首次离线安装本地包仍依赖本机 npm 缓存已有依赖。安装、只读/写入切换、卸载、备份恢复与脱敏反馈见 [宿主接入](hosts.md)。
+> 适用版本：**`0.4.2-rc.1`**（本地 RC，未发布 npm）；公网固定版本安装仍指向已发布的 `npm install -g agent-lavatory@0.4.1`，本地 RC 仅通过本地 `.tgz` 安装（见 [宿主接入](hosts.md)）。请以本地已安装的离线 CLI（`lavatory`）或项目内薄垫片使用。Schema **`v3` 不变**（`SCHEMA_VERSION=3`），引擎常量 `ENGINE_VERSION='0.4.2-rc.1'`，要求 **Node.js >= 24.15.0** 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。
+> 实际 CLI 命令是 `lavatory`（不是 `lav`）；项目内薄垫片是 `node .lavatory/tools/lav.mjs`。两者均支持 `--workspace <dir>` 与 `--json`；`lavatory --version` 显示包版本，薄垫片 `--version` 输出包含引擎版本 `0.4.2-rc.1`。已安装的 CLI 与薄垫片均在本地离线运行，不调用额外模型，也不提供自动会话历史采集或自动上下文/提示注入；首次离线安装本地包仍依赖本机 npm 缓存已有依赖。安装、只读/写入切换、卸载、备份恢复与脱敏反馈见 [宿主接入](hosts.md)。
 
 ## 1. CLI 命令参考
 
 私有记忆在 `.lavatory/`，正式文档留在仓库，公开静态 `.restaurant/` 单独纳入 Git；三者不要混用或复制私有库。`lavatory` 默认只读命令，维护命令见 `lavatory help write`。
+
+### 本地检视（开发版 / `0.4.2-rc.1` 本地 RC）
+
+`show` 目前只在源码仓库和本地 RC（`0.4.2-rc.1`）新版 CLI 中提供，不在 `0.4.1` 已发布包、项目薄垫片（`node .lavatory/tools/lav.mjs`）或 MCP 中。源码用法：`node src/cli/cli.mjs show [--workspace <dir>] [--json | --html | --open]`（安装本地 RC 后为 `lavatory show ...`）。
+
+- 默认输出中文终端摘要与回执；`--json`、`--html` 与 `--open` 互斥，`--json`/`--html` 成功时只向 stdout 输出，出错时退出码非 0。
+- `--html` 与 `--open` 生成的都是一次性只读快照，包含卡片摘要等私有内容，不会自动更新，请勿提交或分享。`--open` 会把快照写入仓库外私有临时文件并尝试打开，该临时文件**不会自动删除**，需手动管理清理；若打开失败，请检查提示的文件路径并手动打开或删除。
+- 计数：`active` 是当前有效卡（含 `focus`），`archived`/`superseded` 是归档/已替代数，`updated` 是版本号大于 1 的有效卡数，`decisions` 是有效决策卡数。
+- 提示：`focus_version` 表示焦点摘要提到的版本与项目 `package.json` 版本不一致；`promotion_gap` 表示公开版本落后于本地版本；`missing_file` 仅对有效卡 `summary` 中反引号包围的明确 `./dir/file.ext` 相对文件作保守提示。所有提示均只记录现状，仅供复制复核与人类决策，不代表自动结论、实际读取次数或节约量；变更后需重新生成快照。
+
+直接生成并打开本地快照：
+
+```sh
+node src/cli/cli.mjs show --open
+```
 
 ### 读取相位（默认 `lavatory --help`）
 
@@ -31,6 +46,7 @@
 | `audit` | `lavatory audit [--stale-days <n>] [--json]` | **0-LLM 健康检查**：活跃卡片数量、`unpromoted` 未晋升增量、陈旧假设（默认 `14` 天）、`stale_focus`、`handoff` 预算与 waypoints 漂移扫描（跳过二进制与 `> 256KB` 文件，最多扫描 `500` 个文件；仅提示，不自动归档或删卡） |
 | `onboard-prompt` | `lavatory onboard-prompt` | 输出冷启动引导提示词：先 `prep`，再用单次 `apply --stdin --strict`（PowerShell 用 `--file <path> --strict`）建库，最后 `audit` |
 | `focus` | `lavatory focus --summary <text> [--expected-version <n>] [--body <t> \| --body-file <p> \| --stdin] [--next <t> ...] [--json]` | 单槽位覆写 `key='current'` 交接焦点并刷新 `HANDOFF.md`。`--expected-version` 可选：提供时校验当前焦点版本，不匹配返回 `VERSION_CONFLICT`；省略时沿用旧行为（无版本校验，最后写入者胜） |
+| `jot` | `lavatory jot "文本"` | 轻量普通 `note` 快捷写入入口并打印终端回执（`0.4.2-rc.1` 本地 RC 说明；零额外模型，不做自动采集） |
 | `save` | `lavatory save --key <k> --category <concept\|decision\|note\|focus> --title <t> --summary <s> [--domain <d>] [--epistemic <observation\|hypothesis\|negative>] [--recheck <r>] [--waypoint <w> ...] [--promotable <true\|false>] [--expected-version <n>] [--supersedes <oldKey> ...] (--body <t> \| --body-file <p> \| --stdin) [--json]` | 新建（默认 `--expected-version 0`）或乐观锁替换卡片；已有同名普通卡不会自动覆盖（默认返回 `VERSION_CONFLICT`）；普通卡禁止 `key=current`；支持 `--body-file`/`--stdin` 避开 shell 转义。覆写只保留当前正文，不保留完整旧正文历史 |
 | `patch` | `lavatory patch --key <k> --old <text> --new <text> --expected-version <n> [--summary <s>] [--json]` | 精确文本局部替换，默认保留其余元数据；仅允许 `active` 卡片；同样不保留完整旧正文历史 |
 | `archive` | `lavatory archive --key <k> --expected-version <n> [--json]` | 标记为 `archived`，从默认 `map`/`search` 隐藏 |
@@ -55,7 +71,7 @@
   - `apply` 的 `focus` 对象支持可选 `expectedVersion` 或 `expected_version`；CLI 支持可选 `lavatory focus --expected-version <n>`。提供版本时若与当前焦点版本不匹配，返回 `VERSION_CONFLICT`（附 `current_version`），不覆写；省略版本时沿用旧行为：**最后写入者胜**（无版本校验，并发下可能互相覆盖）。
 - `HANDOFF.md` 自适应：**Inline**（`<= 12` 张活跃非 focus 卡、正文 `<= 4200` 字符、最终 `<= 120` 行且 `<= 6400` 字符）内联完整正文并给出停止信号 `Complete snapshot: all N active card(s) are inlined below — no extra lav read needed.`，同时移除 `.lavatory/views/`；**Index**（`<= 18` 张且超 Inline 预算）内联兄弟卡片 key 与摘要；**Folded**（`> 18` 张）折叠为域计数与最多 5 条关键决策。Index/Folded 严格 `<= 50` 行，`## Watchouts`（`note:negative`，最多 5 条）紧随 `## Focus`，并确定性生成 `.lavatory/views/<domain>.md`（`global` + 该域，watchouts 优先）。卡片标题的 `[vN]` 仅表示版本，不代表新鲜度或已验证。
 - `MENU.md` 上限 `60` 行；`prep` 输出上限 `2200` 字符；`audit` 默认 `stale_days=14`、`max_files=500`、`max_file_bytes=256KB`。
-- 薄垫片 `.lavatory/tools/lav.mjs` 只负责转发到 `.lavatory/.internal/lav-engine.mjs`（完整零依赖引擎）；**不要直接读取 `.lavatory/.internal/`**。核心能力缺失时平滑降级，但非无损（例如无 shell 且超出内联阈值时读不到 SQLite 正文）。薄垫片 `node .lavatory/tools/lav.mjs --version` 输出包含引擎版本 `0.4.1`。
+- 薄垫片 `.lavatory/tools/lav.mjs` 只负责转发到 `.lavatory/.internal/lav-engine.mjs`（完整零依赖引擎）；**不要直接读取 `.lavatory/.internal/`**。核心能力缺失时平滑降级，但非无损（例如无 shell 且超出内联阈值时读不到 SQLite 正文）。薄垫片 `node .lavatory/tools/lav.mjs --version` 输出包含引擎版本 `0.4.2-rc.1`。
 
 ## 3. 诊断与 `doctor --json` 契约
 
@@ -64,9 +80,9 @@
 ```json
 {
   "ok": true,
-  "version": "0.4.1",
-  "engine_version": "0.4.1",
-  "project_engine_version": "0.4.1",
+  "version": "0.4.2-rc.1",
+  "engine_version": "0.4.2-rc.1",
+  "project_engine_version": "0.4.2-rc.1",
   "schema_version": 3,
   "node_version": "v24.15.0",
   "initialized": true,
@@ -78,8 +94,8 @@
 | 字段 | 类型 / 取值 | 说明 |
 | :--- | :--- | :--- |
 | `ok` | `true` | 仅表示诊断成功执行；需结合其余字段核对，不是健康或版本匹配结论 |
-| `version` | `string` | CLI/包版本（`0.4.1`） |
-| `engine_version` | `string` | 当前引擎常量 `ENGINE_VERSION='0.4.1'` |
+| `version` | `string` | CLI/包版本（`0.4.2-rc.1`） |
+| `engine_version` | `string` | 当前引擎常量 `ENGINE_VERSION='0.4.2-rc.1'` |
 | `project_engine_version` | `string \| null` | 项目内已下沉引擎版本；未初始化或不可读时为 `null` |
 | `schema_version` | `number \| null` | 项目数据库 Schema 版本（当前为 `3`）；未初始化或不可读时为 `null` |
 | `node_version` | `string` | Node.js 运行时版本 |
@@ -93,6 +109,7 @@
 
 - **Git 隐私保护**：若 Git 已跟踪 `.lavatory/` 私有文件、`.gitignore` 中存在明确否定忽略的规则（如 `!.lavatory/`、`!.lavatory/**`），或写入忽略规则失败，`lavatory init` 返回 `ok:false` 且 `code:"GIT_PRIVACY_UNSAFE"`（退出码非 0）。此时**不能创建任何私有文件，也不能修改旧库/旧 `.lavatory/` 文件**；原文件保留，必须由用户先处理 Git 状态/忽略规则后重跑 `init`，不要绕过保护。非 Git 目录可正常初始化（`doctor` 显示 `not_git`）。可用 `lavatory doctor --json` 查看 `git_privacy` 字段定位。
 - **引擎降级保护（`ENGINE_DOWNGRADE_BLOCKED`）**：若项目内已下沉的 `.lavatory/.internal/lav-engine.mjs` 版本高于当前运行的 CLI 引擎版本，`lavatory init` 返回 `ok:false` 且 `code:"ENGINE_DOWNGRADE_BLOCKED"`（退出码非 0），拒绝降级且不覆写现有引擎、薄垫片或旧库。请升级到匹配或更新版本的本地已安装 `lavatory` CLI 后再执行。
+- **初始化锁冲突（`INIT_LOCK_BUSY`）**：若工作区已存在 `.lavatory/.init.lock`（含疑似遗留或损坏的锁文件），`lavatory init` / `init --force` 会返回 `ok:false, code:"INIT_LOCK_BUSY", retryable:true`，保留原锁文件且不修改旧数据。恢复步骤：先确认当前**没有任何 `lavatory init` 进程仍在运行**，再手工将该锁文件移走（勿盲删），之后重试 `lavatory init`。
 - **内置 SQLite 缺少 FTS5（拒绝且不落盘）**：若 Node.js 内置 `node:sqlite` 成功加载但不含 FTS5，`lavatory init` 返回 `ok:false` 且 `code:"SQLITE_FTS5_UNAVAILABLE"`（退出码非 0），在落盘前拒绝：**不创建任何私有文件，也不修改旧库/旧 `.lavatory/`**。若整个内置模块被禁用，进程会在静态导入阶段报 `ERR_UNKNOWN_BUILTIN_MODULE`，未进入 CLI，无 JSON 保证，不落盘。Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败，不能作为可用最低版本。升级办法：先停止所有写入方并把整个 `.lavatory/` 备份到仓库外可信位置，安装/切换到 **Node.js >= 24.15.0**（官方构建，内置 SQLite 含 FTS5）后重开进程，只用本地已安装的 `lavatory init` 重试；勿用仓库内旧薄垫片自升级（见 [宿主接入](hosts.md)）。
 - **已提交但交接刷新失败**：写入事务已提交到 SQLite 后，如果派生 `HANDOFF.md` 刷新失败，JSON 结果仍为成功并带投影告警：
   ```json
@@ -107,7 +124,7 @@
 
 **默认只读与 `full` 迁移**：无参数裸启动 MCP 原先默认 `full`，现在默认 `readonly`。依赖旧隐式写行为的配置请迁移为显式 `--mode full` 或环境变量 `LAVATORY_MODE=full`；两者同时存在时显式 `--mode` 优先，`LAVATORY_MODE` **不会覆盖**显式 `--mode readonly`。
 
-**单项目固定根与 `workspace` 断言（0.4.1）**：
+**单项目固定根与 `workspace` 断言（0.4.2-rc.1）**：
 - 每个 MCP 实例启动时仅固定**单个已存在目录**（优先级：`--workspace` > `LAVATORY_WORKSPACE` > 启动 `cwd`），保留原有 3/5 工具数量、工具名、`readonly`/`full` 模式与输出结构，不改动 CLI JSON 或核心。
 - 启动目录不存在时在启动阶段明确报错失败；启动目录存在但未初始化时允许启动，工具调用返回 `NOT_INITIALIZED`。
 - 已废弃的 `LAVATORY_WORKSPACES` 若为非空，启动时直接拒绝并给出迁移提示，**绝不用于多根路由**。
@@ -140,6 +157,7 @@
 | `PROMOTE_LINT_FAILED` | `promote` 命中隐私、解耦或脚本内容 Lint（附带 `findings`） |
 | `GIT_PRIVACY_UNSAFE` | `init` 发现 Git 已跟踪 `.lavatory/` 私有文件、存在明确否定忽略规则或写入忽略规则失败；不创建私有文件、不修改旧库 |
 | `ENGINE_DOWNGRADE_BLOCKED` | `init` 发现项目内已下沉引擎版本高于当前 CLI 版本，拒绝静默降级；不覆写现有引擎、薄垫片或旧库 |
+| `INIT_LOCK_BUSY` | `init` 遇到已存在的 `.lavatory/.init.lock`（含疑似遗留或损坏锁），返回 `retryable:true` 且不改锁、不覆写旧数据；确认无 `init` 运行后再手工移走锁文件并重试，禁止盲删 |
 | `SQLITE_FTS5_UNAVAILABLE` | 内置 `node:sqlite` 成功加载但不含 FTS5（如 Node `22.13.0` 官方 Windows 构建）；`init` 在落盘前拒绝，不创建私有文件、不修改旧库；需升级到 Node.js >= 24.15.0 后重试。若整个内置模块被禁用，进程会在静态导入阶段报 `ERR_UNKNOWN_BUILTIN_MODULE`，未进入 CLI，无 JSON 保证，不落盘 |
 | `WORKSPACE_MISMATCH` | MCP 显式传入的 `workspace` 与启动固定根（启动路径或规范 `realpath`，每次调用重新核验根别名）不匹配，或为相对路径、空白；访问前返回 `ERROR WORKSPACE_MISMATCH`，绝不回退或初始化错误根 |
 | `UNKNOWN_COMMAND` / `ENGINE_ERROR` | 未知子命令或未捕获运行时异常 |
@@ -186,4 +204,4 @@
 - 根目录标准文档：`README*.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`SECURITY.md`、`PRIVACY.md`、`CODE_OF_CONDUCT.md`、`LICENSE*`、`AGENTS.md`、`CLAUDE.md`
 - 正式文档与受控目录：`docs/**`、`.github/**`、`.restaurant/**`、`.lavatory/**`，以及 `SKILL.md`
 
-钩子脚本自包含于 `plugin/hooks/md-nudge.mjs`。当 payload 提供会话 ID 时，同一 `workspace + session` 最多提醒 1 次（冷却标记在 OS 临时目录；`LAVATORY_NUDGE_NO_COOLDOWN=1` 可绕过）。
+钩子脚本自包含于 `plugin/hooks/md-nudge.mjs`：**默认关闭**，需显式设置环境变量 `LAVATORY_MD_NUDGE=1`（精确字符串 `1`）才生效；脚本无状态，不写入临时冷却标记，按规范 `realpath` 边界不跨项目提醒。验证边界：Windows Claude Code `2.1.300` 实际 `--plugin-dir` 真实 `PreToolUse` + `scripts/verify-claude-local.mjs` 固定本地模拟模型端点（非真人/付费模型）已验默认 off `debug-notes.md` 不提示、开启 `debug-notes.md` stream 与下次请求确实收到提醒、开启 `README.md` 不提示，三次写入均成功；AGY 及其他宿主真实 hook 仍未验。

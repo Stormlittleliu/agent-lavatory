@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 const ROOT = path.resolve('.');
 const PACKAGE = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const VERSION = PACKAGE.version;
-const EXPECTED_VERSION = '0.4.1';
+const EXPECTED_VERSION = '0.4.2-rc.1';
 const EXPECTED_MCP_TEMPLATE = { command: 'agent-lavatory', args: ['--mode', 'readonly'] };
 
 function readText(rel) {

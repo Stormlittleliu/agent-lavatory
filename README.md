@@ -40,6 +40,8 @@ lavatory save --key test-db-migration --category decision --title "测试库重�
 lavatory read test-db-migration
 ```
 
+> **本地 RC（`0.4.2-rc.1`，未发布 npm）**：公网安装继续指向已发布 `agent-lavatory@0.4.1`；当前源码与本地 RC 仅通过本地打包 `.tgz` 安装（见 [宿主接入](docs/hosts.md) 与 [更新日志](docs/CHANGELOG.md)）。最近变化：新增轻量普通 `note` 快捷写入 `jot "文本"`、本地只读检视 `show` 入口（源码 / 本地 RC 提供，未进 `0.4.1` 已发布包）及终端回执；`PreToolUse` `.md` 软提醒 Hook 默认关闭（`LAVATORY_MD_NUDGE=1` 启用），已在 Windows Claude Code `2.1.300` 实际 `--plugin-dir` + 本地模拟模型端点（`scripts/verify-claude-local.mjs`，非真人/付费模型）实测通过，AGY 及其他宿主真实 hook 仍未验。
+
 ## 它是怎么运作的
 
 ### 当前默认机制：让上一轮的排查，真正接给下一位 Agent
@@ -53,7 +55,7 @@ lavatory read test-db-migration
 
 ### 实验性机制（默认关闭）：为未来的“无感配合”探路
 
-除了显式读写，我们也在尝试更低打扰的配合方式：比如写临时文档时温和提醒、但不阻断工作的 `PreToolUse` `.md` 软提醒（当前仅模拟验证）；以及在 DSH 宿主里做**被动路径影子观察 + 推理期预取**——趁模型还在思考的空档，后台把当前模块相关的记忆线索先备好。理论上，未来 Agent 碰到某段代码时，可以不增额外模型调用、不卡主流程就把踩坑提示递到手边。
+除了显式读写，我们也在尝试更低打扰的配合方式：比如默认关闭、写临时 `.md` 时温和提醒但不阻断工作的 `PreToolUse` 软提醒（`LAVATORY_MD_NUDGE=1` 开启，已在 Windows Claude Code `2.1.300` 本地模拟模型端点实测触发并保留写入，AGY 等其他真实 hook 未验）；以及在 DSH 宿主里做**被动路径影子观察 + 推理期预取**——趁模型还在思考的空档，后台把当前模块相关的记忆线索先备好。理论上，未来 Agent 碰到某段代码时，可以不增额外模型调用、不卡主流程就把踩坑提示递到手边。
 
 > **局部实测例子**：在本地 3 段真实 DSH 轨迹回放（43 条归一化事件）中，开启实验性推理期预取后，因快照过期被跳过的事件从 **5 次降到 0 次**，进入策略决策的事件从 **24 次升到 29 次**；在 106 次真实工具调用的影子观察里主路径零阻塞。（当前仍只做本地统计、**绝不向模型注入上下文**，不构成真实收益结论，详见 [DSH 指南](docs/dsh.md)。）
 
@@ -75,7 +77,7 @@ lavatory read test-db-migration
 | :--- | :--- | :--- |
 | **DSH** | ✅ 已实测 | 可选本地插件，按 profile 离线注册，卸载保留 `.lavatory/`（[指南](docs/dsh.md)） |
 | **Codex** | ✅ 已实测 | 隔离只读 MCP 通过；也支持零 MCP 的 `HANDOFF.md` + CLI |
-| **Claude Code** | 🧪 包校验通过 | 插件与 marketplace 校验通过；Hook 仅模拟验证 |
-| **Antigravity** | 🧪 包校验通过 | 专用插件包校验通过；不承诺注入，Hook 仅模拟验证 |
+| **Claude Code** | 🧪 本地模拟端点 Hook 已验 | 插件与 marketplace 校验通过；Windows `2.1.300` 实际 `--plugin-dir` 真实 `PreToolUse` + 本地模拟模型端点（非真人/付费模型）实测默认 off、开启 `debug-notes.md` 提醒与 `README.md` 放行，三次写入均成功 |
+| **Antigravity** | 🧪 包校验通过 | 专用插件包校验通过；不承诺注入，真实 hook 未验 |
 
 详见 [宿主矩阵](docs/hosts.md) · [参考文档](docs/reference.md) · [公开菜单](.restaurant/MENU.md) · [架构](docs/architecture.md) · [更新日志](docs/CHANGELOG.md) · [隐私](docs/PRIVACY.md) · [安全](docs/SECURITY.md) · [贡献](docs/CONTRIBUTING.md)

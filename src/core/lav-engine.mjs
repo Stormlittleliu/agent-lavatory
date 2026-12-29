@@ -14,7 +14,7 @@
  * This file is copied verbatim into <project>/.lavatory/.internal/lav-engine.mjs behind the thin .lavatory/tools/lav.mjs shim by initWorkspace().
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, lstatSync, realpathSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, statSync, lstatSync, realpathSync, renameSync, openSync, closeSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -22,7 +22,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const SCHEMA_VERSION = 3;
-export const ENGINE_VERSION = '0.4.1';
+export const ENGINE_VERSION = '0.4.2-rc.1';
 const LEGACY_PACKAGE_VERSION = '0.3.1';
 
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
@@ -123,6 +123,7 @@ const HANDOFF_TINY_MAX_LINES = 120;
 const HANDOFF_TINY_MAX_CHARS = 6400;
 const HANDOFF_INLINE_CARD_LIMIT = 18;
 const HANDOFF_MAX_LINES = 50;
+const INIT_LOCK_FILENAME = '.init.lock';
 const PREP_MAX_CHARS = 2200;
 const WRITE_GATE_LINT_CODES = new Set([
   'SECRET_TOKEN',
@@ -225,9 +226,36 @@ function cleanText(value, maxLen, { singleLine = false } = {}) {
 }
 
 function safeTruncate(text, maxLen) {
+  return safeTruncateCodePoints(text, maxLen);
+}
+
+function safeTruncateCodePoints(text, maxLen) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim();
   if (s.length <= maxLen) return s;
-  return `${s.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`;
+  const target = Math.max(0, maxLen - 1);
+  let out = '';
+  for (const ch of s) {
+    if (out.length + ch.length > target) break;
+    out += ch;
+  }
+  return `${out.trimEnd()}…`;
+}
+
+const ANSI_ESCAPE_RE = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g;
+const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g;
+
+export function sanitizeForTty(value, maxLen = 40) {
+  const cleaned = String(value ?? '')
+    .replace(ANSI_ESCAPE_RE, '')
+    .replace(CONTROL_AND_BIDI_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return safeTruncateCodePoints(cleaned, maxLen);
+}
+
+export function makeJotKey(text) {
+  const hash = createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex').slice(0, 16);
+  return `jot-${hash}`;
 }
 
 function isRelativeOutside(rel) {
@@ -1450,6 +1478,14 @@ function compareCardsWatchoutFirst(a, b) {
   return a.key.localeCompare(b.key);
 }
 
+function compareCardsRecentFirst(a, b) {
+  const ta = String(a.updated_at || '');
+  const tb = String(b.updated_at || '');
+  if (ta !== tb) return ta > tb ? -1 : 1;
+  if (a.key !== b.key) return a.key < b.key ? -1 : 1;
+  return 0;
+}
+
 function collectCompactLayoutLines(rootDir, { maxLines = 10, maxChars = 520 } = {}) {
   if (!rootDir || !existsSync(rootDir)) return [];
   let skeleton = [];
@@ -1501,18 +1537,22 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
     return h;
   };
 
-  const buildFooter = () => {
+  const buildFooter = ({ includeJotHint = false } = {}) => {
+    const jotSuffix = includeJotHint ? ' | Quick note: `lav.mjs jot "<text>"`.' : '';
     if (inboxCount > 0) {
-      return ['', `## Inbox: ${inboxCount} pending draft(s) in \`.lavatory/inbox/\``];
+      return ['', `## Inbox: ${inboxCount} pending draft(s) in \`.lavatory/inbox/\`${jotSuffix}`];
     }
     if (hasRestaurant) {
-      return ['', 'No shell? Read `.restaurant/MENU.md` or drop drafts in `.lavatory/inbox/`.'];
+      return ['', `No shell? Read \`.restaurant/MENU.md\` or drop drafts in \`.lavatory/inbox/\`.${jotSuffix}`];
     }
-    return ['', 'No shell? Drop drafts in `.lavatory/inbox/`.'];
+    return ['', `No shell? Drop drafts in \`.lavatory/inbox/\`.${jotSuffix}`];
   };
 
   const cardsList = Array.isArray(activeCards) ? [...activeCards].sort(compareCardsWatchoutFirst) : [];
-  const footer = buildFooter();
+  const decisionsList = Array.isArray(keyDecisions) ? keyDecisions : [];
+  const inlineFooter = buildFooter();
+  const footer = buildFooter({ includeJotHint: true });
+  const maxBodyLines = Math.max(0, HANDOFF_MAX_LINES - footer.length);
   const inlineStopSignal = `Complete snapshot: all ${cardsList.length} active card(s) are inlined below — no extra lav read needed.`;
   const buildInlineLines = (includeVersion) => {
     const tinyLines = buildHeader(inlineStopSignal);
@@ -1536,7 +1576,7 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
       tinyLines.push('');
       tinyLines.push(`Empty domains: ${emptyDomains.map((d) => `\`${d}\``).join(', ')}`);
     }
-    tinyLines.push(...footer);
+    tinyLines.push(...inlineFooter);
     const tinyLinesWithLayout = layoutLines.length > 0
       ? [
           ...buildHeader(inlineStopSignal),
@@ -1550,9 +1590,11 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
     return { plain: tinyLines, withLayout: tinyLinesWithLayout };
   };
   const tryInlineCandidate = (lines) => {
-    const text = `${lines.join('\n')}\n`;
-    if (lines.length <= HANDOFF_TINY_MAX_LINES && text.length <= HANDOFF_TINY_MAX_CHARS) {
-      return { text, mode: 'inline', lines: lines.length, chars: text.length };
+    const bodyText = lines.join('\n');
+    const text = `${bodyText}\n`;
+    const lineCount = bodyText.length === 0 ? 0 : bodyText.split(/\r\n|\r|\n/).length;
+    if (lineCount <= HANDOFF_TINY_MAX_LINES && text.length <= HANDOFF_TINY_MAX_CHARS) {
+      return { text, mode: 'inline', lines: lineCount, chars: text.length };
     }
     return null;
   };
@@ -1574,28 +1616,22 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
   }
 
   if (cardsList.length === 0) {
-    const emptyLines = [...buildHeader(), ...footer].slice(0, HANDOFF_MAX_LINES);
+    const emptyLines = [...buildHeader(), ...inlineFooter].slice(0, HANDOFF_MAX_LINES);
     const emptyText = `${emptyLines.join('\n')}\n`;
     return { text: emptyText, mode: 'empty', lines: emptyLines.length, chars: emptyText.length };
   }
 
   const watchouts = cardsList.filter(isWatchout);
+  const shownWatchouts = watchouts.slice(0, 5);
   const otherCards = cardsList.filter((c) => !isWatchout(c));
   const lines = buildHeader();
-
-  // Promote mechanism watchouts right after Focus so they survive line caps and folding.
-  if (watchouts.length > 0) {
-    lines.push('');
-    lines.push('## Watchouts');
-    for (const w of watchouts.slice(0, 5)) {
-      lines.push(`- \`${w.key}\` [${w.domain}]: ${safeTruncate(w.summary, 90)}`);
-    }
-  }
-  if (layoutLines.length > 0) {
-    const compact = layoutLines.slice(0, 6);
-    const layoutBlock = ['', '## Layout', ...compact];
-    if (lines.length + layoutBlock.length <= HANDOFF_MAX_LINES - 10) {
-      lines.push(...layoutBlock);
+  const layoutBlock = layoutLines.length > 0 ? ['', '## Layout', ...layoutLines.slice(0, 6)] : [];
+  const watchoutsBlock = [];
+  if (shownWatchouts.length > 0) {
+    watchoutsBlock.push('');
+    watchoutsBlock.push('## Watchouts');
+    for (const w of shownWatchouts) {
+      watchoutsBlock.push(`- \`${w.key}\` [${w.domain}]: ${safeTruncate(w.summary, 90)}`);
     }
   }
 
@@ -1614,47 +1650,92 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
     });
     const coveredDomains = new Set(cardsList.map((c) => c.domain));
     const emptyDomains = Object.keys(domainCounts || {}).filter((d) => !coveredDomains.has(d)).sort();
-    lines.push('');
-    lines.push('## Active Cards (pick what to EXCLUDE)');
+    const indexBlock = ['', '## Active Cards (pick what to EXCLUDE)'];
     for (const dom of orderedDomains) {
       const desc = meta.domains && meta.domains[dom] ? ` — ${safeTruncate(meta.domains[dom], 48)}` : '';
-      lines.push(`### \`${dom}\`${desc}`);
+      indexBlock.push(`### \`${dom}\`${desc}`);
       for (const c of byDomain.get(dom)) {
         const tag = c.category === 'note' && c.epistemic ? `note:${c.epistemic}` : c.category;
-        lines.push(`- \`${c.key}\` (${tag}): ${safeTruncate(c.summary, 86)}`);
+        indexBlock.push(`- \`${c.key}\` (${tag}): ${safeTruncate(c.summary, 86)}`);
       }
     }
     if (emptyDomains.length > 0) {
-      lines.push(`- Empty domains: ${emptyDomains.map((d) => `\`${d}\``).join(', ')}`);
+      indexBlock.push(`- Empty domains: ${emptyDomains.map((d) => `\`${d}\``).join(', ')}`);
     }
+    lines.push(...watchoutsBlock);
+    if (layoutBlock.length > 0 && lines.length + layoutBlock.length + indexBlock.length <= maxBodyLines) {
+      lines.push(...layoutBlock);
+    }
+    const remaining = Math.max(0, maxBodyLines - lines.length);
+    lines.push(...indexBlock.slice(0, remaining));
   } else {
+    const shownDecisions = decisionsList.slice(0, 5);
+    const shownKeys = new Set([
+      ...shownWatchouts.map((w) => w.key),
+      ...shownDecisions.map((d) => d.key),
+    ]);
+    const shownSummaries = new Set([
+      ...shownWatchouts.map((w) => String(w.summary || '').trim()),
+      ...shownDecisions.map((d) => String(d.summary || '').trim()),
+    ].filter(Boolean));
+    const recentCards = [];
+    const seenRecentKeys = new Set();
+    for (const c of [...cardsList].sort(compareCardsRecentFirst)) {
+      if (recentCards.length >= 3) break;
+      if (c.category === 'focus' || (c.status && c.status !== 'active')) continue;
+      if (shownKeys.has(c.key) || seenRecentKeys.has(c.key)) continue;
+      const summaryNorm = String(c.summary || '').trim();
+      if (summaryNorm && shownSummaries.has(summaryNorm)) continue;
+      seenRecentKeys.add(c.key);
+      if (summaryNorm) shownSummaries.add(summaryNorm);
+      recentCards.push(c);
+    }
+    const recentBlock = [];
+    if (recentCards.length > 0) {
+      recentBlock.push('');
+      recentBlock.push('## Recent Changes');
+      for (const c of recentCards) {
+        recentBlock.push(`- \`${c.key}\` [${c.domain}]: ${safeTruncate(c.summary, 90)}`);
+      }
+    }
     const domainEntries = Object.entries(domainCounts).sort(([a], [b]) => {
       if (a === 'global') return -1;
       if (b === 'global') return 1;
       return a.localeCompare(b);
     });
+    const domainsBlock = [];
     if (domainEntries.length > 0) {
-      lines.push('');
-      lines.push('## Domains');
+      domainsBlock.push('');
+      domainsBlock.push('## Domains');
       for (const [dom, count] of domainEntries.slice(0, 10)) {
         const desc = meta.domains && meta.domains[dom] ? ` — ${safeTruncate(meta.domains[dom], 70)}` : '';
-        lines.push(`- \`${dom}\` (${count})${desc}`);
+        domainsBlock.push(`- \`${dom}\` (${count})${desc}`);
       }
     }
-    if (keyDecisions.length > 0) {
-      lines.push('');
-      lines.push('## Key Decisions');
-      for (const d of keyDecisions.slice(0, 5)) {
-        lines.push(`- \`${d.key}\` [${d.domain}]: ${safeTruncate(d.summary, 100)}`);
+    const decisionsBlock = [];
+    if (shownDecisions.length > 0) {
+      decisionsBlock.push('');
+      decisionsBlock.push('## Key Decisions');
+      for (const d of shownDecisions) {
+        decisionsBlock.push(`- \`${d.key}\` [${d.domain}]: ${safeTruncate(d.summary, 100)}`);
       }
     }
+
+    lines.push(...recentBlock.slice(0, Math.max(0, maxBodyLines - lines.length)));
+    lines.push(...watchoutsBlock.slice(0, Math.max(0, maxBodyLines - lines.length)));
+    if (
+      layoutBlock.length > 0 &&
+      lines.length + layoutBlock.length + domainsBlock.length + decisionsBlock.length <= maxBodyLines
+    ) {
+      lines.push(...layoutBlock);
+    }
+    lines.push(...domainsBlock.slice(0, Math.max(0, maxBodyLines - lines.length)));
+    lines.push(...decisionsBlock.slice(0, Math.max(0, maxBodyLines - lines.length)));
   }
 
-  lines.push(...footer);
-  // Enforce <= 50 lines strictly for index/folded modes.
-  const capped = lines.slice(0, HANDOFF_MAX_LINES);
-  const text = `${capped.join('\n')}\n`;
-  return { text, mode, lines: capped.length, chars: text.length };
+  const finalLines = [...lines.slice(0, maxBodyLines), ...footer];
+  const text = `${finalLines.join('\n')}\n`;
+  return { text, mode, lines: finalLines.length, chars: text.length };
 }
 
 function tempPathFor(target) {
@@ -1896,7 +1977,7 @@ function computeHandoffSnapshot(paths, meta, inboxCount, db) {
     .all();
   const activeCards = db
     .prepare(`
-      SELECT key, category, domain, title, epistemic, summary, body, recheck, waypoints_json, version
+      SELECT key, category, domain, title, epistemic, summary, body, recheck, waypoints_json, version, updated_at
       FROM cards
       WHERE status = 'active' AND category != 'focus'
       ORDER BY
@@ -2919,123 +3000,241 @@ function checkProjectEngineCompatibility(paths) {
   return internalResult;
 }
 
+function acquireInitLock(paths) {
+  const lavDirSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR], { expect: 'dir' });
+  if (!lavDirSafety.ok) return lavDirSafety;
+
+  const lockSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, INIT_LOCK_FILENAME], {
+    expect: 'file',
+  });
+  if (!lockSafety.ok) return lockSafety;
+
+  const createdLavatoryDir = !existsSync(paths.lavatoryDir);
+  if (!existsSync(paths.workspace)) {
+    mkdirSync(paths.workspace, { recursive: true });
+  }
+  if (createdLavatoryDir) {
+    mkdirSync(paths.lavatoryDir, { recursive: true });
+  }
+
+  const lockPath = path.join(paths.lavatoryDir, INIT_LOCK_FILENAME);
+  const lockRelPath = `${LAVATORY_DIR}/${INIT_LOCK_FILENAME}`;
+  const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const payload = JSON.stringify({ pid: process.pid, token, ts: Date.now(), created_at: nowIso() });
+
+  let fd;
+  try {
+    fd = openSync(lockPath, 'wx');
+    try {
+      writeFileSync(fd, payload, 'utf8');
+    } catch (writeErr) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Best-effort close.
+      }
+      fd = undefined;
+      try {
+        rmSync(lockPath, { force: true });
+      } catch {
+        // Best-effort cleanup of half-written lock file.
+      }
+      throw writeErr;
+    }
+    closeSync(fd);
+    fd = undefined;
+    return { ok: true, lockPath, token, createdLavatoryDir };
+  } catch (err) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Best-effort close.
+      }
+    }
+    if (!err || err.code !== 'EEXIST') {
+      if (createdLavatoryDir) {
+        try {
+          rmdirSync(paths.lavatoryDir);
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
+      throw err;
+    }
+    const postSafety = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, INIT_LOCK_FILENAME], {
+      expect: 'file',
+    });
+    if (!postSafety.ok) {
+      if (createdLavatoryDir) {
+        try {
+          rmdirSync(paths.lavatoryDir);
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
+      return postSafety;
+    }
+    return fail(
+      'INIT_LOCK_BUSY',
+      `Another lavatory init is currently in progress or left a lock behind. First confirm all init processes have exited, then manually remove ${lockRelPath} and retry.`,
+      { retryable: true, lock_path: lockRelPath },
+    );
+  }
+}
+
+function releaseInitLock(lock) {
+  if (!lock || !lock.lockPath) return;
+  try {
+    const st = lstatOrNull(lock.lockPath);
+    if (st && !st.isSymbolicLink() && st.isFile() && st.nlink === 1) {
+      let owned = false;
+      try {
+        const parsed = JSON.parse(readFileSync(lock.lockPath, 'utf8'));
+        owned = Boolean(parsed && parsed.token === lock.token);
+      } catch {
+        owned = false;
+      }
+      if (owned) {
+        rmSync(lock.lockPath, { force: true });
+      }
+    }
+  } catch {
+    // Best-effort lock release.
+  }
+  if (lock.createdLavatoryDir) {
+    try {
+      rmdirSync(path.dirname(lock.lockPath));
+    } catch {
+      // Only removes if still empty.
+    }
+  }
+}
+
 export function initWorkspace({ workspace, cwd, projectId, projectSummary, domains, force = false } = {}) {
   const root = path.resolve(workspace || cwd || process.cwd());
   const fts5 = probeFts5Support();
   if (!fts5.ok) return fts5;
   const paths = pathsForWorkspace(root);
-  const preflight = preflightWorkspaceWrite(paths);
-  if (!preflight.ok) return preflight;
-  const layoutSafety = checkInitPrivateLayoutSafety(paths);
-  if (!layoutSafety.ok) return layoutSafety;
-  const engineCompat = checkProjectEngineCompatibility(paths);
-  if (!engineCompat.ok) return engineCompat;
+  const lock = acquireInitLock(paths);
+  if (!lock.ok) return lock;
 
-  let existingMeta = null;
-  if (preflight.db.kind === 'existing' && preflight.db.metaRow) {
-    existingMeta = readProjectMetaFromRow(preflight.db.metaRow, root);
-  } else if (preflight.legacy) {
-    existingMeta = preflight.legacy;
-  }
-  const now = nowIso();
-  const nextDomains = { ...(existingMeta?.domains || {}) };
-  if (domains && typeof domains === 'object' && !Array.isArray(domains)) {
-    for (const [k, v] of Object.entries(domains)) {
-      const dom = String(k).trim().toLowerCase();
-      if (!DOMAIN_RE.test(dom)) {
-        return fail('INVALID_INPUT', `Invalid domain name "${k}".`);
-      }
-      nextDomains[dom] = String(v || '').trim().slice(0, 120);
+  try {
+    const preflight = preflightWorkspaceWrite(paths);
+    if (!preflight.ok) return preflight;
+    const layoutSafety = checkInitPrivateLayoutSafety(paths);
+    if (!layoutSafety.ok) return layoutSafety;
+    const engineCompat = checkProjectEngineCompatibility(paths);
+    if (!engineCompat.ok) return engineCompat;
+
+    let existingMeta = null;
+    if (preflight.db.kind === 'existing' && preflight.db.metaRow) {
+      existingMeta = readProjectMetaFromRow(preflight.db.metaRow, root);
+    } else if (preflight.legacy) {
+      existingMeta = preflight.legacy;
     }
-  }
+    const now = nowIso();
+    const nextDomains = { ...(existingMeta?.domains || {}) };
+    if (domains && typeof domains === 'object' && !Array.isArray(domains)) {
+      for (const [k, v] of Object.entries(domains)) {
+        const dom = String(k).trim().toLowerCase();
+        if (!DOMAIN_RE.test(dom)) {
+          return fail('INVALID_INPUT', `Invalid domain name "${k}".`);
+        }
+        nextDomains[dom] = String(v || '').trim().slice(0, 120);
+      }
+    }
 
-  if (!existsSync(root)) {
-    mkdirSync(root, { recursive: true });
-  }
+    if (!existsSync(root)) {
+      mkdirSync(root, { recursive: true });
+    }
 
-  const privacy = prepareGitPrivacyForInit(paths);
-  if (!privacy.ok) return privacy;
+    const privacy = prepareGitPrivacyForInit(paths);
+    if (!privacy.ok) return privacy;
 
-  mkdirSync(paths.internalDir, { recursive: true });
-  mkdirSync(paths.toolsDir, { recursive: true });
-  mkdirSync(paths.inboxDir, { recursive: true });
+    mkdirSync(paths.internalDir, { recursive: true });
+    mkdirSync(paths.toolsDir, { recursive: true });
+    mkdirSync(paths.inboxDir, { recursive: true });
 
-  const meta = {
-    schema_version: SCHEMA_VERSION,
-    project_id: projectId ? sanitizeProjectId(projectId) : existingMeta?.project_id || sanitizeProjectId(path.basename(root)),
-    project_summary:
-      typeof projectSummary === 'string' && projectSummary.trim()
-        ? projectSummary.trim().slice(0, 160)
-        : existingMeta?.project_summary || '',
-    domains: nextDomains,
-    created_at: existingMeta?.created_at || now,
-    updated_at: now,
-  };
+    const meta = {
+      schema_version: SCHEMA_VERSION,
+      project_id: projectId ? sanitizeProjectId(projectId) : existingMeta?.project_id || sanitizeProjectId(path.basename(root)),
+      project_summary:
+        typeof projectSummary === 'string' && projectSummary.trim()
+          ? projectSummary.trim().slice(0, 160)
+          : existingMeta?.project_summary || '',
+      domains: nextDomains,
+      created_at: existingMeta?.created_at || now,
+      updated_at: now,
+    };
 
-  // Initialize DB schema, store project_meta inside SQLite, and close immediately.
-  withDb(paths.dbPath, { readOnly: false }, (db) => {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      writeProjectMeta(db, meta);
-      db.exec('COMMIT');
-    } catch (err) {
+    // Initialize DB schema, store project_meta inside SQLite, and close immediately.
+    withDb(paths.dbPath, { readOnly: false }, (db) => {
+      db.exec('BEGIN IMMEDIATE');
       try {
-        db.exec('ROLLBACK');
-      } catch {
-        // Best-effort rollback.
+        writeProjectMeta(db, meta);
+        db.exec('COMMIT');
+      } catch (err) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // Best-effort rollback.
+        }
+        throw err;
       }
-      throw err;
+    });
+
+    const readbackRow = readDbMetaRowFresh(paths.dbPath);
+    const readbackOk = metaMatchesDbRow(meta, readbackRow);
+    if (!readbackOk) {
+      return fail(
+        'SCHEMA_READBACK_FAILED',
+        'Initialized database metadata could not be read back and verified; refusing to remove legacy files or replace workspace artifacts.',
+      );
     }
-  });
 
-  const readbackRow = readDbMetaRowFresh(paths.dbPath);
-  const readbackOk = metaMatchesDbRow(meta, readbackRow);
-  if (!readbackOk) {
-    return fail(
-      'SCHEMA_READBACK_FAILED',
-      'Initialized database metadata could not be read back and verified; refusing to remove legacy files or replace workspace artifacts.',
-    );
-  }
-
-  // Remove legacy .internal/project.json only after a strict parse, DB migration, and fresh readback confirmation.
-  if (preflight.legacy) {
-    rmSync(paths.projectJsonPath, { force: true });
-  }
-
-  // Store full zero-dep engine inside .internal/ and place a thin <=200B shim in tools/lav.mjs.
-  const selfPath = fileURLToPath(import.meta.url);
-  if (path.resolve(selfPath) !== path.resolve(paths.engineInternalPath)) {
-    if (force || !existsSync(paths.engineInternalPath) || !sameFileContent(selfPath, paths.engineInternalPath)) {
-      writeFileSync(paths.engineInternalPath, readFileSync(selfPath));
+    // Remove legacy .internal/project.json only after a strict parse, DB migration, and fresh readback confirmation.
+    if (preflight.legacy) {
+      rmSync(paths.projectJsonPath, { force: true });
     }
-  }
-  if (force || !existsSync(paths.engineSinkPath) || readFileSync(paths.engineSinkPath, 'utf8') !== ENGINE_SHIM_SOURCE) {
-    writeFileSync(paths.engineSinkPath, ENGINE_SHIM_SOURCE, 'utf8');
-  }
 
-  const handoff = renderHandoff({ workspace: root });
+    // Store full zero-dep engine inside .internal/ and place a thin <=200B shim in tools/lav.mjs.
+    const selfPath = fileURLToPath(import.meta.url);
+    if (path.resolve(selfPath) !== path.resolve(paths.engineInternalPath)) {
+      if (force || !existsSync(paths.engineInternalPath) || !sameFileContent(selfPath, paths.engineInternalPath)) {
+        atomicWriteFileSync(paths.engineInternalPath, readFileSync(selfPath));
+      }
+    }
+    if (force || !existsSync(paths.engineSinkPath) || readFileSync(paths.engineSinkPath, 'utf8') !== ENGINE_SHIM_SOURCE) {
+      atomicWriteFileSync(paths.engineSinkPath, ENGINE_SHIM_SOURCE);
+    }
 
-  const result = {
-    ok: true,
-    workspace: root,
-    schema_version: SCHEMA_VERSION,
-    project: meta,
-    created: {
-      db: paths.dbPath,
-      engine: paths.engineSinkPath,
-      engine_shim: paths.engineSinkPath,
-      engine_internal: paths.engineInternalPath,
-      handoff: paths.handoffPath,
-      inbox: paths.inboxDir,
-      gitignore_updated: privacy.gitignore.updated,
-    },
-    handoff_lines: handoff.ok ? handoff.lines : null,
-  };
-  if (!handoff.ok) {
-    result.committed = true;
-    result.projection_warning = 'HANDOFF_REFRESH_FAILED';
+    const handoff = renderHandoff({ workspace: root });
+
+    const result = {
+      ok: true,
+      workspace: root,
+      schema_version: SCHEMA_VERSION,
+      project: meta,
+      created: {
+        db: paths.dbPath,
+        engine: paths.engineSinkPath,
+        engine_shim: paths.engineSinkPath,
+        engine_internal: paths.engineInternalPath,
+        handoff: paths.handoffPath,
+        inbox: paths.inboxDir,
+        gitignore_updated: privacy.gitignore.updated,
+      },
+      handoff_lines: handoff.ok ? handoff.lines : null,
+    };
+    if (!handoff.ok) {
+      result.committed = true;
+      result.projection_warning = 'HANDOFF_REFRESH_FAILED';
+    }
+    return result;
+  } finally {
+    releaseInitLock(lock);
   }
-  return result;
 }
 
 function sameFileContent(a, b) {
@@ -3548,6 +3747,101 @@ export function saveCard(opts = {}) {
   return attachProjectionOutcome(outcome);
 }
 
+export function jotNote({ workspace, cwd, text } = {}) {
+  if (typeof text !== 'string') {
+    return fail('INVALID_INPUT', `jot text is required (1..${BODY_HARD_MAX} chars).`);
+  }
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const cleanBody = cleanText(normalized, BODY_HARD_MAX);
+  if (!cleanBody) {
+    return fail(
+      'INVALID_INPUT',
+      `jot text must be a non-empty string without NUL/lone surrogates (1..${BODY_HARD_MAX} chars).`,
+    );
+  }
+
+  const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
+  if (error) return error;
+  const preflight = preflightWorkspaceWrite(paths);
+  if (!preflight.ok) return preflight;
+
+  const key = makeJotKey(cleanBody);
+  const firstLine = cleanBody
+    .split('\n')
+    .map((line) => line.trim())
+    .find(Boolean) || cleanBody;
+  const title = safeTruncateCodePoints(firstLine, Math.min(TITLE_MAX, 60));
+  const summary = safeTruncateCodePoints(cleanBody, SUMMARY_MAX);
+
+  const saved = saveCard({
+    workspace: paths.workspace,
+    key,
+    category: 'note',
+    domain: 'global',
+    title,
+    summary,
+    body: cleanBody,
+    epistemic: 'observation',
+    promotable: false,
+    expectedVersion: 0,
+  });
+
+  if (saved.ok) {
+    return {
+      ...saved,
+      action: 'created',
+      duplicate: false,
+    };
+  }
+
+  if (saved.code !== 'VERSION_CONFLICT') {
+    return saved;
+  }
+
+  let existing;
+  try {
+    existing = withDb(paths.dbPath, { readOnly: true }, (db) =>
+      db.prepare('SELECT * FROM cards WHERE key = ?').get(key) || null,
+    );
+  } catch (err) {
+    if (err && err.guardResult && err.guardResult.ok === false) return err.guardResult;
+    return saved;
+  }
+
+  if (!existing) {
+    return saved;
+  }
+  if (existing.status !== 'active') {
+    return fail(
+      'JOT_ARCHIVED',
+      `Note "${key}" already exists with status="${existing.status}"; refusing to recreate or overwrite.`,
+      { key, status: existing.status, current_version: existing.version },
+    );
+  }
+  if (existing.category !== 'note') {
+    return fail(
+      'JOT_COLLISION',
+      `Key "${key}" already belongs to a ${existing.category} card; refusing to overwrite.`,
+      { key, category: existing.category, current_version: existing.version },
+    );
+  }
+  if (existing.body !== cleanBody) {
+    return fail(
+      'JOT_COLLISION',
+      `Key "${key}" already exists with different content (hash collision); refusing to overwrite.`,
+      { key, current_version: existing.version },
+    );
+  }
+
+  return {
+    ok: true,
+    action: 'duplicate',
+    duplicate: true,
+    card: rowToCard(existing, { includeBody: true, full: true }),
+    warnings: [],
+  };
+}
+
 export function patchCard({ workspace, cwd, key, oldText, newText, summary, expectedVersion } = {}) {
   const { paths, error } = getTargetPaths(workspace || cwd, { mustBeInitialized: true });
   if (error) return error;
@@ -3741,6 +4035,34 @@ export function clearInboxItem({ workspace, cwd, name } = {}) {
 
 // ---------- Deterministic 0-LLM .restaurant Promotion ----------
 
+function lintTextForPromotion(key, field, value) {
+  const findings = [];
+  const text = String(value);
+  for (const rule of LINT_RULES) {
+    const m = text.match(rule.re);
+    if (m) {
+      findings.push({
+        key,
+        field,
+        code: rule.code,
+        label: rule.label,
+        match: rule.code === 'SECRET_TOKEN' ? '[REDACTED]' : safeTruncate(m[0], 60),
+      });
+    }
+  }
+  const scriptMatch = text.match(SCRIPT_TAG_RE);
+  if (scriptMatch) {
+    findings.push({
+      key,
+      field,
+      code: 'SCRIPT_CONTENT',
+      label: 'Executable script tag or javascript: URL not allowed in .restaurant',
+      match: safeTruncate(scriptMatch[0], 40),
+    });
+  }
+  return findings;
+}
+
 function lintCardForPromotion(card) {
   const findings = [];
   const fields = [
@@ -3749,27 +4071,31 @@ function lintCardForPromotion(card) {
     ['body', card.body],
     ...(card.recheck ? [['recheck', card.recheck]] : []),
   ];
-  for (const [field, value] of fields) {
-    for (const rule of LINT_RULES) {
-      const m = String(value).match(rule.re);
-      if (m) {
-        findings.push({
-          key: card.key,
-          field,
-          code: rule.code,
-          label: rule.label,
-          match: safeTruncate(m[0], 60),
-        });
+  if (Array.isArray(card.waypoints)) {
+    for (const wp of card.waypoints) {
+      if (wp !== null && wp !== undefined && String(wp).trim() !== '') {
+        fields.push(['waypoints', String(wp)]);
       }
     }
-    if (SCRIPT_TAG_RE.test(String(value))) {
-      findings.push({
-        key: card.key,
-        field,
-        code: 'SCRIPT_CONTENT',
-        label: 'Executable script tag or javascript: URL not allowed in .restaurant',
-        match: safeTruncate(value.match(SCRIPT_TAG_RE)[0], 40),
-      });
+  }
+  for (const [field, value] of fields) {
+    findings.push(...lintTextForPromotion(card.key, field, value));
+  }
+  return findings;
+}
+
+function lintProjectMetaForPromotion(meta) {
+  const findings = [];
+  if (!meta || typeof meta !== 'object') return findings;
+  if (typeof meta.project_summary === 'string' && meta.project_summary.trim() !== '') {
+    findings.push(...lintTextForPromotion('project_meta', 'project_summary', meta.project_summary));
+  }
+  if (meta.domains && typeof meta.domains === 'object' && !Array.isArray(meta.domains)) {
+    for (const dom of Object.keys(meta.domains).sort()) {
+      const desc = meta.domains[dom];
+      if (typeof desc === 'string' && desc.trim() !== '') {
+        findings.push(...lintTextForPromotion('project_meta', `domains.${dom}`, desc));
+      }
     }
   }
   return findings;
@@ -3892,7 +4218,7 @@ export function promoteRestaurant({ workspace, cwd, apply = false } = {}) {
     return rows.map((r) => rowToCard(r, { includeBody: true, full: true }));
   });
 
-  const findings = [];
+  const findings = [...lintProjectMetaForPromotion(meta)];
   for (const c of candidates) {
     findings.push(...lintCardForPromotion(c));
   }
@@ -4107,6 +4433,7 @@ function evaluateBatchQuality(workspace, validatedCards) {
       summary: v.cleanSummary,
       body: v.cleanBody,
       recheck: v.cleanRecheck,
+      waypoints: v.waypoints,
     };
     for (const f of lintCardForPromotion(cardShape)) {
       if (WRITE_GATE_LINT_CODES.has(f.code)) {
@@ -4619,6 +4946,7 @@ const WRITE_HELP = [
   '  lavatory audit [--stale-days <n>] [--json]           0-LLM hygiene, unpromoted, focus, handoff & waypoint check',
   '  lavatory onboard-prompt                              Print 1-shot cold-start onboarding prompt',
   '  lavatory focus --summary <text> [--body <t> | --body-file <p> | --stdin] [--next <t> ...] [--expected-version <n>] [--json]',
+  '  lavatory jot <text> [--workspace <dir>] [--json]     Quick private note (deterministic hash key, idempotent)',
   '  lavatory rebuild --json                              Rebuild HANDOFF.md and views from committed data',
   '  lavatory save --key <k> --category <concept|decision|note|focus> --title <t> --summary <s>',
   '           [--domain <d>] [--epistemic <observation|hypothesis|negative>] [--recheck <r>]',
@@ -4630,6 +4958,48 @@ const WRITE_HELP = [
   '  lavatory promote [--dry-run | --apply] [--json]',
   '  lavatory export --out <abs-dir> [--json]',
 ].join('\n');
+
+const CLI_BOOLEAN_FLAGS = new Set([
+  'json',
+  'help',
+  'all',
+  'full',
+  'stdin',
+  'strict',
+  'force',
+  'apply',
+  'dry-run',
+]);
+
+const CLI_VALUE_FLAGS = new Set([
+  'workspace',
+  'root',
+  'domain',
+  'category',
+  'limit',
+  'exclude',
+  'exclude-domain',
+  'exclude-category',
+  'max-chars',
+  'file',
+  'project',
+  'summary',
+  'body',
+  'body-file',
+  'next',
+  'expected-version',
+  'key',
+  'title',
+  'epistemic',
+  'recheck',
+  'waypoint',
+  'promotable',
+  'supersedes',
+  'old',
+  'new',
+  'stale-days',
+  'out',
+]);
 
 function parseFlags(argv) {
   const positionals = [];
@@ -4653,7 +5023,7 @@ function parseFlags(argv) {
     } else {
       name = token.slice(2);
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith('--')) {
+      if (!CLI_BOOLEAN_FLAGS.has(name) && next !== undefined && !next.startsWith('--')) {
         value = next;
         i += 1;
       } else {
@@ -4668,6 +5038,177 @@ function parseFlags(argv) {
     }
   }
   return { positionals, flags };
+}
+
+function isJotInvocation(argv) {
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '--' || token === '--help' || token === '-h') return false;
+    if (token === '--json' || token === '--json=true' || token === '--json=false') continue;
+    if (token.startsWith('--')) {
+      const eq = token.indexOf('=');
+      if (eq !== -1) continue;
+      const name = token.slice(2);
+      if (CLI_VALUE_FLAGS.has(name)) {
+        const next = argv[i + 1];
+        if (next !== undefined && next !== '--' && !next.startsWith('--')) {
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (token.startsWith('-')) continue;
+    return token === 'jot';
+  }
+  return false;
+}
+
+function parseJotArgs(argv) {
+  const dashDashIdx = argv.indexOf('--');
+  const preDash = dashDashIdx === -1 ? argv : argv.slice(0, dashDashIdx);
+  const errorJson = preDash.some((t) => t === '--json' || t === '--json=true');
+
+  let seenCmd = false;
+  let afterDashDash = false;
+  let json = false;
+  let help = false;
+  let workspace;
+  let root;
+  const bodyParts = [];
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (afterDashDash) {
+      bodyParts.push(token);
+      continue;
+    }
+    if (token === '--') {
+      afterDashDash = true;
+      continue;
+    }
+    if (token === '--json') {
+      json = true;
+      continue;
+    }
+    if (token === '--json=true') {
+      json = true;
+      continue;
+    }
+    if (token === '--json=false') {
+      json = false;
+      continue;
+    }
+    if (token.startsWith('--json=')) {
+      return {
+        ok: false,
+        json: errorJson,
+        error: fail('INVALID_INPUT', 'Invalid value for --json. Use --json without a value (or --json=true/--json=false).'),
+      };
+    }
+    if (token === '--help' || token === '-h') {
+      help = true;
+      continue;
+    }
+    if (token === '--workspace' || token === '--root') {
+      const next = argv[i + 1];
+      if (next === undefined || next.trim() === '' || next === '--' || next.startsWith('--') || next === '-h') {
+        return {
+          ok: false,
+          json: errorJson,
+          error: fail('INVALID_INPUT', `${token} requires a directory path value.`),
+        };
+      }
+      if (token === '--workspace') {
+        if (workspace !== undefined) {
+          return {
+            ok: false,
+            json: errorJson,
+            error: fail('INVALID_INPUT', 'Duplicate --workspace option for jot.'),
+          };
+        }
+        workspace = next;
+      } else {
+        if (root !== undefined) {
+          return {
+            ok: false,
+            json: errorJson,
+            error: fail('INVALID_INPUT', 'Duplicate --root option for jot.'),
+          };
+        }
+        root = next;
+      }
+      i += 1;
+      continue;
+    }
+    if (token.startsWith('--workspace=') || token.startsWith('--root=')) {
+      const eq = token.indexOf('=');
+      const flagName = token.slice(0, eq);
+      const val = token.slice(eq + 1);
+      if (!val || val.trim() === '') {
+        return {
+          ok: false,
+          json: errorJson,
+          error: fail('INVALID_INPUT', `${flagName} requires a directory path value.`),
+        };
+      }
+      if (flagName === '--workspace') {
+        if (workspace !== undefined) {
+          return {
+            ok: false,
+            json: errorJson,
+            error: fail('INVALID_INPUT', 'Duplicate --workspace option for jot.'),
+          };
+        }
+        workspace = val;
+      } else {
+        if (root !== undefined) {
+          return {
+            ok: false,
+            json: errorJson,
+            error: fail('INVALID_INPUT', 'Duplicate --root option for jot.'),
+          };
+        }
+        root = val;
+      }
+      continue;
+    }
+    if (token.startsWith('--')) {
+      return {
+        ok: false,
+        json: errorJson,
+        error: fail('INVALID_INPUT', `Unknown option "${token}" for jot. Use "--" before text starting with "--".`),
+      };
+    }
+    if (!seenCmd && token.startsWith('-')) {
+      return {
+        ok: false,
+        json: errorJson,
+        error: fail('INVALID_INPUT', `Unknown option "${token}" for jot.`),
+      };
+    }
+    if (!seenCmd) {
+      seenCmd = true;
+      continue;
+    }
+    bodyParts.push(token);
+  }
+
+  if (workspace !== undefined && root !== undefined) {
+    return {
+      ok: false,
+      json: errorJson,
+      error: fail('INVALID_INPUT', 'Cannot specify both --workspace and --root for jot.'),
+    };
+  }
+
+  return {
+    ok: true,
+    json,
+    help,
+    workspace,
+    root,
+    text: bodyParts.join(' '),
+  };
 }
 
 function asArray(val) {
@@ -4778,6 +5319,64 @@ function projectionWarningText(res) {
   return `WARNING: committed=true; do not retry (已提交，勿重试). projection_warning=${res.projection_warning}. Run "lavatory rebuild --json" to rebuild projections.`;
 }
 
+export function formatTtyReceipt(command, res) {
+  if (!res || !res.ok) return null;
+  const warnings = Array.isArray(res.warnings) && res.warnings.length > 0
+    ? ` [${res.warnings.map((w) => sanitizeForTty(w, 30)).join(',')}]`
+    : '';
+  switch (command) {
+    case 'jot': {
+      const card = res.card || {};
+      const key = sanitizeForTty(card.key, 80);
+      const title = sanitizeForTty(card.title, 40);
+      const verb = res.duplicate || res.action === 'duplicate' ? '重复未变更' : '已创建';
+      return `[私有] ${verb} (${key} v${card.version}) — ${title}${warnings}`;
+    }
+    case 'save': {
+      const card = res.card || {};
+      const key = sanitizeForTty(card.key, 80);
+      const title = sanitizeForTty(card.title, 40);
+      const verb = card.version === 1 ? '已创建' : '已更新';
+      return `[私有] ${verb} (${key} v${card.version}) — ${title}${warnings}`;
+    }
+    case 'patch': {
+      const card = res.card || {};
+      const key = sanitizeForTty(card.key, 80);
+      const title = sanitizeForTty(card.title, 40);
+      return `[私有] 已更新 (${key} v${card.version}) — ${title}${warnings}`;
+    }
+    case 'archive': {
+      const card = res.card || {};
+      const key = sanitizeForTty(card.key, 80);
+      const title = sanitizeForTty(card.title, 40);
+      return `[私有] 已归档 (${key} v${card.version}) — ${title}${warnings}`;
+    }
+    case 'focus': {
+      const card = res.card || {};
+      const summary = sanitizeForTty(card.summary, 40);
+      const verb = card.version === 1 ? '已创建焦点' : '已更新焦点';
+      return `[私有] ${verb} (current v${card.version}) — ${summary}${warnings}`;
+    }
+    case 'apply': {
+      const saved = Array.isArray(res.saved) ? res.saved : [];
+      const archived = Array.isArray(res.archived) ? res.archived : [];
+      const superseded = Array.isArray(res.superseded) ? res.superseded : [];
+      const createdCount = saved.filter((s) => s && s.version === 1).length;
+      const updatedCount = saved.length - createdCount;
+      const focusPart = res.focus ? ` 焦点v${res.focus.version}` : '';
+      const rawTitle = res.focus?.summary
+        || saved[0]?.key
+        || archived[0]?.key
+        || 'batch';
+      const title = sanitizeForTty(rawTitle, 40);
+      const qualityWarn = res.quality_warnings?.length ? ` (warnings=${res.quality_warnings.length})` : '';
+      return `[私有] 批量完成 (创建${createdCount} 更新${updatedCount} 归档${archived.length} 替代${superseded.length}${focusPart}) — ${title}${qualityWarn}`;
+    }
+    default:
+      return null;
+  }
+}
+
 function printResult(res, { json = false, text = null } = {}) {
   if (json) {
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
@@ -4841,6 +5440,40 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
     const pkgVersion = readSourcePackageVersion() || ENGINE_VERSION;
     process.stdout.write(`lavatory ${pkgVersion} (engine ${ENGINE_VERSION})\n`);
     return 0;
+  }
+  if (isJotInvocation(argv)) {
+    const jotArgs = parseJotArgs(argv);
+    if (!jotArgs.ok) {
+      printResult(jotArgs.error, { json: jotArgs.json });
+      return 1;
+    }
+    if (jotArgs.help) {
+      process.stdout.write(`${READ_HELP}\n`);
+      return 0;
+    }
+    const jotWorkspace =
+      jotArgs.workspace || jotArgs.root || defaultWorkspace || inferSunkWorkspace();
+    let res;
+    try {
+      res = jotNote({ workspace: jotWorkspace, text: jotArgs.text });
+      const isTty = Boolean(process.stdout.isTTY);
+      printResult(res, {
+        json: jotArgs.json,
+        text: res.ok
+          ? (isTty ? formatTtyReceipt('jot', res) : null)
+            ?? `${res.duplicate ? 'Duplicate' : 'Jotted'} ${res.card.key} (v${res.card.version})`
+          : null,
+      });
+      return res.ok ? 0 : 1;
+    } catch (err) {
+      if (err && err.guardResult && err.guardResult.ok === false) {
+        res = err.guardResult;
+      } else {
+        res = fail('ENGINE_ERROR', err instanceof Error ? err.message : String(err));
+      }
+      printResult(res, { json: jotArgs.json });
+      return 1;
+    }
   }
   const { positionals, flags } = parseFlags(argv);
   const cmd = positionals[0];
@@ -4931,8 +5564,10 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
         });
         const handoffTag = res.handoff ? `, handoff=${res.handoff.mode}` : '';
         const warnTag = res.quality_warnings?.length ? ` (warnings=${res.quality_warnings.length})` : '';
+        const isTty = Boolean(process.stdout.isTTY);
         const txt = res.ok
-          ? `Applied batch: saved=${res.saved.length}, archived=${res.archived.length}, superseded=${res.superseded.length}, focus=${res.focus ? `v${res.focus.version}` : 'unchanged'}${handoffTag}${warnTag}`
+          ? (isTty ? formatTtyReceipt('apply', res) : null)
+            ?? `Applied batch: saved=${res.saved.length}, archived=${res.archived.length}, superseded=${res.superseded.length}, focus=${res.focus ? `v${res.focus.version}` : 'unchanged'}${handoffTag}${warnTag}`
           : null;
         printResult(res, { json, text: txt });
         return res.ok ? 0 : 1;
@@ -5014,11 +5649,22 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
           nextSteps: asArray(flags.next),
           expectedVersion: expectedVersionFlag.provided ? expectedVersionFlag.value : undefined,
         });
+        const isTty = Boolean(process.stdout.isTTY);
         printResult(res, {
           json,
-          text: res.ok ? `Updated focus (v${res.card.version}): ${res.card.summary}` : null,
+          text: res.ok
+            ? (isTty ? formatTtyReceipt('focus', res) : null) ?? `Updated focus (v${res.card.version}): ${res.card.summary}`
+            : null,
         });
         return res.ok ? 0 : 1;
+      }
+      case 'jot': {
+        res = fail(
+          'INVALID_INPUT',
+          'Invalid jot invocation. Use: lavatory jot [--workspace <dir>] [--json] [--] <text>',
+        );
+        printResult(res, { json });
+        return 1;
       }
       case 'save': {
         const expectedVersionFlag = readExpectedVersionFlag(flags);
@@ -5045,10 +5691,12 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
           expectedVersion,
           supersedes: asArray(flags.supersedes),
         });
+        const isTty = Boolean(process.stdout.isTTY);
         printResult(res, {
           json,
           text: res.ok
-            ? `Saved ${res.card.key} (v${res.card.version})${res.warnings?.length ? ` [${res.warnings.join(',')}]` : ''}`
+            ? (isTty ? formatTtyReceipt('save', res) : null)
+              ?? `Saved ${res.card.key} (v${res.card.version})${res.warnings?.length ? ` [${res.warnings.join(',')}]` : ''}`
             : null,
         });
         return res.ok ? 0 : 1;
@@ -5069,9 +5717,12 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
           summary: summaryFlag,
           expectedVersion: expectedVersionFlag.provided ? expectedVersionFlag.value : NaN,
         });
+        const isTty = Boolean(process.stdout.isTTY);
         printResult(res, {
           json,
-          text: res.ok ? `Patched ${res.card.key} (v${res.card.version})` : null,
+          text: res.ok
+            ? (isTty ? formatTtyReceipt('patch', res) : null) ?? `Patched ${res.card.key} (v${res.card.version})`
+            : null,
         });
         return res.ok ? 0 : 1;
       }
@@ -5087,9 +5738,12 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
           key: asString(flags.key),
           expectedVersion: expectedVersionFlag.provided ? expectedVersionFlag.value : NaN,
         });
+        const isTty = Boolean(process.stdout.isTTY);
         printResult(res, {
           json,
-          text: res.ok ? `Archived ${res.card.key} (v${res.card.version})` : null,
+          text: res.ok
+            ? (isTty ? formatTtyReceipt('archive', res) : null) ?? `Archived ${res.card.key} (v${res.card.version})`
+            : null,
         });
         return res.ok ? 0 : 1;
       }

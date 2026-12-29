@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
-import { createHash } from 'node:crypto';
 
 const WRITE_TOOL_RE = /write|create|save/i;
-const ROOT_FORMAL_RE = /^(?:readme.*|changelog|contributing|code_of_conduct|license.*|security|privacy|agents|claude)\.md$/i;
-const FORMAL_DIR_PREFIXES = ['docs/', '.github/', '.restaurant/', '.lavatory/'];
+const FORMAL_DIRS = new Set([
+  'docs', 'doc', '.github', '.restaurant', '.lavatory',
+  'rfc', 'rfcs', 'adr', 'adrs', 'spec', 'specs',
+  'guide', 'guides', 'skills', '.agents', '.claude', '.claude-plugin',
+  'test', 'tests',
+]);
+const FORMAL_FILE_RE = /^(?:readme|changelog|contributing|code_of_conduct|license|security|privacy|agents|claude|skill|architecture|design|api|spec|rfc|adr|prd|roadmap|release|migration|install|faq|guide|manual|tutorial|glossary|runbook|troubleshooting|support|maintainers|authors|credits|notice|index|summary)(?:[-_.].*)?\.md$/i;
+const TEMP_MD_RE = /^(?:scratch(?:pad)?|tmp|temp|draft|wip|handoff|todo|plan|notes?|debug[-_]notes?|session[-_](?:notes?|log|summary|handoff|state)|task[-_]plan|implementation[-_]plan|exec[-_]plan|work[-_]plan)(?:[-_][a-z0-9]+)*\.md$/i;
 
 function findWorkspaceRoot(startDir) {
   let dir = path.resolve(startDir);
@@ -20,23 +24,32 @@ function findWorkspaceRoot(startDir) {
 }
 
 function canonPath(p) {
-  const abs = path.resolve(p);
-  try {
-    return fs.realpathSync.native(abs);
-  } catch {
-    return abs;
+  let cur = path.resolve(p);
+  const tail = [];
+  for (;;) {
+    try { const real = fs.realpathSync.native(cur); return tail.length ? path.join(real, ...tail.reverse()) : real; } catch {}
+    const parent = path.dirname(cur);
+    if (parent === cur) return path.resolve(p);
+    tail.push(path.basename(cur));
+    cur = parent;
   }
 }
 
-function isFormalWhitelist(posixRel) {
-  const lower = posixRel.toLowerCase();
-  if (FORMAL_DIR_PREFIXES.some((prefix) => lower.startsWith(prefix))) return true;
+function isFormalDoc(posixRel) {
+  const parts = posixRel.toLowerCase().split('/');
+  const base = parts.pop() || '';
+  if (parts.some((seg) => FORMAL_DIRS.has(seg))) return true;
+  return FORMAL_FILE_RE.test(base);
+}
+
+function isSuspectedTempMd(posixRel) {
+  if (isFormalDoc(posixRel)) return false;
   const base = path.posix.basename(posixRel);
-  if (base.toLowerCase() === 'skill.md') return true;
-  return !posixRel.includes('/') && ROOT_FORMAL_RE.test(base);
+  return TEMP_MD_RE.test(base);
 }
 
 function main() {
+  if (process.env.LAVATORY_MD_NUDGE !== '1') return;
   const raw = fs.readFileSync(0, 'utf8').trim();
   if (!raw) return;
   const payload = JSON.parse(raw);
@@ -53,26 +66,20 @@ function main() {
   if (typeof target !== 'string' || !target.toLowerCase().endsWith('.md')) return;
 
   const cwd = typeof payload.cwd === 'string' && payload.cwd.trim() ? payload.cwd : process.cwd();
-  const absTarget = path.isAbsolute(target) ? path.resolve(target) : path.resolve(cwd, target);
-  const wsRoot = findWorkspaceRoot(path.dirname(absTarget));
+  const realCwd = canonPath(cwd);
+  const realTarget = canonPath(path.isAbsolute(target) ? target : path.resolve(cwd, target));
+  const wsRoot = findWorkspaceRoot(path.dirname(realTarget));
   if (!wsRoot) return;
+  const cwdRoot = findWorkspaceRoot(realCwd);
+  const realWsRoot = canonPath(wsRoot);
+  if (!cwdRoot || canonPath(cwdRoot) !== realWsRoot) return;
+  const rel = path.relative(wsRoot, realTarget);
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return;
+  if (!isSuspectedTempMd(rel.split(path.sep).join('/'))) return;
 
-  const rel = path.relative(wsRoot, absTarget);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return;
-  if (isFormalWhitelist(rel.split(path.sep).join('/'))) return;
-
-  const sessionId = payload.session_id || payload.sessionId || payload.conversation_id || payload.conversationId;
-  if (sessionId && process.env.LAVATORY_NUDGE_NO_COOLDOWN !== '1') {
-    const hash = createHash('sha256').update(`${wsRoot}\0${sessionId}`).digest('hex').slice(0, 16);
-    const markerPath = path.join(os.tmpdir(), `lav-nudge-${hash}.flag`);
-    if (fs.existsSync(markerPath)) return;
-    try { fs.writeFileSync(markerPath, '1', 'utf8'); } catch {}
-  }
-
-  const sameRoot = canonPath(cwd) === canonPath(wsRoot);
-  const msg = sameRoot
-    ? 'Note: this workspace keeps working notes in .lavatory/—run `node .lavatory/tools/lav.mjs apply --stdin` (or `help write`) to store process knowledge, or ignore this note and continue if this is an intentional formal document.'
-    : `Note: target project keeps working notes in .lavatory/—run \`lavatory apply --workspace <absolute-project-root> --stdin\` (or \`help write\`) with target ${JSON.stringify({ workspace: wsRoot })}, or ignore this note and continue if this is an intentional formal document.`;
+  const sameRoot = realCwd === realWsRoot;
+  const cmd = sameRoot ? 'node .lavatory/tools/lav.mjs jot "<note>"' : 'lavatory jot --workspace <project-root> "<note>"';
+  const msg = `Optional: temp .md detected; for a one-line plain note consider \`${cmd}\`, or ignore and continue.`;
   const out = tc
     ? { reason: msg }
     : { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: msg }, systemMessage: msg };

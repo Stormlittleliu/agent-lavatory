@@ -5,6 +5,22 @@ All notable changes to `agent-lavatory` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2-rc.1] - local RC (unpublished)
+
+> 本地候选版本（**未发布到 npm**，不可通过 `npx` 拉取 `0.4.2-rc.1`）。公网安装继续指向已发布的 `agent-lavatory@0.4.1`；本 RC 仅通过本地打包 `./agent-lavatory-0.4.2-rc.1.tgz` 安装验证（Schema `v3` 不变，`ENGINE_VERSION='0.4.2-rc.1'`）。
+
+### 新增与最近变化
+
+- **`jot "文本"` 轻量普通 `note` 入口**：提供轻量的普通 `note` 快捷记录方式，降低单句事实与踩坑的写入阻力；仅作显式写入，不触发额外模型调用，也不做自动会话采集。
+- **`show` 本地只读检视入口**：保留并同步未提交的 `show` 原型文档与说明（`node src/cli/cli.mjs show [--workspace <dir>] [--json | --html | --open]`，安装本地 RC 后为 `lavatory show ...`）；仅在源码与本地 RC 提供，不在已发布的 `0.4.1` 包、项目薄垫片或 MCP 中。
+- **终端回执**：同步 CLI 终端回执说明，显式记录写入/检视结果与状态边界，不夸大自动能力。
+- **版本与发布资料同步**：同步 `package.json`、`package-lock.json`（仅根版本）、三个插件清单、`plugin/skills/lavatory-workflow/SKILL.md`、中文/英文 README 最小说明与 `docs/*.md` 至 `0.4.2-rc.1`，保留全部历史版本记录与比较语义。
+
+### 边界与已知限制
+
+- **Claude Code 本地模拟端点 Hook 实测（勿夸大）**：`PreToolUse` `.md` 软提醒 Hook（默认关闭，`LAVATORY_MD_NUDGE=1` 开启，无状态，`exit 0` 不阻断，不覆盖 shell 重定向）已在 Windows Claude Code `2.1.300` 实际 `--plugin-dir` 真实 `PreToolUse` + `scripts/verify-claude-local.mjs` 固定本地模拟模型端点（非真人/付费模型）实测：默认 off `debug-notes.md` 不提示、开启 `debug-notes.md` stream 与下次请求确实收到提醒、开启 `README.md` 不提示，三次写入均成功。AGY 及其他宿主真实 hook 仍未验；DSH 仍为影子观察（非注入）。
+- **公网安装不变**：npm 公网最新已发布版本仍为 `0.4.1`；如需体验 `0.4.2-rc.1`，请在本地执行 `npm pack --ignore-scripts` 生成 `.tgz` 后离线安装到隔离 prefix 或测试环境。
+
 ## [0.4.1] - 2026-12-28
 
 > Storefront, documentation, and metadata sync release (no breaking runtime or schema changes; Schema `v3` unchanged).

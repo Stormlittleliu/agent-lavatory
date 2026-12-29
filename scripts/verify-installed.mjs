@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { PACKAGE_VERSION } from '../src/core/version.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
@@ -20,7 +21,7 @@ const CONVENTION_KEY = 'handoff-first';
 const CONVENTION_TITLE = 'Handoff Convention';
 const CONVENTION_SUMMARY = 'Read HANDOFF.md first on handoff';
 const CONVENTION_BODY = 'On every handoff, open .lavatory/HANDOFF.md first, then read this convention before editing.';
-const EXPECTED_ENGINE_VERSION = '0.4.0';
+const EXPECTED_ENGINE_VERSION = PACKAGE_VERSION;
 const DOCTOR_KEYS = [
   'engine_version',
   'git_privacy',
