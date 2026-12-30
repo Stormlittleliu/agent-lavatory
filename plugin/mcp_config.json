@@ -4,7 +4,8 @@
       "command": "agent-lavatory",
       "args": [
         "--mode",
-        "readonly"
+        "readonly",
+        "--client-root"
       ]
     }
   }

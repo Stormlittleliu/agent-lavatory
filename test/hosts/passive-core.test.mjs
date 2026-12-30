@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMatcher } from '../../src/core/passive.mjs';
+import { createMatcher, createPathIndex, offerContext } from '../../src/core/passive.mjs';
+import { createPolicy } from '../../src/core/passive-policy.mjs';
 
 const card = (key, waypoints, extra = {}) => ({
   key,
@@ -282,4 +283,113 @@ test('agent defaults to main when omitted and session state stays bounded', () =
     assert.deepEqual(many.consume(evt({ sid: `sid-${i}`, paths: ['src/a.js'] })), { key: 'a', version: 1 });
   }
   assert.deepEqual(many.consume(evt({ sid: 'sid-0', paths: ['src/a.js'] })), { key: 'a', version: 1 });
+});
+
+test('createPathIndex is stateless and returns only match', () => {
+  const index = createPathIndex({
+    root: '/repo',
+    cards: [card('a', ['src/a.js'], { version: 2 })],
+  });
+  assert.deepEqual(Object.keys(index), ['match']);
+  const first = index.match(evt({ paths: ['src/a.js'] }));
+  const second = index.match(evt({ paths: ['src/a.js'] }));
+  assert.deepEqual(first, [{ key: 'a', version: 2, depth: 2, fallback: false }]);
+  assert.deepEqual(second, first);
+});
+
+test('offerContext shares real policy state across path-index snapshots and epochs', () => {
+  const policy = createPolicy();
+  const snap1 = createPathIndex({
+    root: '/repo',
+    cards: [card('a', ['src/a.js'], { version: 1 })],
+  });
+  const snap2 = createPathIndex({
+    root: '/repo',
+    cards: [
+      card('a', ['src/a-moved.js'], { version: 1 }),
+      card('b', ['src/b.js'], { version: 3 }),
+      card('c', ['src/c.js'], { version: 1 }),
+    ],
+  });
+
+  // First hit in snapshot 1 (epoch 1).
+  assert.deepEqual(
+    offerContext(snap1, policy, evt({ host: 'dsh', sid: 's1', paths: ['src/a.js'] }), { epoch: 1 }),
+    { key: 'a', version: 1 },
+  );
+  // Same epoch duplicate is suppressed without incrementing cross-epoch duplicate count.
+  assert.equal(
+    offerContext(snap1, policy, evt({ host: 'dsh', sid: 's1', paths: ['src/a.js'] }), { epoch: 1 }),
+    null,
+  );
+  assert.equal(policy.stats().duplicates, 0);
+
+  // Cross-snapshot duplicate in snapshot 2 (epoch 2) is suppressed and counted.
+  assert.equal(
+    offerContext(snap2, policy, evt({ host: 'dsh', sid: 's1', paths: ['src/a-moved.js'] }), { epoch: 2 }),
+    null,
+  );
+  assert.equal(policy.stats().duplicates, 1);
+
+  // Second distinct card in snapshot 2 succeeds, third is blocked by budget cap.
+  assert.deepEqual(
+    offerContext(snap2, policy, evt({ host: 'dsh', sid: 's1', paths: ['src/b.js'] }), { epoch: 2 }),
+    { key: 'b', version: 3 },
+  );
+  assert.equal(
+    offerContext(snap2, policy, evt({ host: 'dsh', sid: 's1', paths: ['src/c.js'] }), { epoch: 2 }),
+    null,
+  );
+  assert.equal(policy.stats().capped, 1);
+
+  // Separate session keeps its own budget.
+  assert.deepEqual(
+    offerContext(snap2, policy, evt({ host: 'dsh', sid: 's2', paths: ['src/a-moved.js'] }), { epoch: 2 }),
+    { key: 'a', version: 1 },
+  );
+});
+
+test('offerContext projects strictly to {key, version} or null and propagates exceptions', () => {
+  const index = createPathIndex({
+    root: '/repo',
+    cards: [card('a', ['src/a.js'], { version: 5 })],
+  });
+  const noisyPolicy = {
+    decide(event, candidates, options) {
+      assert.equal(options.epoch, 9);
+      assert.equal(candidates.length, 1);
+      return {
+        hit: { key: 'a', version: 5, extra: 'drop-me', depth: 2 },
+        reason: 'selected',
+        debug: true,
+      };
+    },
+  };
+  const projected = offerContext(index, noisyPolicy, evt({ paths: ['src/a.js'] }), { epoch: 9 });
+  assert.deepEqual(projected, { key: 'a', version: 5 });
+  assert.deepEqual(Object.keys(projected), ['key', 'version']);
+
+  for (const badDecision of [
+    null,
+    { hit: null, reason: 'empty' },
+    { hit: { key: '', version: 1 } },
+    { hit: { key: '   ', version: 1 } },
+    { hit: { key: 123, version: 1 } },
+    { hit: { key: 'a', version: '1' } },
+    { hit: { key: 'a', version: 1.5 } },
+  ]) {
+    const res = offerContext(index, { decide: () => badDecision }, evt({ paths: ['src/a.js'] }));
+    assert.equal(res, null);
+  }
+
+  const boomMatch = new Error('match boom');
+  assert.throws(
+    () => offerContext({ match: () => { throw boomMatch; } }, noisyPolicy, evt()),
+    (err) => err === boomMatch,
+  );
+  const boomDecide = new Error('decide boom');
+  assert.throws(
+    () => offerContext(index, { decide: () => { throw boomDecide; } }, evt({ paths: ['src/a.js'] })),
+    (err) => err === boomDecide,
+  );
 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { normalize, preview } from '../../src/hosts/passive-protocol.mjs';
+import { describePassiveHost, normalize, preview } from '../../src/hosts/passive-protocol.mjs';
 
 const CWD = '/repo';
 const WIN_CWD = 'C:\\repo';
@@ -525,4 +525,77 @@ test('preview returns null for dsh, invalid hosts, and unsafe pointers', () => {
   assert.equal(preview('claude', { key: 'auth', version: 0 }), null);
   assert.equal(preview('claude', { key: 'auth', version: '1; rm -rf /' }), null);
   assert.equal(preview('claude', { key: 'auth', version: 1.5 }), null);
+});
+
+test('describePassiveHost returns frozen capability matrix and rejects unknown hosts', () => {
+  const expectedMatrix = [
+    ['claude', { observation: 'batch', preview: 'hook', delivery: 'unsupported' }],
+    ['codex', { observation: 'single', preview: 'hook', delivery: 'unsupported' }],
+    ['gemini', { observation: 'single', preview: 'hook', delivery: 'unsupported' }],
+    ['antigravity', { observation: 'single', preview: 'additional_context', delivery: 'unsupported' }],
+    ['dsh', { observation: 'single', preview: 'unsupported', delivery: 'unsupported' }],
+  ];
+  for (const [host, expected] of expectedMatrix) {
+    const actual = describePassiveHost(host);
+    assert.deepEqual(actual, expected, host);
+    assert.equal(Object.isFrozen(actual), true, `${host} is frozen`);
+    assert.throws(() => {
+      actual.observation = 'mutated';
+    }, TypeError);
+    assert.equal(describePassiveHost(host).observation, expected.observation, `${host} remains intact`);
+  }
+
+  const unsupported = { observation: 'unsupported', preview: 'unsupported', delivery: 'unsupported' };
+  const unknownHosts = [
+    'unknown',
+    '',
+    'CLAUDE',
+    ' claude ',
+    'toString',
+    'constructor',
+    '__proto__',
+    'hasOwnProperty',
+    'valueOf',
+    null,
+    undefined,
+    123,
+    {},
+    ['claude'],
+    Symbol('claude'),
+  ];
+  for (const badHost of unknownHosts) {
+    const actual = describePassiveHost(badHost);
+    assert.deepEqual(actual, unsupported, String(badHost));
+    assert.equal(Object.isFrozen(actual), true, `${String(badHost)} is frozen`);
+    assert.throws(() => {
+      actual.delivery = 'hook';
+    }, TypeError);
+  }
+});
+
+test('normalize and preview reject prototype keys and non-string hosts', () => {
+  const payload = {
+    session_id: 's1',
+    cwd: CWD,
+    tool_name: 'read_file',
+    tool_input: { file_path: '/repo/a.js' },
+  };
+  const hit = { key: 'auth-flow', version: 1 };
+  const badHosts = [
+    'toString',
+    'constructor',
+    '__proto__',
+    'hasOwnProperty',
+    'valueOf',
+    null,
+    undefined,
+    123,
+    {},
+    ['claude'],
+    Symbol('claude'),
+  ];
+  for (const badHost of badHosts) {
+    assert.equal(normalize(badHost, payload), null, `normalize ${String(badHost)}`);
+    assert.equal(preview(badHost, hit), null, `preview ${String(badHost)}`);
+  }
 });

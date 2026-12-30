@@ -5,15 +5,36 @@ import { fileURLToPath } from 'node:url';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+function deriveAgyMcpConfig(sourceContent) {
+  const data = JSON.parse(sourceContent);
+  const server = data?.mcpServers?.['mcp-agent-lavatory'];
+  if (!server || !Array.isArray(server.args)) {
+    throw new Error('plugin/.mcp.json: missing mcpServers.mcp-agent-lavatory.args');
+  }
+  const derived = {
+    ...data,
+    mcpServers: {
+      ...data.mcpServers,
+      'mcp-agent-lavatory': {
+        ...server,
+        args: [...server.args, '--client-root'],
+      },
+    },
+  };
+  return normalizeLf(JSON.stringify(derived, null, 2));
+}
+
 export const ASSET_SYNC_MAP = [
   {
-    source: 'plugin/mcp_config.json',
-    targets: ['plugin/.mcp.json'],
+    source: 'plugin/.mcp.json',
+    targets: ['plugin/mcp_config.json'],
+    transform: deriveAgyMcpConfig,
   },
 ];
 
 const RULES_MAX_CHARS = 240;
-const HOOK_MAX_LINES = 90;
+const HOOK_MAX_LINES = 110;
+const HOOK_ALLOWED_RELATIVE_IMPORTS = new Set(['../feature-settings.mjs']);
 const README_MAX_LINES = 120;
 const README_MAX_BYTES = 7500;
 const SHIM_MAX_BYTES = 250;
@@ -115,7 +136,24 @@ function checkHookScript(root) {
   if (lines > HOOK_MAX_LINES) {
     violations.push(`${rel}: ${lines} lines exceeds max ${HOOK_MAX_LINES}`);
   }
-  const badImports = extractImportSpecs(src).filter((spec) => !spec.startsWith('node:'));
+  const badImports = [];
+  for (const spec of extractImportSpecs(src)) {
+    if (spec.startsWith('node:')) continue;
+    if (HOOK_ALLOWED_RELATIVE_IMPORTS.has(spec)) {
+      const depPath = path.resolve(path.dirname(filePath), spec);
+      if (!fs.existsSync(depPath)) {
+        violations.push(`${rel}: allowed relative import "${spec}" missing`);
+        continue;
+      }
+      const depSrc = fs.readFileSync(depPath, 'utf8');
+      const depBad = extractImportSpecs(depSrc).filter((depSpec) => !depSpec.startsWith('node:'));
+      for (const depSpec of depBad) {
+        violations.push(`${rel}: allowed relative import "${spec}" has non-builtin import "${depSpec}"`);
+      }
+      continue;
+    }
+    badImports.push(spec);
+  }
   for (const spec of badImports) {
     violations.push(`${rel}: non-builtin import "${spec}"`);
   }
@@ -127,17 +165,19 @@ function checkHookMatchers(root) {
   const specs = [
     {
       rel: 'plugin/hooks.json',
+      event: 'PostToolUse',
       expectedCmd: './hooks/md-nudge.mjs',
-      pick: (d) => Object.values(d || {}).flatMap((g) => g?.PreToolUse || []),
+      pickGroups: (d) => Object.values(d || {}),
     },
     {
       rel: 'plugin/hooks/hooks.json',
+      event: 'PreToolUse',
       expectedCmd: '${CLAUDE_PLUGIN_ROOT}/hooks/md-nudge.mjs',
-      pick: (d) => d?.hooks?.PreToolUse || [],
+      pickGroups: (d) => (d?.hooks && typeof d.hooks === 'object' ? [d.hooks] : []),
     },
   ];
 
-  for (const { rel, expectedCmd, pick } of specs) {
+  for (const { rel, event, expectedCmd, pickGroups } of specs) {
     const filePath = path.join(root, rel);
     if (!fs.existsSync(filePath)) {
       violations.push(`${rel}: missing`);
@@ -148,19 +188,34 @@ function checkHookMatchers(root) {
       if (raw.includes('../src/')) {
         violations.push(`${rel}: must not reference ../src/`);
       }
-      const entries = pick(JSON.parse(raw));
-      if (!Array.isArray(entries) || entries.length === 0) {
-        violations.push(`${rel}: missing PreToolUse entries`);
+      const groups = pickGroups(JSON.parse(raw));
+      if (!Array.isArray(groups) || groups.length === 0) {
+        violations.push(`${rel}: missing ${event} entries`);
+        continue;
+      }
+      const entries = [];
+      for (const group of groups) {
+        const eventNames = group && typeof group === 'object' ? Object.keys(group) : [];
+        if (eventNames.length !== 1 || eventNames[0] !== event) {
+          violations.push(`${rel}: must register only ${event} (found ${eventNames.join(', ') || 'none'})`);
+          continue;
+        }
+        if (Array.isArray(group[event])) {
+          entries.push(...group[event]);
+        }
+      }
+      if (entries.length === 0) {
+        violations.push(`${rel}: missing ${event} entries`);
         continue;
       }
       for (const entry of entries) {
         const matcher = typeof entry?.matcher === 'string' ? entry.matcher.trim() : '';
         if (!matcher || matcher === '*') {
-          violations.push(`${rel}: PreToolUse matcher must be narrowed (not "*")`);
+          violations.push(`${rel}: ${event} matcher must be narrowed (not "*")`);
         }
         const hooks = Array.isArray(entry?.hooks) ? entry.hooks : [];
         if (!hooks.some((h) => typeof h?.command === 'string' && h.command.includes(expectedCmd))) {
-          violations.push(`${rel}: PreToolUse must reference ${expectedCmd}`);
+          violations.push(`${rel}: ${event} must reference ${expectedCmd}`);
         }
       }
     } catch (err) {
@@ -329,6 +384,7 @@ export function syncHostAssets({
     if (sourceContent.includes('LAVATORY_HISTORY')) {
       envViolations.push(group.source);
     }
+    const expectedContent = group.transform ? group.transform(sourceContent) : sourceContent;
 
     for (const targetRel of group.targets) {
       const targetPath = path.join(root, targetRel);
@@ -336,10 +392,10 @@ export function syncHostAssets({
       if (fs.existsSync(targetPath)) {
         current = fs.readFileSync(targetPath, 'utf8');
       }
-      if (current !== sourceContent) {
+      if (current !== expectedContent) {
         if (write) {
           fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-          fs.writeFileSync(targetPath, sourceContent, 'utf8');
+          fs.writeFileSync(targetPath, expectedContent, 'utf8');
           updated.push(targetRel);
         } else {
           drifted.push({ source: group.source, target: targetRel });

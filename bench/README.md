@@ -104,3 +104,8 @@ node bench/matrix/aggregate.mjs --manifest <matrix-manifest.json> --out-md repor
 - `bench/reports/mit-slices-v1-catalog.md`: human-readable catalog linking every GitHub issue, merge commit, base SHA, and file/churn stats.
 - Multi-task matrices automatically synthesize an **`OVERALL`** aggregate section plus a **Cumulative Cost & Amortization Ledger** (`Build Cost`, `Run Cost`, `Cumulative Total`, `Avg Build`, `Break-Even runs`).
 - `bench/run-matrix.mjs` checkpoints `matrix-manifest.json` after every completed cell, so `--resume <manifestPath>` preserves full progress across interruptions.
+
+## Passive & Prefetch Diagnostics
+- [compare-passive.md](compare-passive.md): offline CLI (`bench/compare-passive.mjs`) comparing baseline vs strict passive-hint policies over normalized JSONL events (no hooks, network, model calls, or disk writes).
+- [dsh-prefetch.md](dsh-prefetch.md): developer usage and boundaries for opt-in DSH inference-time snapshot prefetch (`prefetch: true`, off by default, read-only five-field projection).
+- [step-window.md](step-window.md): pure offline step-window summary (`bench/step-window.mjs`, `summarizeStepWindows(rows)`) for single-turn normalized tool outcomes.

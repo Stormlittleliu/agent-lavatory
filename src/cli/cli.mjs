@@ -1,39 +1,47 @@
 #!/usr/bin/env node
-import { runEngineCli } from '../core/lav-engine.mjs';
-import { PACKAGE_NAME, PACKAGE_VERSION } from '../core/version.mjs';
+import { findLeadingCommandIndex } from './command-routing.mjs';
 
 const argv = process.argv.slice(2);
 const dashDash = argv.indexOf('--');
 const preDash = dashDash === -1 ? argv : argv.slice(0, dashDash);
 
-function findShowCommandIndex(args) {
-  let i = 0;
-  while (i < args.length) {
-    const token = args[i];
-    if (token === '--workspace') {
-      if (i + 1 >= args.length) return -1;
-      const value = args[i + 1];
-      if (typeof value !== 'string' || value.startsWith('-')) return -1;
-      i += 2;
-      continue;
-    }
-    if (token.startsWith('--workspace=')) {
-      i += 1;
-      continue;
-    }
-    break;
-  }
-  return args[i] === 'show' ? i : -1;
-}
-
-const showIndex = findShowCommandIndex(preDash);
-
 if (preDash[0] === '--version' || preDash[0] === '-v') {
+  const { PACKAGE_NAME, PACKAGE_VERSION } = await import('../core/version.mjs');
   process.stdout.write(`${PACKAGE_NAME} ${PACKAGE_VERSION}\n`);
   process.exitCode = 0;
-} else if (showIndex !== -1) {
-  const { runShow } = await import('./show.mjs');
-  process.exitCode = await runShow(argv, { commandIndex: showIndex });
 } else {
-  process.exitCode = runEngineCli(argv);
+  const commandIndex = findLeadingCommandIndex(preDash, { allowEmptyWorkspace: true });
+  if (commandIndex !== -1 && preDash[commandIndex] === 'show') {
+    const { runShow } = await import('./show.mjs');
+    process.exitCode = await runShow(argv, { commandIndex });
+  } else if (commandIndex !== -1 && preDash[commandIndex] === 'features') {
+    const { runFeatures } = await import('./features.mjs');
+    process.exitCode = runFeatures(argv, { commandIndex });
+  } else if (
+    commandIndex !== -1 &&
+    preDash[commandIndex] === 'help' &&
+    preDash[commandIndex + 1] === 'features' &&
+    commandIndex + 2 === preDash.length
+  ) {
+    const { formatFeaturesHelp } = await import('./features.mjs');
+    process.stdout.write(`${formatFeaturesHelp()}\n`);
+    process.exitCode = 0;
+  } else if (
+    commandIndex !== -1 &&
+    (preDash[commandIndex] === '--help' ||
+      preDash[commandIndex] === '-h' ||
+      (preDash[commandIndex] === 'help' && commandIndex + 1 === preDash.length))
+  ) {
+    const { runEngineCli } = await import('../core/lav-engine.mjs');
+    const exitCode = runEngineCli(argv);
+    if (exitCode === 0 && !preDash.some((t) => t === '--json' || t === '--json=true')) {
+      process.stdout.write(
+        '\nFeature switches:\n  features [list|enable|disable|reset]  Manage global/local feature switches (`lavatory help features`)\n',
+      );
+    }
+    process.exitCode = exitCode;
+  } else {
+    const { runEngineCli } = await import('../core/lav-engine.mjs');
+    process.exitCode = runEngineCli(argv);
+  }
 }

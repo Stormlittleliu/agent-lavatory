@@ -10,7 +10,7 @@ import { createObserver } from '../../bench/policy-diff.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLI_PATH = path.resolve(HERE, '../../bench/compare-passive.mjs');
-const REPLAY_PATH = path.resolve(HERE, '../../src/cli/passive-replay.mjs');
+const REPLAY_PATH = path.resolve(HERE, '../../bench/passive-replay.mjs');
 const REPORT_FIELDS = [
   'events',
   'candidateEvents',

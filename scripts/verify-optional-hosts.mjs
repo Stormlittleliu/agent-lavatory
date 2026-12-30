@@ -96,7 +96,7 @@ function parseCliArgs(argv) {
 
 function buildAgyPluginDir(destDir) {
   const pluginSrc = path.join(repoRoot, 'plugin');
-  const requiredFiles = ['plugin.json', 'hooks.json', path.join('hooks', 'md-nudge.mjs')];
+  const requiredFiles = ['plugin.json', 'hooks.json', 'feature-settings.mjs', path.join('hooks', 'md-nudge.mjs')];
   for (const rel of requiredFiles) {
     const src = path.join(pluginSrc, rel);
     if (!fs.existsSync(src)) {
@@ -179,41 +179,55 @@ function runHookChecks(agyDir) {
   let hasAgyHook = false;
   try {
     const agyCfg = JSON.parse(fs.readFileSync(agyHooksCfgPath, 'utf8'));
-    hasAgyHook = Object.values(agyCfg || {}).some((group) =>
-      (group?.PreToolUse || []).some(
-        (e) =>
-          typeof e?.matcher === 'string' &&
-          new RegExp(`^(?:${e.matcher})$`).test('write_file') &&
-          (e.hooks || []).some((h) => String(h?.command || '').includes('md-nudge.mjs'))
-      )
-    );
+    const groups = Object.values(agyCfg || {});
+    hasAgyHook =
+      groups.every((group) => !group?.PreToolUse) &&
+      groups.some((group) =>
+        (group?.PostToolUse || []).some(
+          (e) =>
+            typeof e?.matcher === 'string' &&
+            new RegExp(`^(?:${e.matcher})$`).test('write_file') &&
+            (e.hooks || []).some((h) => String(h?.command || '').includes('md-nudge.mjs'))
+        )
+      );
   } catch {
     hasAgyHook = false;
   }
   if (!hasAgyHook || !fs.existsSync(agyHookScript)) {
-    record('FAIL', 'hook PreToolUse AGY write_file wiring', 'missing write_file hook or md-nudge.mjs');
+    record('FAIL', 'hook PostToolUse AGY write_file wiring', 'missing PostToolUse-only write_file hook or md-nudge.mjs');
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lav-opt-hosts-'));
   try {
     const wsDir = path.join(tmpDir, 'ws');
     const otherDir = path.join(tmpDir, 'other');
+    const configDir = path.join(tmpDir, 'config');
+    const enabledConfigDir = path.join(tmpDir, 'config-enabled');
     fs.mkdirSync(path.join(wsDir, '.lavatory'), { recursive: true });
     fs.mkdirSync(path.join(wsDir, 'docs'), { recursive: true });
     fs.mkdirSync(path.join(otherDir, '.lavatory'), { recursive: true });
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.mkdirSync(enabledConfigDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(enabledConfigDir, 'features.json'),
+      `${JSON.stringify({ version: 1, features: { 'md-nudge': true } }, null, 2)}\n`,
+      'utf8'
+    );
 
-    const baseEnv = { ...process.env };
+    const baseEnv = { ...process.env, LAVATORY_CONFIG_DIR: configDir };
     delete baseEnv.LAVATORY_MD_NUDGE;
     delete baseEnv.LAVATORY_NUDGE_NO_COOLDOWN;
 
-    const runHook = (scriptPath, payload, { enableNudge = false, cwd = wsDir } = {}) =>
+    const runHook = (scriptPath, payload, { enableNudge = false, cwd = wsDir, configDir: hookConfigDir = configDir } = {}) =>
       spawnSync(process.execPath, [scriptPath], {
         cwd,
         input: JSON.stringify(payload),
         encoding: 'utf8',
         timeout: 10000,
         windowsHide: true,
-        env: enableNudge ? { ...baseEnv, LAVATORY_MD_NUDGE: '1' } : baseEnv,
+        env: enableNudge
+          ? { ...baseEnv, LAVATORY_CONFIG_DIR: hookConfigDir, LAVATORY_MD_NUDGE: '1' }
+          : { ...baseEnv, LAVATORY_CONFIG_DIR: hookConfigDir },
       });
 
     const isSilent = (res) =>
@@ -299,96 +313,153 @@ function runHookChecks(agyDir) {
     }
 
     if (hasAgyHook && fs.existsSync(agyHookScript)) {
+      const hasOverwriteNudge = (parsed, originalResult) => {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+        const keys = Object.keys(parsed);
+        if (keys.length !== 1 || keys[0] !== 'overwriteResult') return false;
+        const value = parsed.overwriteResult;
+        if (typeof value !== 'string' || !value.startsWith(`${originalResult}\n`)) return false;
+        return hasJotNudge(value.slice(originalResult.length + 1));
+      };
+
       const agyDefaultOffRes = runHook(
         agyHookScript,
         {
-          hookEventName: 'PreToolUse',
+          hookEventName: 'PostToolUse',
           toolCall: {
             id: 'call-agy-default-off',
             name: 'write_file',
             args: { path: path.join(wsDir, 'scratch.md') },
           },
+          result: 'Wrote scratch.md.',
           cwd: wsDir,
           conversationId: 'conv-opt-hosts-agy',
         },
         { enableNudge: false }
       );
       if (!isSilent(agyDefaultOffRes)) {
-        record('FAIL', 'hook PreToolUse AGY write_file scratch.md default-off silent', `exit ${agyDefaultOffRes.status ?? 'err'}`);
+        record('FAIL', 'hook PostToolUse AGY write_file scratch.md default-off silent', `exit ${agyDefaultOffRes.status ?? 'err'}`);
       } else {
-        record('PASS', 'hook PreToolUse AGY write_file scratch.md default-off silent');
+        record('PASS', 'hook PostToolUse AGY write_file scratch.md default-off silent');
       }
 
       const agyDocsRes = runHook(
         agyHookScript,
         {
-          hookEventName: 'PreToolUse',
+          hookEventName: 'PostToolUse',
           toolCall: {
             id: 'call-agy-docs',
             name: 'write_file',
             args: { path: path.join(wsDir, 'docs', 'guide.md') },
           },
+          result: 'Wrote docs/guide.md.',
           cwd: wsDir,
           conversationId: 'conv-opt-hosts-agy',
         },
         { enableNudge: true }
       );
       if (!isSilent(agyDocsRes)) {
-        record('FAIL', 'hook PreToolUse AGY write_file docs/** silent', `exit ${agyDocsRes.status ?? 'err'}`);
+        record('FAIL', 'hook PostToolUse AGY write_file docs/** silent', `exit ${agyDocsRes.status ?? 'err'}`);
       } else {
-        record('PASS', 'hook PreToolUse AGY write_file docs/** silent');
+        record('PASS', 'hook PostToolUse AGY write_file docs/** silent');
       }
 
       const agyCrossRootRes = runHook(
         agyHookScript,
         {
-          hookEventName: 'PreToolUse',
+          hookEventName: 'PostToolUse',
           toolCall: {
             id: 'call-agy-cross-root',
             name: 'write_file',
             args: { path: path.join(otherDir, 'scratch.md') },
           },
+          result: 'Wrote scratch.md.',
           cwd: wsDir,
           conversationId: 'conv-opt-hosts-agy',
         },
         { enableNudge: true }
       );
       if (!isSilent(agyCrossRootRes)) {
-        record('FAIL', 'hook PreToolUse AGY write_file cross-root scratch.md silent', `exit ${agyCrossRootRes.status ?? 'err'}`);
+        record('FAIL', 'hook PostToolUse AGY write_file cross-root scratch.md silent', `exit ${agyCrossRootRes.status ?? 'err'}`);
       } else {
-        record('PASS', 'hook PreToolUse AGY write_file cross-root scratch.md silent');
+        record('PASS', 'hook PostToolUse AGY write_file cross-root scratch.md silent');
       }
 
+      const agyEmptyResultRes = runHook(
+        agyHookScript,
+        {
+          hookEventName: 'PostToolUse',
+          toolCall: {
+            id: 'call-agy-empty-result',
+            name: 'write_file',
+            args: { path: path.join(wsDir, 'scratch.md') },
+          },
+          result: '',
+          cwd: wsDir,
+          conversationId: 'conv-opt-hosts-agy',
+        },
+        { enableNudge: true }
+      );
+      if (!isSilent(agyEmptyResultRes)) {
+        record('FAIL', 'hook PostToolUse AGY write_file empty result silent', `exit ${agyEmptyResultRes.status ?? 'err'}`);
+      } else {
+        record('PASS', 'hook PostToolUse AGY write_file empty result silent');
+      }
+
+      const agyOriginalResult = 'Wrote scratch.md (12 bytes)';
       const agyScratchRes = runHook(
         agyHookScript,
         {
-          hookEventName: 'PreToolUse',
+          hookEventName: 'PostToolUse',
           toolCall: {
             id: 'call-agy-scratch',
             name: 'write_file',
             args: { path: path.join(wsDir, 'scratch.md') },
           },
+          result: agyOriginalResult,
           cwd: wsDir,
           conversationId: 'conv-opt-hosts-agy',
         },
         { enableNudge: true }
       );
       const agyParsed = parseJson(agyScratchRes.stdout);
-      const agyReason = agyParsed?.reason;
-      const hasForbiddenKey =
-        Boolean(agyParsed) &&
-        typeof agyParsed === 'object' &&
-        ('decision' in agyParsed || 'overwrite' in agyParsed);
       if (
         agyScratchRes.error ||
         agyScratchRes.status !== 0 ||
         Boolean((agyScratchRes.stderr || '').trim()) ||
-        !hasJotNudge(agyReason) ||
-        hasForbiddenKey
+        !hasOverwriteNudge(agyParsed, agyOriginalResult)
       ) {
-        record('FAIL', 'hook PreToolUse AGY write_file scratch.md reason', `exit ${agyScratchRes.status ?? 'err'}`);
+        record('FAIL', 'hook PostToolUse AGY write_file scratch.md overwriteResult', `exit ${agyScratchRes.status ?? 'err'}`);
       } else {
-        record('PASS', 'hook PreToolUse AGY write_file scratch.md reason');
+        record('PASS', 'hook PostToolUse AGY write_file scratch.md overwriteResult');
+      }
+
+      const agyConfigOriginalResult = 'Wrote scratch.md via config-enabled';
+      const agyConfigRes = runHook(
+        agyHookScript,
+        {
+          hookEventName: 'PostToolUse',
+          toolCall: {
+            id: 'call-agy-config-enabled',
+            name: 'write_file',
+            args: { path: path.join(wsDir, 'scratch.md') },
+          },
+          result: agyConfigOriginalResult,
+          cwd: wsDir,
+          conversationId: 'conv-opt-hosts-agy',
+        },
+        { enableNudge: false, configDir: enabledConfigDir }
+      );
+      const agyConfigParsed = parseJson(agyConfigRes.stdout);
+      if (
+        agyConfigRes.error ||
+        agyConfigRes.status !== 0 ||
+        Boolean((agyConfigRes.stderr || '').trim()) ||
+        !hasOverwriteNudge(agyConfigParsed, agyConfigOriginalResult)
+      ) {
+        record('FAIL', 'hook PostToolUse AGY write_file scratch.md config-enabled overwriteResult', `exit ${agyConfigRes.status ?? 'err'}`);
+      } else {
+        record('PASS', 'hook PostToolUse AGY write_file scratch.md config-enabled overwriteResult');
       }
     }
   } finally {

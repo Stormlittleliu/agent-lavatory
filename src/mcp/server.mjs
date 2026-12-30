@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { RootsListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { createClientRootResolver, isUncOrDevicePath, isAbsoluteLocalRootPath, workspaceUnavailableError } from './client-root.mjs';
 import {
   readMap,
   searchCards,
@@ -52,21 +54,60 @@ function workspaceMismatchError(pinnedWorkspace) {
   };
 }
 
-function verifyPinnedWorkspace(serverConfig) {
+function verifyPinnedWorkspace(serverConfig, { rejectUnc = false, verifyError = workspaceMismatchError } = {}) {
   let currentRealPath;
   let stat;
   try {
     currentRealPath = fs.realpathSync.native(serverConfig.bootPath);
     stat = fs.statSync(currentRealPath);
   } catch {
-    return workspaceMismatchError(serverConfig.realPath);
+    return verifyError(serverConfig.realPath);
   }
 
-  if (!stat.isDirectory() || normalizePathKey(currentRealPath) !== serverConfig.canonicalKey) {
-    return workspaceMismatchError(serverConfig.realPath);
+  if (
+    (rejectUnc && isUncOrDevicePath(currentRealPath)) ||
+    !stat.isDirectory() ||
+    normalizePathKey(currentRealPath) !== serverConfig.canonicalKey
+  ) {
+    return verifyError(serverConfig.realPath);
   }
 
   return { ok: true, workspace: serverConfig.realPath };
+}
+
+function pinWorkspacePath(workspace, { rejectUnc = false } = {}) {
+  if (workspace.includes('\0')) {
+    throw new Error('Invalid startup workspace: path contains null byte.');
+  }
+
+  const bootPath = path.resolve(workspace);
+  if (rejectUnc && !isAbsoluteLocalRootPath(bootPath)) {
+    throw new Error('Client root must be a local absolute directory.');
+  }
+
+  let realPath;
+  let stat;
+  try {
+    realPath = fs.realpathSync.native(bootPath);
+    stat = fs.statSync(realPath);
+  } catch {
+    throw new Error(`Startup workspace "${bootPath}" does not exist.`);
+  }
+
+  if (rejectUnc && isUncOrDevicePath(realPath)) {
+    throw new Error('Client root workspace resolves to a UNC or remote path, which is forbidden.');
+  }
+
+  if (!stat.isDirectory()) {
+    throw new Error(`Startup workspace "${bootPath}" is not a directory.`);
+  }
+
+  return {
+    bootPath,
+    bootKey: normalizePathKey(bootPath),
+    realPath,
+    canonicalKey: normalizePathKey(realPath),
+  };
 }
 
 function parseServerArgs(argv, env) {
@@ -78,12 +119,11 @@ function parseServerArgs(argv, env) {
     );
   }
 
+  const hasEnvWorkspace = typeof env.LAVATORY_WORKSPACE === 'string' && Boolean(env.LAVATORY_WORKSPACE.trim());
   let mode = typeof env.LAVATORY_MODE === 'string' && env.LAVATORY_MODE.trim() ? env.LAVATORY_MODE.trim() : 'readonly';
-  let workspace =
-    typeof env.LAVATORY_WORKSPACE === 'string' && env.LAVATORY_WORKSPACE.trim()
-      ? env.LAVATORY_WORKSPACE.trim()
-      : process.cwd();
+  let workspace = hasEnvWorkspace ? env.LAVATORY_WORKSPACE.trim() : process.cwd();
   let workspaceSeen = false;
+  let clientRootFlag = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -116,13 +156,20 @@ function parseServerArgs(argv, env) {
         throw new Error('Missing value for --workspace.');
       }
       workspaceSeen = true;
+    } else if (token === '--client-root') {
+      if (clientRootFlag) {
+        throw new Error('Duplicate --client-root option: --client-root may be specified only once.');
+      }
+      clientRootFlag = true;
+    } else if (token.startsWith('--client-root=')) {
+      throw new Error('Option --client-root does not accept a value.');
     } else if (token.startsWith('-')) {
       throw new Error(
-        `Unknown option "${token}". Supported options: --mode <readonly|full>, --workspace <abs-path>.`,
+        `Unknown option "${token}". Supported options: --mode <readonly|full>, --workspace <abs-path>, --client-root.`,
       );
     } else {
       throw new Error(
-        `Unexpected positional argument "${token}". Supported options: --mode <readonly|full>, --workspace <abs-path>.`,
+        `Unexpected positional argument "${token}". Supported options: --mode <readonly|full>, --workspace <abs-path>, --client-root.`,
       );
     }
   }
@@ -132,51 +179,74 @@ function parseServerArgs(argv, env) {
     throw new Error(`Invalid mode "${mode}". Expected "readonly" or "full".`);
   }
 
-  if (workspace.includes('\0')) {
-    throw new Error('Invalid startup workspace: path contains null byte.');
-  }
-
-  const bootPath = path.resolve(workspace);
-  let realPath;
-  let stat;
-  try {
-    realPath = fs.realpathSync.native(bootPath);
-    stat = fs.statSync(realPath);
-  } catch {
-    throw new Error(`Startup workspace "${bootPath}" does not exist.`);
-  }
-
-  if (!stat.isDirectory()) {
-    throw new Error(`Startup workspace "${bootPath}" is not a directory.`);
+  const explicitWorkspace = workspaceSeen || hasEnvWorkspace;
+  if (clientRootFlag && !explicitWorkspace) {
+    if (mode !== 'readonly') {
+      throw new Error(
+        'Option --client-root without an explicit workspace (--workspace or LAVATORY_WORKSPACE) only supports --mode readonly.',
+      );
+    }
+    return {
+      mode,
+      clientRootMode: true,
+      bootPath: null,
+      bootKey: null,
+      realPath: null,
+      canonicalKey: null,
+    };
   }
 
   return {
     mode,
-    bootPath,
-    bootKey: normalizePathKey(bootPath),
-    realPath,
-    canonicalKey: normalizePathKey(realPath),
+    clientRootMode: false,
+    ...pinWorkspacePath(workspace),
   };
 }
 
-function resolveToolWorkspace(serverConfig, requestedWorkspace) {
-  if (requestedWorkspace !== undefined) {
-    if (
-      typeof requestedWorkspace !== 'string' ||
-      !requestedWorkspace.trim() ||
-      requestedWorkspace.includes('\0') ||
-      !isAbsoluteRootPath(requestedWorkspace)
-    ) {
-      return workspaceMismatchError(serverConfig.realPath);
-    }
-
-    const requestedKey = normalizePathKey(requestedWorkspace);
-    if (requestedKey !== serverConfig.bootKey && requestedKey !== serverConfig.canonicalKey) {
-      return workspaceMismatchError(serverConfig.realPath);
-    }
+function assertRequestedWorkspace(pinned, requestedWorkspace) {
+  if (requestedWorkspace === undefined) {
+    return { ok: true };
+  }
+  if (
+    typeof requestedWorkspace !== 'string' ||
+    !requestedWorkspace.trim() ||
+    requestedWorkspace.includes('\0') ||
+    !isAbsoluteRootPath(requestedWorkspace)
+  ) {
+    return workspaceMismatchError(pinned.realPath);
   }
 
-  return verifyPinnedWorkspace(serverConfig);
+  const requestedKey = normalizePathKey(requestedWorkspace);
+  if (requestedKey !== pinned.bootKey && requestedKey !== pinned.canonicalKey) {
+    return workspaceMismatchError(pinned.realPath);
+  }
+  return { ok: true };
+}
+
+function resolveToolWorkspace(serverConfig, requestedWorkspace, options) {
+  const assertion = assertRequestedWorkspace(serverConfig, requestedWorkspace);
+  if (!assertion.ok) {
+    return assertion;
+  }
+
+  return verifyPinnedWorkspace(serverConfig, options);
+}
+
+async function resolveToolWorkspaceAsync(serverConfig, resolver, requestedWorkspace) {
+  if (!serverConfig.clientRootMode) {
+    return resolveToolWorkspace(serverConfig, requestedWorkspace);
+  }
+  const resolved = await resolver.resolve();
+  if (!resolved.ok) {
+    return resolved;
+  }
+  return resolveToolWorkspace(resolved.pinned, requestedWorkspace, {
+    rejectUnc: true,
+    verifyError: (realPath) =>
+      workspaceUnavailableError(
+        `Pinned client root workspace (${realPath}) changed or is no longer accessible; reconnect this MCP instance.`,
+      ),
+  });
 }
 
 function formatError(payload) {
@@ -229,9 +299,9 @@ function formatProjectionWarning(payload) {
   return `\nWARNING: committed=true; do not retry (已提交，勿重试). projection_warning=${code}. Run "lavatory rebuild --json --workspace <verified-absolute-project-root>" using the verified pinned absolute project root (never an interpolated path) to rebuild projections.`;
 }
 
-function runSafely(fn, formatOk) {
+async function runSafely(fn, formatOk) {
   try {
-    return toToolResult(fn(), formatOk);
+    return toToolResult(await fn(), formatOk);
   } catch (err) {
     return toToolResult({
       ok: false,
@@ -254,6 +324,21 @@ const server = new McpServer(
   { instructions: INSTRUCTIONS },
 );
 
+const clientRootResolver = config.clientRootMode
+  ? createClientRootResolver({
+      sdkServer: server.server,
+      validateAndPin: (localPath) => pinWorkspacePath(localPath, { rejectUnc: true }),
+    })
+  : null;
+
+if (clientRootResolver) {
+  server.server.setNotificationHandler(RootsListChangedNotificationSchema, () => {
+    clientRootResolver.invalidate(
+      'Client workspace roots changed; reconnect this MCP instance to bind the updated project.',
+    );
+  });
+}
+
 // --- Read-half tools (always registered: readonly & full modes) ---
 
 server.registerTool(
@@ -273,8 +358,8 @@ server.registerTool(
   },
   async ({ workspace, domain, category, include_all }) =>
     runSafely(
-      () => {
-        const target = resolveToolWorkspace(config, workspace);
+      async () => {
+        const target = await resolveToolWorkspaceAsync(config, clientRootResolver, workspace);
         if (!target.ok) {
           return target;
         }
@@ -306,8 +391,8 @@ server.registerTool(
   },
   async ({ workspace, query, domain, limit }) =>
     runSafely(
-      () => {
-        const target = resolveToolWorkspace(config, workspace);
+      async () => {
+        const target = await resolveToolWorkspaceAsync(config, clientRootResolver, workspace);
         if (!target.ok) {
           return target;
         }
@@ -359,8 +444,8 @@ server.registerTool(
     public_menu,
   }) =>
     runSafely(
-      () => {
-        const target = resolveToolWorkspace(config, workspace);
+      async () => {
+        const target = await resolveToolWorkspaceAsync(config, clientRootResolver, workspace);
         if (!target.ok) {
           return target;
         }
@@ -460,7 +545,8 @@ if (config.mode === 'full') {
               workspace: target.workspace,
               key,
               oldText: old_text,
-              newText: new_text ?? '',
+              newText: summary === undefined && new_text === undefined && old_text !== undefined ? '' : new_text,
+              summary,
               expectedVersion: expected_version,
             });
           }

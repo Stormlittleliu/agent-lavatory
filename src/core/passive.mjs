@@ -1,10 +1,8 @@
+import { isPassiveKey, normalizeActor } from './passive-contract.mjs';
 import { createPolicy } from './passive-policy.mjs';
 
-const HOSTS = new Set(['claude', 'codex', 'gemini', 'antigravity', 'dsh']);
-const SAFE_KEY_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 const RESERVED = new Set(['.lavatory', '.restaurant']);
 const MAX_PATHS = 64;
-const MAX_ID = 512;
 const MAX_PATH = 4096;
 
 function startsWithSegs(full, prefix) {
@@ -152,7 +150,7 @@ function isPrefix(prefix, path) {
   return true;
 }
 
-export function createMatcher({ root, cards } = {}) {
+export function createPathIndex({ root, cards } = {}) {
   const rootInfo = parseRoot(root);
   const entries = [];
   if (rootInfo) {
@@ -163,7 +161,7 @@ export function createMatcher({ root, cards } = {}) {
         if (card.status !== 'active') continue;
         if (String(card.category || '').toLowerCase() === 'focus') continue;
         const key = card.key;
-        if (typeof key !== 'string' || !SAFE_KEY_RE.test(key)) continue;
+        if (!isPassiveKey(key)) continue;
         const version = card.version;
         if (typeof version !== 'number' || !Number.isInteger(version) || version <= 0) continue;
         if (!Array.isArray(card.waypoints)) continue;
@@ -189,14 +187,7 @@ export function createMatcher({ root, cards } = {}) {
 
   function match(event) {
     try {
-      if (!rootInfo || !event || typeof event !== 'object' || Array.isArray(event)) return [];
-      const host = event.host;
-      if (typeof host !== 'string' || !HOSTS.has(host)) return [];
-      const sid = event.sid;
-      if (typeof sid !== 'string' || !sid.trim() || sid.length > MAX_ID) return [];
-      let agent = event.agent;
-      if (agent === undefined) agent = 'main';
-      if (typeof agent !== 'string' || !agent.trim() || agent.length > MAX_ID) return [];
+      if (!rootInfo || !normalizeActor(event)) return [];
       const cwd = event.cwd;
       if (typeof cwd !== 'string' || !cwd.trim()) return [];
       const cwdRel = parseCwd(cwd, rootInfo);
@@ -261,17 +252,72 @@ export function createMatcher({ root, cards } = {}) {
     }
   }
 
+  return { match };
+}
+
+export function offerContext(index, policy, event, options) {
+  const candidates = index.match(event);
+  const decision =
+    options === undefined
+      ? policy.decide(event, candidates)
+      : policy.decide(event, candidates, options);
+  const hit = decision && decision.hit ? decision.hit : null;
+  if (
+    !hit ||
+    !isPassiveKey(hit.key) ||
+    typeof hit.version !== 'number' ||
+    !Number.isInteger(hit.version) ||
+    hit.version <= 0
+  ) {
+    return null;
+  }
+  return { key: hit.key, version: hit.version };
+}
+
+export function createConsumptionScope() {
   const policy = createPolicy();
+  let closed = false;
+
+  function offer(index, event, options) {
+    if (closed) return null;
+    return offerContext(index, policy, event, options);
+  }
+
+  function stats() {
+    return policy.stats();
+  }
+
+  function timing() {
+    return policy.timing();
+  }
+
+  function noteSnapshotMiss() {
+    if (closed) return;
+    if (typeof policy.noteSnapshotMiss === 'function') {
+      policy.noteSnapshotMiss();
+    }
+  }
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    policy.clear();
+  }
+
+  return { offer, stats, timing, noteSnapshotMiss, close };
+}
+
+export function createMatcher({ root, cards } = {}) {
+  const index = createPathIndex({ root, cards });
+  const scope = createConsumptionScope();
 
   function consume(event) {
     try {
-      const decision = policy.decide(event, match(event));
-      if (!decision || !decision.hit) return null;
-      return { key: decision.hit.key, version: decision.hit.version };
+      return scope.offer(index, event);
     } catch {
       return null;
     }
   }
 
-  return { consume, match };
+  return { consume, match: index.match };
 }

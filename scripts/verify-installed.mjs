@@ -245,6 +245,133 @@ async function importSdkModule(installedRoot, specifier) {
   return import(pathToFileURL(resolved).href);
 }
 
+async function verifyMcpReadonlySession({
+  installedRoot,
+  launcherPath,
+  args = [],
+  cwd,
+  roots,
+  labelPrefix = 'MCP',
+  clientName = 'verify-installed-client',
+}) {
+  const { Client } = await importSdkModule(
+    installedRoot,
+    '@modelcontextprotocol/sdk/client/index.js',
+  );
+  const { StdioClientTransport } = await importSdkModule(
+    installedRoot,
+    '@modelcontextprotocol/sdk/client/stdio.js',
+  );
+
+  let stderr = '';
+  let listRootsCalls = 0;
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [launcherPath, ...args],
+    cwd,
+    env: makeIsolatedEnv(),
+    stderr: 'pipe',
+  });
+  if (transport.stderr) {
+    transport.stderr.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+  }
+  const client = new Client(
+    { name: clientName, version: '1.0.0' },
+    roots === undefined ? {} : { capabilities: { roots: { listChanged: true } } },
+  );
+  if (roots !== undefined) {
+    const { ListRootsRequestSchema } = await importSdkModule(
+      installedRoot,
+      '@modelcontextprotocol/sdk/types.js',
+    );
+    client.setRequestHandler(ListRootsRequestSchema, async () => {
+      listRootsCalls += 1;
+      return { roots };
+    });
+  }
+  let pid = null;
+  let closeError = null;
+  try {
+    await withTimeout(
+      client.connect(transport, { timeout: 10000 }),
+      15000,
+      `${labelPrefix} initialize handshake`,
+    );
+    pid = transport.pid;
+
+    const listed = await withTimeout(
+      client.listTools(undefined, { timeout: 10000 }),
+      15000,
+      `${labelPrefix} tools/list`,
+    );
+    const names = listed.tools.map((tool) => tool.name).sort();
+    assert.deepEqual(names, ['lav_map', 'lav_read', 'lav_search']);
+    for (const tool of listed.tools) {
+      assert.equal(
+        tool.annotations?.readOnlyHint,
+        true,
+        `tool ${tool.name} must be declared read-only`,
+      );
+    }
+
+    const readRes = await withTimeout(
+      client.callTool(
+        { name: 'lav_read', arguments: { keys: [CARD_KEY], full: true } },
+        undefined,
+        { timeout: 10000 },
+      ),
+      15000,
+      `${labelPrefix} tools/call lav_read`,
+    );
+    assert.notEqual(
+      readRes.isError,
+      true,
+      `lav_read returned an error: ${JSON.stringify(readRes.content)}`,
+    );
+    assert.ok(
+      Array.isArray(readRes.content) && readRes.content.length === 1,
+      'expected exactly one MCP text content item',
+    );
+    assert.equal(readRes.content[0].type, 'text');
+    const text = readRes.content[0].text;
+    assert.ok(text.includes(CARD_KEY), 'MCP read response missing card key');
+    assert.ok(text.includes(CARD_MARKER_V2), 'MCP read response missing current card marker');
+    assert.equal(text.includes(CARD_MARKER_STALE), false);
+    if (roots !== undefined) {
+      assert.equal(
+        listRootsCalls,
+        1,
+        `expected ListRoots to be called once, got ${listRootsCalls}`,
+      );
+    }
+  } catch (err) {
+    if (stderr.trim()) {
+      throw new Error(`${messageOf(err)} (${labelPrefix} stderr: ${stderr.trim()})`);
+    }
+    throw err;
+  } finally {
+    try {
+      await withTimeout(client.close(), 7000, `${labelPrefix} client close`);
+    } catch (err) {
+      closeError = err;
+      if (typeof pid === 'number') {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // Process already exited.
+        }
+      }
+    }
+  }
+  if (closeError) throw closeError;
+  if (typeof pid !== 'number') throw new Error(`${labelPrefix} server process id unavailable`);
+  if (isProcessAlive(pid)) {
+    throw new Error(`${labelPrefix} server process ${pid} remained alive after client close`);
+  }
+}
+
 function finish() {
   if (failures.length > 0) {
     console.error(`\nverify-installed: FAILED (${failures.length} check(s) failed)`);
@@ -743,105 +870,43 @@ async function main() {
           return 'BOM stdin+file under unicode space path';
         });
 
+        await check('installed CLI features --json returns ok=true and action=list', () => {
+          const res = runNode([cliPath, 'features', '--json'], {
+            cwd: workspace,
+            label: 'installed CLI features --json',
+          });
+          const json = parseJsonOutput(res, 'installed CLI features --json');
+          assert.equal(json.ok, true, 'features --json did not return ok=true');
+          assert.equal(json.action, 'list', 'features --json action must be list');
+          return 'ok=true, action=list';
+        });
+
         await check(
           'default no-mode MCP stdio exposes 3 read-only tools and reads card',
           async () => {
-            const { Client } = await importSdkModule(
+            await verifyMcpReadonlySession({
               installedRoot,
-              '@modelcontextprotocol/sdk/client/index.js',
-            );
-            const { StdioClientTransport } = await importSdkModule(
-              installedRoot,
-              '@modelcontextprotocol/sdk/client/stdio.js',
-            );
-
-            let stderr = '';
-            const transport = new StdioClientTransport({
-              command: process.execPath,
-              args: [launcherPath],
+              launcherPath,
               cwd: workspace,
-              env: makeIsolatedEnv(),
-              stderr: 'pipe',
             });
-            if (transport.stderr) {
-              transport.stderr.on('data', (chunk) => {
-                stderr += String(chunk);
-              });
-            }
-            const client = new Client({ name: 'verify-installed-client', version: '1.0.0' });
-            let pid = null;
-            let closeError = null;
-            try {
-              await withTimeout(
-                client.connect(transport, { timeout: 10000 }),
-                15000,
-                'MCP initialize handshake',
-              );
-              pid = transport.pid;
-
-              const listed = await withTimeout(
-                client.listTools(undefined, { timeout: 10000 }),
-                15000,
-                'MCP tools/list',
-              );
-              const names = listed.tools.map((tool) => tool.name).sort();
-              assert.deepEqual(names, ['lav_map', 'lav_read', 'lav_search']);
-              for (const tool of listed.tools) {
-                assert.equal(
-                  tool.annotations?.readOnlyHint,
-                  true,
-                  `tool ${tool.name} must be declared read-only`,
-                );
-              }
-
-              const readRes = await withTimeout(
-                client.callTool(
-                  { name: 'lav_read', arguments: { keys: [CARD_KEY], full: true } },
-                  undefined,
-                  { timeout: 10000 },
-                ),
-                15000,
-                'MCP tools/call lav_read',
-              );
-              assert.notEqual(
-                readRes.isError,
-                true,
-                `lav_read returned an error: ${JSON.stringify(readRes.content)}`,
-              );
-              assert.ok(
-                Array.isArray(readRes.content) && readRes.content.length === 1,
-                'expected exactly one MCP text content item',
-              );
-              assert.equal(readRes.content[0].type, 'text');
-              const text = readRes.content[0].text;
-              assert.ok(text.includes(CARD_KEY), 'MCP read response missing card key');
-              assert.ok(text.includes(CARD_MARKER_V2), 'MCP read response missing current card marker');
-              assert.equal(text.includes(CARD_MARKER_STALE), false);
-            } catch (err) {
-              if (stderr.trim()) {
-                throw new Error(`${messageOf(err)} (MCP stderr: ${stderr.trim()})`);
-              }
-              throw err;
-            } finally {
-              try {
-                await withTimeout(client.close(), 7000, 'MCP client close');
-              } catch (err) {
-                closeError = err;
-                if (typeof pid === 'number') {
-                  try {
-                    process.kill(pid, 'SIGKILL');
-                  } catch {
-                    // Process already exited.
-                  }
-                }
-              }
-            }
-            if (closeError) throw closeError;
-            if (typeof pid !== 'number') throw new Error('MCP server process id unavailable');
-            if (isProcessAlive(pid)) {
-              throw new Error(`MCP server process ${pid} remained alive after client close`);
-            }
             return '3 readonly tools, card read, process closed';
+          },
+        );
+
+        await check(
+          'AGY --mode readonly --client-root resolves workspace via single root and reads card',
+          async () => {
+            assert.notEqual(path.resolve(tempRoot), path.resolve(workspace));
+            await verifyMcpReadonlySession({
+              installedRoot,
+              launcherPath,
+              args: ['--mode', 'readonly', '--client-root'],
+              cwd: tempRoot,
+              roots: [{ uri: pathToFileURL(workspace).href }],
+              labelPrefix: 'MCP client-root',
+              clientName: 'verify-installed-client-root',
+            });
+            return 'client-root listRoots=1, 3 readonly tools, card read, process closed';
           },
         );
       }

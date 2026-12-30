@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildReport } from '../../src/cli/show-report.mjs';
+import { createPathIndex } from '../../src/core/passive.mjs';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(TEST_DIR, '..', '..');
@@ -206,4 +207,109 @@ test('missing_file caps total unique filesystem checks per report', (t) => {
   assert.equal(report.ok, true);
   const missingHints = report.hints.filter((h) => h.kind === 'missing_file');
   assert.equal(missingHints.length, 200);
+});
+
+test('patch --summary adds ./src/proof.mjs without changing waypoints or body and drives missing_file', (t) => {
+  const dir = createNoGitProject(t);
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'trigger.mjs'), 'export const trigger = true;\n', 'utf8');
+
+  const key = 'card-decision-proof';
+  const saved = runJsonOk(
+    [
+      'save',
+      '--workspace',
+      dir,
+      '--key',
+      key,
+      '--category',
+      'decision',
+      '--domain',
+      'core',
+      '--title',
+      'Decision proof path',
+      '--summary',
+      '保留触发器校验语义。',
+      '--body',
+      'Decision body: keep trigger behavior unchanged.',
+      '--waypoint',
+      'src/trigger.mjs',
+      '--expected-version',
+      '0',
+      '--json',
+    ],
+    dir,
+  );
+  assert.equal(saved.ok, true);
+
+  const firstRead = runJsonOk(['read', key, '--workspace', dir, '--full', '--json'], dir);
+  assert.equal(firstRead.ok, true);
+  assert.equal(firstRead.cards.length, 1);
+  const beforeCard = firstRead.cards[0];
+  assert.equal(beforeCard.key, key);
+  assert.equal(beforeCard.status, 'active');
+  assert.equal(beforeCard.category, 'decision');
+  assert.equal(beforeCard.version, 1);
+  assert.deepEqual(beforeCard.waypoints, ['src/trigger.mjs']);
+
+  const updatedSummary = `${beforeCard.summary} 证据见 \`./src/proof.mjs\``;
+  const patched = runJsonOk(
+    [
+      'patch',
+      '--workspace',
+      dir,
+      '--key',
+      key,
+      '--summary',
+      updatedSummary,
+      '--expected-version',
+      String(beforeCard.version),
+      '--json',
+    ],
+    dir,
+  );
+  assert.equal(patched.ok, true);
+
+  const secondRead = runJsonOk(['read', key, '--workspace', dir, '--full', '--json'], dir);
+  assert.equal(secondRead.ok, true);
+  assert.equal(secondRead.cards.length, 1);
+  const afterCard = secondRead.cards[0];
+  assert.equal(afterCard.body, beforeCard.body);
+  assert.deepEqual(afterCard.waypoints, beforeCard.waypoints);
+  assert.equal(afterCard.summary, updatedSummary);
+  assert.equal(afterCard.version, beforeCard.version + 1);
+
+  const index = createPathIndex({ root: dir, cards: [afterCard] });
+  assert.deepEqual(
+    index.match({
+      host: 'claude',
+      sid: 's1',
+      agent: 'main',
+      cwd: dir,
+      paths: ['src/trigger.mjs'],
+    }),
+    [{ key: afterCard.key, version: afterCard.version, depth: 2, fallback: false }],
+  );
+  assert.deepEqual(
+    index.match({
+      host: 'claude',
+      sid: 's1',
+      agent: 'main',
+      cwd: dir,
+      paths: ['src/proof.mjs'],
+    }),
+    [],
+  );
+
+  const before = buildReport({ workspace: dir });
+  assert.equal(before.ok, true);
+  assert.deepEqual(
+    before.hints.filter((h) => h.kind === 'missing_file'),
+    [{ kind: 'missing_file', key: afterCard.key, recorded: './src/proof.mjs', current: 'missing' }],
+  );
+
+  fs.writeFileSync(path.join(dir, 'src', 'proof.mjs'), 'export const proof = true;\n', 'utf8');
+  const after = buildReport({ workspace: dir });
+  assert.equal(after.ok, true);
+  assert.deepEqual(after.hints.filter((h) => h.kind === 'missing_file'), []);
 });

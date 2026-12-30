@@ -1,21 +1,21 @@
 # 宿主接入与兼容矩阵
 
-适用 **`0.4.2-rc.1`**（本地 RC，未发布 npm）。公网固定版本安装仍指向已发布的 `npm install -g agent-lavatory@0.4.1`；离线或验证本地 RC 时安装本地 `.tgz`（见第 2 节）。Schema `v3` 不变，要求 **Node.js >= 24.15.0** 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。包内 CLI 入口名是 **`lavatory`**（不是 `lav`）；使用隔离 `--prefix` 安装时不要调用全局 `lavatory`，统一使用 `node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs"`（Windows 为 `"C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs"`）；项目初始化后的薄垫片位于项目内 `.lavatory/tools/lav.mjs`。所有项目命令统一显式传 `--workspace`，避免受当前工作目录（ambient `cwd`）偏差影响。CLI 不调用额外模型，也不主动上传数据。
+适用 **`0.4.2-rc.2`**（本地 RC，未发布 npm）。公网固定版本安装仍指向已发布的 `npm install -g agent-lavatory@0.4.1`；离线或验证本地 RC 时安装本地 `.tgz`（见第 2 节）。Schema `v3` 不变，要求 **Node.js >= 24.15.0** 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。包内 CLI 入口名是 **`lavatory`**（不是 `lav`）；使用隔离 `--prefix` 安装时不要调用全局 `lavatory`，统一使用 `node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs"`（Windows 为 `"C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs"`）；项目初始化后的薄垫片位于项目内 `.lavatory/tools/lav.mjs`。所有项目命令统一显式传 `--workspace`，避免受当前工作目录（ambient `cwd`）偏差影响。CLI 不调用额外模型，也不主动上传数据。
 
-DSH 生态完整接入与卸载步骤见 [DSH 生态接入指南](dsh.md)。
+DSH 生态完整接入与卸载步骤见 [DSH 生态接入指南](dsh.md)。各宿主「主动读写 / 被动提醒 / 反馈注入与模型消费」的能力边界与验证口径见 [宿主能力与反馈矩阵](host-feedback.md)；本文档聚焦安装、升级、MCP 固定根配置与故障恢复步骤。
 
 ## 1. 宿主兼容与验证矩阵
 
-| 宿主 | 当前验证状态（Windows `0.4.2-rc.1` 本地 RC） | 接入方式与边界 |
+| 宿主 | 当前验证状态（Windows `0.4.2-rc.2` 本地 RC） | 接入方式与边界 |
 | :--- | :--- | :--- |
-| **Codex** | 隔离只读 MCP 实测通过 | 不依赖插件钩子，使用静态回退（`.lavatory/HANDOFF.md` + 薄垫片/CLI + `.restaurant/`），可选本地只读 MCP。 |
-| **DSH（可选）** | 隔离只读 MCP（`LAVATORY_MCP=1`）及 `add`/`list`/`remove`/`list` 数据保留实测通过 | 用户按本机实际已安装的 profile（`web` / `desktop` / `headless`）择一，以 `dsh plugin --profile desktop add --offline "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory"`（示例用 `desktop`）离线安装，卸载用 `dsh plugin --profile desktop remove agent-lavatory`，不自动接管或改写宿主配置/规则。随包 MCP 默认在 `.lavatory/views/` 不存在时禁用，`LAVATORY_MCP=1` 显式启用；默认 `readonly`；工作区取 `LAVATORY_WORKSPACE` 否则 `cwd`；MCP 由本地已安装包启动，不做远端拉取。原生插件 `shadow` 默认关闭且**零注入**，`prefetch` 默认关闭。详见 [DSH 生态接入指南](dsh.md)。 |
+| **Codex** | 隔离只读 MCP 实测通过；`PreToolUse` 已实测单目标 `apply_patch` 新增文件 | 不依赖强制上下文注入，使用静态回退（`.lavatory/HANDOFF.md` + 薄垫片/CLI + `.restaurant/`），可选本地只读 MCP；软提醒仍走 `PreToolUse`。 |
+| **DSH（可选）** | 隔离只读 MCP（`LAVATORY_MCP=1`）及 `add`/`list`/`remove`/`list` 数据保留实测通过 | 用户按本机实际已安装的 profile（`web` / `desktop` / `headless`）择一，以 `dsh plugin --profile desktop add --offline "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory"`（示例用 `desktop`）离线安装，卸载用 `dsh plugin --profile desktop remove agent-lavatory`，不自动接管或改写宿主配置/规则。随包 MCP 默认在 `.lavatory/views/` 不存在时禁用，`LAVATORY_MCP=1` 显式启用；默认 `readonly`；工作区取 `LAVATORY_WORKSPACE` 否则 `cwd`；MCP 由本地已安装包启动，不做远端拉取。原生插件 `dsh-shadow` / `dsh-prefetch` / `dsh-hit-notice` 默认全关闭且**零注入**（按显式宿主布尔 > 项目级 `<root>/.lavatory/features.json` > 用户级 `~/.config/agent-lavatory/features.json` > 默认 `false` 解析；注册要求显式绝对路径 `workspace` 与 `ctx.on`，且 `dsh-prefetch` 与 `dsh-hit-notice` 依赖 `dsh-shadow`；不信任项目可用宿主显式关闭；开关不授予 MCP 写能力）。详见 [DSH 生态接入指南](dsh.md) 与 [参考手册](reference.md)。 |
 | **Claude Code** | Claude CLI 插件严格校验 + marketplace 校验通过；Windows `2.1.300` 本地模拟模型端点真实 `PreToolUse` 已验 | 可选插件提供 `PreToolUse` `.md` 软提醒（仅 `Write` 写文件工具、`exit 0` 不阻断，不覆盖 shell 重定向）；Windows Claude Code `2.1.300` 实际 `--plugin-dir` + `scripts/verify-claude-local.mjs` 固定本地模拟模型端点（非真人/付费模型）实测：默认 off `debug-notes.md` 不提示、开启 `LAVATORY_MD_NUDGE=1` 后 `debug-notes.md` stream 和下次请求确实收到提醒、开启 `README.md` 不提示，三次写入均成功。 |
-| **Antigravity（AGY）** | 专用插件包严格校验通过；真实 hook 未验 | **不承诺任何上下文或规则注入**；普通共享 `plugin/` 目录包含其他宿主文件，**不是**严格 AGY 插件目录，须在源码仓库执行 `node scripts/verify-optional-hosts.mjs --agy-out "/abs/path/to/agy-plugin-out"`（Windows 用 `"C:\path\to\agy-plugin-out"`，目标须为新建空路径；需配置 `AGY_BIN` 或在 `PATH` 中提供 `agy`）生成并校验专用插件目录。AGY 及其他宿主真实 hook 仍未验。 |
+| **Antigravity（AGY）** | 专用插件包严格校验通过；Windows CLI `1.6.6` `--no-server` 本地 RC 已实测双单根会话 `lav_map` 与真实 `write_file` `PostToolUse` 软提醒（仅确认 CLI 链，不宣称桌面或全宿主） | **不承诺任何上下文或规则注入**；普通共享 `plugin/` 目录包含其他宿主文件，**不是**严格 AGY 插件目录，须在源码仓库执行 `node scripts/verify-optional-hosts.mjs --agy-out "/abs/path/to/agy-plugin-out"`（Windows 用 `"C:\path\to\agy-plugin-out"`，目标须为新建空路径；需配置 `AGY_BIN` 或在 `PATH` 中提供 `agy`）生成并校验专用插件目录。AGY 专用 `plugin/mcp_config.json` 增加 `--client-root`（仍用 `--mode readonly`）；`plugin/.mcp.json` 与其他宿主不改。**隔离 `--prefix` 安装且 `PATH` 仍是 `0.4.1` 时，须改用 `node` + 已安装 RC 绝对 `launcher.mjs --mode readonly --client-root`**（保留自动绑定，详见第 3 节）。新版原生 `PostToolUse` 仅在成功写入临时 `.md` 且非空结果时附加一行并保留原文（旧 pre `reason` 不等于模型收到）。 |
 
-`PreToolUse` 软提醒脚本自包含于 `plugin/hooks/md-nudge.mjs`：**默认关闭**，需显式设置环境变量 `LAVATORY_MD_NUDGE=1`（精确字符串 `1`）启用。脚本无状态，仅对同一已初始化项目内的高置信临时 `.md` 文件名（如 `PLAN.md`、`TODO.md`、`SCRATCH.md`、`NOTES.md`、`HANDOFF.md`、`debug-notes.md`、`session-notes.md`、`task_plan.md` 等，不含正式文档与 `docs/**`、`doc/**`、`.github/**`、`.restaurant/**`、`.lavatory/**` 等目录）发出简短、可忽略的一行普通笔记 `jot` 提示（`exit 0`，不阻断写入）。边界与限制：仅匹配 `write|create|save` 类工具名，不覆盖 shell 重定向与 `edit`/`patch` 工具；对跨目录和符号链接目标执行规范化 `realpath` 校验，不跨项目提醒（嵌套无 `.lavatory/` 的 Git 仓库或 worktree 会停止向上查找并静默）；Windows Claude Code `2.1.300` 已通过本地模拟模型端点验证，AGY 及其他宿主真实 hook 仍未验。
+软提醒脚本自包含于 `plugin/hooks/md-nudge.mjs`：**默认关闭**，可通过环境变量 `LAVATORY_MD_NUDGE`（存在且严格等于 `'1'` 时开启，作为宿主显式开关优先于配置文件）或本地 RC 的 `lavatory features`（项目级 `<root>/.lavatory/features.json` 优先于用户级 `~/.config/agent-lavatory/features.json`，测试环境可用 `LAVATORY_CONFIG_DIR` 指定绝对目录；不信任项目可通过宿主显式关闭）开启，详见 [参考手册](reference.md)。脚本无状态，仅对同一已初始化项目内的高置信临时 `.md` 文件名（如 `PLAN.md`、`TODO.md`、`SCRATCH.md`、`NOTES.md`、`HANDOFF.md`、`debug-notes.md`、`session-notes.md`、`task_plan.md` 等，不含正式文档与 `docs/**`、`doc/**`、`.github/**`、`.restaurant/**`、`.lavatory/**` 等目录）发出简短、可忽略的一行普通笔记 `jot` 提示（`exit 0`，不阻断写入）。边界与限制：Claude/Codex 仍使用 `PreToolUse`（Codex 已实测单目标 `apply_patch` 新增文件），仅匹配 `write|create|save` 类工具名，不覆盖 shell 重定向与 `edit`/`patch` 工具；AGY 新版改用原生 `PostToolUse`，仅在成功写入临时 `.md` 且结果非空时附加一行并保留原文（旧 pre `reason` 不等于模型收到）；对跨目录和符号链接目标执行规范化 `realpath` 校验，不跨项目提醒（嵌套无 `.lavatory/` 的 Git 仓库或 worktree 会停止向上查找并静默）；Windows Claude Code `2.1.300` 已通过本地模拟模型端点验证；Windows Antigravity CLI `1.6.6` `--no-server` 本地 RC 已实测开启 `md-nudge` 后真实 `write_file` 模型逐字收到提示且正式 `README-*.md` 静默（仅确认 CLI 链，不宣称桌面或全宿主）。
 
-## 2. 安装（公网 `0.4.1` / 本地 RC `0.4.2-rc.1` tgz）、初始化与卸载
+## 2. 安装（公网 `0.4.1` / 本地 RC `0.4.2-rc.2` tgz）、初始化与卸载
 
 **方式 A：公网固定版本安装（已发布 `0.4.1`，常规 CLI/宿主使用）**：
 
@@ -31,17 +31,17 @@ lavatory init --workspace "/abs/path/to/your-project"
 lavatory doctor --json --workspace "/abs/path/to/your-project"
 ```
 
-**方式 B：本地打包 `0.4.2-rc.1` tgz 安装到显式隔离 prefix**（离线、RC 隔离验证或 DSH 离线注册时使用；隔离安装下**不要调用全局 `lavatory`**，统一用 `node` 执行隔离 prefix 内的 `cli.mjs` 绝对路径，并在 `init` 前先校验 `--version`；所有项目命令显式传 `--workspace`，无需 `cd`，避免受当前目录偏差影响；Windows 下请逐行执行，避免使用 `&&`）：
+**方式 B：本地打包 `0.4.2-rc.2` tgz 安装到显式隔离 prefix**（离线、RC 隔离验证或 DSH 离线注册时使用；隔离安装下**不要调用全局 `lavatory`**，统一用 `node` 执行隔离 prefix 内的 `cli.mjs` 绝对路径，并在 `init` 前先校验 `--version`；所有项目命令显式传 `--workspace`，无需 `cd`，避免受当前目录偏差影响；Windows 下请逐行执行，避免使用 `&&`）：
 
 Linux / macOS（`sh`）：
 
 ```sh
-# 1) 在源码根目录打包（生成 ./agent-lavatory-0.4.2-rc.1.tgz）
+# 1) 在源码根目录打包（生成 ./agent-lavatory-0.4.2-rc.2.tgz）
 npm pack --ignore-scripts
 
 # 2) 安装到显式隔离的 prefix，并在 init 前校验版本
 mkdir -p "/abs/path/to/lavatory-prefix"
-npm install --prefix "/abs/path/to/lavatory-prefix" ./agent-lavatory-0.4.2-rc.1.tgz
+npm install --prefix "/abs/path/to/lavatory-prefix" ./agent-lavatory-0.4.2-rc.2.tgz
 node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" --version
 
 # 3) 显式指定目标项目工作区初始化并核对（无需 cd）
@@ -52,12 +52,12 @@ node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" 
 Windows（`PowerShell`）：
 
 ```powershell
-# 1) 在源码根目录打包（生成 .\agent-lavatory-0.4.2-rc.1.tgz）
+# 1) 在源码根目录打包（生成 .\agent-lavatory-0.4.2-rc.2.tgz）
 npm pack --ignore-scripts
 
 # 2) 安装到显式隔离的 prefix，并在 init 前校验版本
 New-Item -ItemType Directory -Force -Path "C:\path\to\lavatory-prefix" | Out-Null
-npm install --prefix "C:\path\to\lavatory-prefix" .\agent-lavatory-0.4.2-rc.1.tgz
+npm install --prefix "C:\path\to\lavatory-prefix" .\agent-lavatory-0.4.2-rc.2.tgz
 node "C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs" --version
 
 # 3) 显式指定目标项目工作区初始化并核对（无需 cd）
@@ -65,7 +65,7 @@ node "C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs" in
 node "C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs" doctor --json --workspace "C:\path\to\your-project"
 ```
 
-- 接入宿主或 DSH 前，先完成公网 `0.4.1` 或本地 RC `0.4.2-rc.1` 隔离 prefix 安装并用 `--version` 核对输出版本；**首次离线安装 tgz 仍依赖本机 npm 缓存已有依赖**，已安装的 CLI、薄垫片与本地 MCP 可离线使用。
+- 接入宿主或 DSH 前，先完成公网 `0.4.1` 或本地 RC `0.4.2-rc.2` 隔离 prefix 安装并用 `--version` 核对输出版本；**首次离线安装 tgz 仍依赖本机 npm 缓存已有依赖**，已安装的 CLI、薄垫片与本地 MCP 可离线使用。
 - 通过 `--workspace` 指向目标项目执行 `init`（隔离安装下不要调用全局 `lavatory`）。`init` 只建 `.lavatory/` 脚手架、薄垫片、内部引擎与空 `.lavatory/HANDOFF.md`，并把 `.lavatory/` 幂等加入 `.gitignore`；**不会推断项目内容、自动整理或阻止乱写**。按工作区调用其他项目命令或 MCP 前，请先确认目标目录已具备初始化标记（存在 `.lavatory/` 与 `.lavatory/HANDOFF.md`，且 `doctor --json --workspace ...` 返回 `"initialized": true`）。
 - **即使不加 `--force`，`init` 也会在缺失或内容不同时刷新 `.lavatory/.internal/lav-engine.mjs` 与 `.lavatory/tools/lav.mjs`**。升级前先停写并备份，且只用新版已安装 `lavatory`（或隔离安装版 `cli.mjs`）配合 `--workspace` 执行 `init`。旧格式只做尽力迁移，**不承诺无损**。
 
@@ -103,16 +103,62 @@ node "/abs/path/to/your-project/.lavatory/tools/lav.mjs" read --all --workspace 
 
 **可选本地 MCP**：
 - 默认 `--mode readonly`，仅暴露 3 个只读工具（`lav_map`、`lav_search`、`lav_read`）；显式 `--mode full` 或 `LAVATORY_MODE=full` 才暴露 5 个（增加 `lav_write`、`lav_focus`）。显式 `--mode` 优先，`LAVATORY_MODE` **不会覆盖** `--mode readonly`。
-- **单项目固定根（0.4.2-rc.1）与 `workspace` 严格断言**：每个 MCP 实例在启动时仅固定**单个已存在目录**（优先级：`--workspace` > `LAVATORY_WORKSPACE` > 启动时 `cwd`），保留原有 3/5 工具数量、工具名、`readonly`/`full` 模式与输出结构，不改动 CLI JSON 或核心行为。
+- **单项目固定根（0.4.2-rc.2）与 `workspace` 严格断言**：每个 MCP 实例在启动时仅固定**单个已存在目录**（优先级：`--workspace` > `LAVATORY_WORKSPACE` > 启动时 `cwd`），保留原有 3/5 工具数量、工具名、`readonly`/`full` 模式与输出结构，不改动 CLI JSON 或核心行为。
   - 启动目录不存在时在启动阶段明确报错失败；启动目录存在但未初始化时允许启动，工具调用返回 `NOT_INITIALIZED`。
   - 已废弃的 `LAVATORY_WORKSPACES` 若为非空，启动时直接拒绝并给出迁移提示，**绝不用于多根路由**。
   - 5 个工具（`lav_map`、`lav_search`、`lav_read` 含公开菜单、`lav_write`、`lav_focus`）均支持可选字符串参数 `workspace`，**仅作精确绝对路径断言**（匹配启动路径或规范 `realpath`，且**每次调用重新核验根别名**）：省略时沿用已固定根；不匹配（含相对路径、空白）在访问前返回 `ERROR WORKSPACE_MISMATCH`，**绝不回退或初始化错误根目录**。
   - 严格 schema 拒绝任何未知参数键（包括 `workSpace` 等大小写误写）。调用前请核对工具 schema——**旧版 MCP 服务可能会静默忽略未知参数**并继续作用于启动默认根。
+- **可选 `--client-root`（默认未传不改变任何行为）**：AGY 专用 `plugin/mcp_config.json` 增加 `--client-root` 并保持 `--mode readonly`；`plugin/.mcp.json` 与其他宿主不改。
+  - 显式 `--workspace` 或非空 `LAVATORY_WORKSPACE` 优先，跳过 roots 请求；宿主显式 `workspace` 或会话级环境可作兜底。
+  - 启用 `--client-root` 且未显式指定根时，仅允许 `readonly`；首次工具请求时通过 SDK `server.server.listRoots` 获取唯一合法本地绝对 `file` URI 工作区（禁止远程、UNC、非 `file`、无根、多根），严格验证并规范化后固定为单项目。
+  - 不得回退 `cwd`、不得自动 `init`、不得由工具参数选根；后续工具 `workspace` 参数仍仅作断言。
+  - 启动发现前忽略 roots 变更通知；发现中及绑定后收到变更通知则拒绝切换（永久拒绝后续调用并提示重连）。失败返回工具 `isError` 并带 `WORKSPACE_UNAVAILABLE`（`workspace` 断言错误继续返回 `WORKSPACE_MISMATCH`）。
+  - **AGY 隔离 `--prefix` 安装且 `PATH` 仍是 `0.4.1`（保留自动绑定）**：随包 `plugin/mcp_config.json` 使用 `"command": "agent-lavatory"`，依赖 `PATH` 解析到正确版本；若 `0.4.2-rc.2` 安装在隔离 `--prefix` 且 `PATH` 仍指向 `0.4.1`，直接套用会误启动旧版 `0.4.1`。此时 AGY **必须**使用 `node` + 已安装 RC 的绝对 `launcher.mjs` 路径，并保留 `--mode readonly --client-root`（**不要**为了绕过 `PATH` 而改成固定 `--workspace`，否则会丢失自动单根绑定）。
+
+    完整 `mcp_config.json` 片段（Linux / macOS）：
+
+    ```json
+    {
+      "mcpServers": {
+        "lav": {
+          "command": "node",
+          "args": [
+            "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/mcp/launcher.mjs",
+            "--mode",
+            "readonly",
+            "--client-root"
+          ]
+        }
+      }
+    }
+    ```
+
+    完整 `mcp_config.json` 片段（Windows，路径统一使用正斜杠 `C:/...`）：
+
+    ```json
+    {
+      "mcpServers": {
+        "lav": {
+          "command": "node",
+          "args": [
+            "C:/path/to/lavatory-prefix/node_modules/agent-lavatory/src/mcp/launcher.mjs",
+            "--mode",
+            "readonly",
+            "--client-root"
+          ]
+        }
+      }
+    }
+    ```
+
+    **与固定 `--workspace` 的区别**：
+    - `--mode readonly --client-root`（自动绑定）：**不传** `--workspace` / `LAVATORY_WORKSPACE`，由 MCP 在首次工具请求时通过 `listRoots` 自动绑定唯一本地宿主根；仅支持 `readonly`。
+    - `--mode readonly --workspace "<ABS>"`（固定单项目根，见下方示例）：显式指定并覆盖 `--client-root`，跳过 `listRoots` 请求，仅服务于该固定目录；适用于不支持 roots 或有意锁定单一项目的宿主/会话。
 - **任务根目录不同与 `cwd` / `cd` 边界**：在宿主中，shell 执行 `cd` 只改变该次命令目录，**不会**改变线程根目录或已启动 MCP 的固定根。当任务根目录与当前宿主根不同时，**绝不回退，也绝不在错误根目录执行 `init`**：
   - 整次操作使用可信 `lavatory` CLI 显式指定 `--workspace "<ABS>"`（如 `lavatory map --workspace "<ABS>"`、隔离安装 `cli.mjs` 或目标项目内 `.lavatory/tools/lav.mjs`），或直接读取 `<ABS>/.lavatory/HANDOFF.md`。
   - 若需使用 MCP，请为目标项目单独启动一个固定根的 MCP 实例。
 - **编排器消费稳定 CLI**：外部编排器可显式指定工作区消费稳定 CLI `lavatory map --workspace <ABS> --json` 与 `lavatory read --workspace <ABS> <keys...> --full --json`（每次最多 5 个 key）。`read` 按 key 可能返回尚保留的非 active 卡片，并非仅返回活跃卡片；消费端须自行筛选 `active`，并核对项目身份、状态与版本。被覆写的正文不会由 CLI 恢复，跨多次调用无原子快照；编排器维护独立的工作状态。
-- **显式 `node` 启动本地安装（含隔离 prefix）**：本地 `0.4.2-rc.1` RC 使用 `node` 启动已安装的 `launcher.mjs` 绝对路径，并显式传入 `--workspace`（JSON 中勿使用未转义单反斜杠，Windows 路径统一使用正斜杠 `C:/...`；不要配置已废弃的 `LAVATORY_WORKSPACES`）：
+- **显式 `node` 启动本地安装（含隔离 prefix）**：本地 `0.4.2-rc.2` RC 使用 `node` 启动已安装的 `launcher.mjs` 绝对路径，并显式传入 `--workspace`（JSON 中勿使用未转义单反斜杠，Windows 路径统一使用正斜杠 `C:/...`；不要配置已废弃的 `LAVATORY_WORKSPACES`）：
 
 Linux / macOS：
 
@@ -154,7 +200,7 @@ Windows（单项目固定根配置）：
 
 （若宿主不便传参，也可在 `"env"` 中使用 `"LAVATORY_WORKSPACE": "C:/path/to/your-project"` 替代 `--workspace`；请勿设置 `LAVATORY_WORKSPACES`。）
 - **Codex app-server 需显式配置 MCP 服务 `env`**：如需通过环境变量传入 `LAVATORY_WORKSPACE` 或 `LAVATORY_MODE`，请使用 `codex mcp add --env`（或在 MCP 配置的 `env` 中）显式设置，仅在外层 shell 设置可能不会透传到 MCP 进程。
-- **随包 `plugin/.mcp.json` 的适用前提**：随包默认的 `plugin/.mcp.json` 依赖 `PATH` 能解析到正确版本的 `agent-lavatory`；仅执行 `npm install --prefix` 并不会把它加入 `PATH`。在隔离 `--prefix` 安装场景下，请直接使用上方显式 `node` + `launcher.mjs` 绝对路径配置，而不要直接套用随包 `plugin/.mcp.json`。
+- **随包 `plugin/.mcp.json` 与 `plugin/mcp_config.json` 的适用前提**：随包默认的 `plugin/.mcp.json` 及 AGY 专用 `plugin/mcp_config.json` 均使用 `"command": "agent-lavatory"`，依赖 `PATH` 能解析到正确版本的 `agent-lavatory`；仅执行 `npm install --prefix` 并不会把它加入 `PATH`。在隔离 `--prefix` 安装且 `PATH` 仍是 `0.4.1` 的场景下，固定单项目根请直接使用上方显式 `node` + `launcher.mjs` + `--workspace` 配置，AGY 自动单根绑定请使用上方 `node` + `launcher.mjs` + `--mode readonly --client-root` 的完整 `mcp_config.json` 配置。
 
 **显式写入**（推荐，不依赖 MCP；无需 `cd`）：
 
@@ -185,9 +231,9 @@ node "C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs" ap
 ```json
 {
   "ok": true,
-  "version": "0.4.2-rc.1",
-  "engine_version": "0.4.2-rc.1",
-  "project_engine_version": "0.4.2-rc.1",
+  "version": "0.4.2-rc.2",
+  "engine_version": "0.4.2-rc.2",
+  "project_engine_version": "0.4.2-rc.2",
   "schema_version": 3,
   "node_version": "v24.15.0",
   "initialized": true,

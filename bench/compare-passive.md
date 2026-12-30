@@ -1,6 +1,6 @@
 # compare-passive：本地被动提示策略差异观察器
 
-`bench/compare-passive.mjs` 是离线、零外部依赖（仅 Node 内置 ESM）的诊断 CLI：读取一个已初始化项目的 map，使用 `node:readline` 逐行读取标准输入中的 JSONL 事件 `{host,payload}`，按冻结的 `normalize`、`match` 与 `createObserver()` 接口观察旧基线与严格候选策略之间的差异。它不启用任何 hook，不联网，不调用模型，不写盘，也不会把原始输入、payload、卡片正文、路径或错误详情回显到 stdout/stderr。默认输出与既有 API 保持不变；仅在显式传入 `--evidence` 且运行成功时额外输出 `evidence` 字段。
+`bench/compare-passive.mjs` 是离线、零外部依赖（仅 Node 内置 ESM）的诊断 CLI：通过 `readPassiveSnapshot` 读取已初始化项目的轻量被动快照（仅含 `key`、`version`、`waypoints`、`status`、`category` 5 个匹配字段），使用 `node:readline` 逐行读取标准输入中的 JSONL 事件 `{host,payload}`，按冻结的 `normalize`、`match` 与 `createObserver()` 接口观察旧基线与严格候选策略之间的差异。它不启用任何 hook，不联网，不调用模型，不写盘，也不会把原始输入、payload、卡片正文、路径或错误详情回显到 stdout/stderr。默认输出与既有 API 保持不变；仅在显式传入 `--evidence` 且运行成功时额外输出 `evidence` 字段。
 
 ## 最小用法
 

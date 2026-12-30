@@ -40,7 +40,7 @@ lavatory save --key test-db-migration --category decision --title "测试库重�
 lavatory read test-db-migration
 ```
 
-> **本地 RC（`0.4.2-rc.1`，未发布 npm）**：公网安装继续指向已发布 `agent-lavatory@0.4.1`；当前源码与本地 RC 仅通过本地打包 `.tgz` 安装（见 [宿主接入](docs/hosts.md) 与 [更新日志](docs/CHANGELOG.md)）。最近变化：新增轻量普通 `note` 快捷写入 `jot "文本"`、本地只读检视 `show` 入口（源码 / 本地 RC 提供，未进 `0.4.1` 已发布包）及终端回执；`PreToolUse` `.md` 软提醒 Hook 默认关闭（`LAVATORY_MD_NUDGE=1` 启用），已在 Windows Claude Code `2.1.300` 实际 `--plugin-dir` + 本地模拟模型端点（`scripts/verify-claude-local.mjs`，非真人/付费模型）实测通过，AGY 及其他宿主真实 hook 仍未验。
+> **本地 RC（`0.4.2-rc.2`，未发布 npm）**：公网安装仍为 `agent-lavatory@0.4.1`，RC 仅支持本地 `.tgz`（见 [宿主接入](docs/hosts.md) · [更新日志](docs/CHANGELOG.md)）。新增轻量 `jot "文本"`、只读 `show`（源码/本地 RC）及终端回执；软提醒默认关闭（AGY CLI 1.6.6 已验，仅 CLI）。
 
 ## 它是怎么运作的
 
@@ -51,13 +51,13 @@ lavatory read test-db-migration
 - **读的时候省事又靠谱**：新会话不用先起命令行，直接读纯文本 `.lavatory/HANDOFF.md`（小仓库直接内联全文，大仓库自动按域拆成 `views/*.md`）就能接上上下文；被新结论取代或归档的旧说法留在 SQLite 里物理隔离，避免 Agent 把过期判断又翻出来。
 - **写的时候克制且可控**：通过 `lavatory save`、`patch` 或一次原子批写 `apply --stdin` 显式落盘，带版本号防止并发覆盖；全程零额外模型调用，`init` 不会偷偷抓对话。成熟且愿意公开的说明，再手动 `promote --apply` 变成纯静态 `.restaurant/`。
 
-> **局部实测例子**：在一个 142 个跟踪文件的真实仓库隔离盲测里（Gemini Hydrogen Medium），会话 A 先后把审批规则 `agy-gate` 从 v1 覆写到 v2（含虚构审批号 `ZK-864` 与复核角色）；完全不知 key、路径和工具的新会话 B 只被问了一句业务问题，就顺着 `.lavatory/HANDOFF.md` 自己找到 v2，完整答出边界与编号，且没有复辟旧版 v1。（单例观察，不代表成功率承诺，复现步骤见 [演示文档](docs/demo.md)。）
+> **局部实测**：在一个 142 文件的仓库隔离盲测中（Gemini Hydrogen Medium），会话 A 将 `agy-gate` 从 v1 覆写到 v2（含审批号 `ZK-864` 与复核角色）；不知 key/路径/工具的新会话 B 仅顺着 `.lavatory/HANDOFF.md` 即找到 v2，未复辟 v1。（单例观察，见 [演示文档](docs/demo.md)。）
 
 ### 实验性机制（默认关闭）：为未来的“无感配合”探路
 
-除了显式读写，我们也在尝试更低打扰的配合方式：比如默认关闭、写临时 `.md` 时温和提醒但不阻断工作的 `PreToolUse` 软提醒（`LAVATORY_MD_NUDGE=1` 开启，已在 Windows Claude Code `2.1.300` 本地模拟模型端点实测触发并保留写入，AGY 等其他真实 hook 未验）；以及在 DSH 宿主里做**被动路径影子观察 + 推理期预取**——趁模型还在思考的空档，后台把当前模块相关的记忆线索先备好。理论上，未来 Agent 碰到某段代码时，可以不增额外模型调用、不卡主流程就把踩坑提示递到手边。
+除了显式读写，我们也在尝试低打扰配合：`PreToolUse` `.md` 软提醒（默认关闭，`LAVATORY_MD_NUDGE=1` 开启，提醒但不阻断写入）；以及 DSH 里的**被动路径影子观察 + 推理期预取**——趁模型思考的空档在后台备好相关记忆线索。本地 RC 另提供 `lavatory features` 管理上述 4 个默认关闭的实验开关（宿主显式开关优先，见 [参考文档](docs/reference.md)）。理论上，未来 Agent 碰到某段代码时，可以不增额外模型调用、不卡主流程就把踩坑提示递到手边。
 
-> **局部实测例子**：在本地 3 段真实 DSH 轨迹回放（43 条归一化事件）中，开启实验性推理期预取后，因快照过期被跳过的事件从 **5 次降到 0 次**，进入策略决策的事件从 **24 次升到 29 次**；在 106 次真实工具调用的影子观察里主路径零阻塞。（当前仍只做本地统计、**绝不向模型注入上下文**，不构成真实收益结论，详见 [DSH 指南](docs/dsh.md)。）
+> **局部实测**：3 段真实 DSH 轨迹回放（43 条事件）开启预取后，过期跳过从 **5 降到 0**，策略决策从 **24 升到 29**；106 次工具调用影子观察零阻塞。（仅本地统计、**不注入上下文**，详见 [DSH 指南](docs/dsh.md)。）
 
 ## 远景：从语义层面调度，优化 Harness 行为
 
@@ -77,7 +77,7 @@ lavatory read test-db-migration
 | :--- | :--- | :--- |
 | **DSH** | ✅ 已实测 | 可选本地插件，按 profile 离线注册，卸载保留 `.lavatory/`（[指南](docs/dsh.md)） |
 | **Codex** | ✅ 已实测 | 隔离只读 MCP 通过；也支持零 MCP 的 `HANDOFF.md` + CLI |
-| **Claude Code** | 🧪 本地模拟端点 Hook 已验 | 插件与 marketplace 校验通过；Windows `2.1.300` 实际 `--plugin-dir` 真实 `PreToolUse` + 本地模拟模型端点（非真人/付费模型）实测默认 off、开启 `debug-notes.md` 提醒与 `README.md` 放行，三次写入均成功 |
-| **Antigravity** | 🧪 包校验通过 | 专用插件包校验通过；不承诺注入，真实 hook 未验 |
+| **Claude Code** | 🧪 本地模拟端点已验 | 包校验通过；Windows `2.1.300` 本地模拟端点（非真人/付费）实测默认 off、`debug-notes.md` 提醒与 `README.md` 放行，三次写入均成功 |
+| **Antigravity** | 🧪 CLI 链已验 | CLI 1.6.6 双单根无参 `lav_map` 及 `PostToolUse` 已验（仅 CLI） |
 
-详见 [宿主矩阵](docs/hosts.md) · [参考文档](docs/reference.md) · [公开菜单](.restaurant/MENU.md) · [架构](docs/architecture.md) · [更新日志](docs/CHANGELOG.md) · [隐私](docs/PRIVACY.md) · [安全](docs/SECURITY.md) · [贡献](docs/CONTRIBUTING.md)
+详见 [宿主矩阵](docs/hosts.md) · [参考文档](docs/reference.md) · [API](docs/api.md) · [公开菜单](.restaurant/MENU.md) · [架构](docs/architecture.md) · [更新日志](docs/CHANGELOG.md) · [隐私](docs/PRIVACY.md) · [安全](docs/SECURITY.md) · [贡献](docs/CONTRIBUTING.md)

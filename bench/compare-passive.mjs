@@ -8,8 +8,8 @@
  */
 import path from 'node:path';
 import readline from 'node:readline';
-import { readMap } from '../src/core/lav-engine.mjs';
-import { createMatcher } from '../src/core/passive.mjs';
+import { readPassiveSnapshot } from '../src/core/lav-engine.mjs';
+import { createPathIndex } from '../src/core/passive.mjs';
 import { normalize } from '../src/hosts/passive-protocol.mjs';
 import { createObserver } from './policy-diff.mjs';
 
@@ -54,29 +54,29 @@ async function main() {
   if (parsed.error) return fail(parsed.error);
   const workspace = parsed.workspace;
 
-  let map;
+  let snapshot;
   try {
-    map = readMap({ workspace });
+    snapshot = readPassiveSnapshot({ workspace });
   } catch {
     return fail('READ_MAP_FAILED');
   }
-  if (!map || map.ok !== true) return fail(map?.code || 'READ_MAP_FAILED');
-  if (typeof map.workspace !== 'string' || !sameRoot(map.workspace, workspace)) {
+  if (!snapshot || snapshot.ok !== true) return fail(snapshot?.code || 'READ_MAP_FAILED');
+  if (typeof snapshot.workspace !== 'string' || !sameRoot(snapshot.workspace, workspace)) {
     return fail('ROOT_MISMATCH');
   }
-  if (!Array.isArray(map.cards)) return fail('READ_MAP_FAILED');
+  if (!Array.isArray(snapshot.cards)) return fail('READ_MAP_FAILED');
 
-  let matcher;
+  let index;
   let observer;
   try {
-    matcher = createMatcher({ root: workspace, cards: map.cards });
+    index = createPathIndex({ root: workspace, cards: snapshot.cards });
     observer = parsed.evidence
-      ? createObserver({ evidence: true, cards: map.cards })
+      ? createObserver({ evidence: true, cards: snapshot.cards })
       : createObserver();
   } catch {
     return fail('INIT_FAILED');
   }
-  if (!matcher || typeof matcher.match !== 'function') return fail('INIT_FAILED');
+  if (!index || typeof index.match !== 'function') return fail('INIT_FAILED');
   if (!observer || typeof observer.observe !== 'function' || typeof observer.report !== 'function') {
     return fail('INIT_FAILED');
   }
@@ -122,7 +122,7 @@ async function main() {
 
       let candidates;
       try {
-        candidates = matcher.match(event);
+        candidates = index.match(event);
       } catch {
         skipped += 1;
         continue;

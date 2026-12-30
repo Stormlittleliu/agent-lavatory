@@ -2,16 +2,16 @@
 /**
  * Offline passive-event replay CLI.
  *
- * Usage: node src/cli/passive-replay.mjs --workspace <abs>
+ * Usage: node bench/passive-replay.mjs --workspace <abs>
  * stdin: JSONL, one {host, payload} object per line.
  * stdout: exactly one JSON object; never echoes raw input/payload data.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { readMap } from '../core/lav-engine.mjs';
-import { createMatcher } from '../core/passive.mjs';
-import { normalize } from '../hosts/passive-protocol.mjs';
+import { readPassiveSnapshot } from '../src/core/lav-engine.mjs';
+import { createMatcher } from '../src/core/passive.mjs';
+import { normalize } from '../src/hosts/passive-protocol.mjs';
 
 function parseWorkspace(argv) {
   let workspace;
@@ -50,17 +50,17 @@ function main() {
   const parsed = parseWorkspace(process.argv.slice(2));
   if (parsed.error) return fail(parsed.error);
 
-  let map;
+  let snapshot;
   try {
-    map = readMap({ workspace: parsed.workspace });
+    snapshot = readPassiveSnapshot({ workspace: parsed.workspace });
   } catch {
     return fail('READ_MAP_FAILED');
   }
-  if (!map || map.ok !== true) return fail(map?.code || 'READ_MAP_FAILED');
-  if (typeof map.workspace !== 'string' || !sameRoot(map.workspace, parsed.workspace)) {
+  if (!snapshot || snapshot.ok !== true) return fail(snapshot?.code || 'READ_MAP_FAILED');
+  if (typeof snapshot.workspace !== 'string' || !sameRoot(snapshot.workspace, parsed.workspace)) {
     return fail('ROOT_MISMATCH');
   }
-  if (!Array.isArray(map.cards)) return fail('READ_MAP_FAILED');
+  if (!Array.isArray(snapshot.cards)) return fail('READ_MAP_FAILED');
 
   let input;
   try {
@@ -72,7 +72,7 @@ function main() {
   let matcher;
   const started = performance.now();
   try {
-    matcher = createMatcher({ root: parsed.workspace, cards: map.cards });
+    matcher = createMatcher({ root: parsed.workspace, cards: snapshot.cards });
     if (!matcher || typeof matcher.consume !== 'function') return fail('MATCHER_FAILED');
   } catch {
     return fail('MATCHER_FAILED');

@@ -1,13 +1,13 @@
 # 宿主能力与反馈矩阵
 
-适用 **`0.4.2-rc.1`**（本地 RC，未发布 npm）。下表区分「主动读写」「被动提醒」「反馈注入与模型消费」以及当前验证状态，方便按宿主选择接入方式。
+适用 **`0.4.2-rc.2`**（本地 RC，未发布 npm）。下表区分「主动读写」「被动提醒」「反馈注入与模型消费」以及当前验证状态，方便按宿主选择接入方式。
 
 ## 1. 宿主能力矩阵
 
 | 宿主 | 主动读写通道 | 可选被动提醒 | 反馈注入 / 模型消费 | 当前验证状态 | 接入边界与限制 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Codex** | Tier-0（`.lavatory/HANDOFF.md` + 薄垫片/CLI + `.restaurant/`）；可选隔离只读 MCP | 无原生插件 hook | 无 | 隔离只读 MCP 实测通过 | 通过 `codex mcp add --env` 显式透传 `LAVATORY_WORKSPACE` / `LAVATORY_MODE`；单项目固定根。 |
-| **DSH（可选）** | Tier-0；随包只读 MCP（需 `LAVATORY_MCP=1` 或存在 `.lavatory/views/`），固定单根 | 原生插件 `shadow` 默认关闭 | **无（零注入）**；未向模型回传提示或卡片正文 | 隔离只读 MCP 及插件 `add`/`list`/`remove`/`list` 数据保留实测通过 | `shadow` 与 `prefetch` 默认均关闭；显式开启 `shadow: true` 也仅作本地单工作区统计，不代表模型消费。详见 [DSH 生态接入指南](dsh.md)。 |
+| **DSH（可选）** | Tier-0；随包只读 MCP（需 `LAVATORY_MCP=1` 或存在 `.lavatory/views/`），固定单根 | `shadow`、`prefetch`、`hitNotice` 默认关闭。工作区路径须为绝对路径，同时开启 `shadow: true` 和 `hitNotice: true` 才有命中提示。 | **无（零注入）**；未向模型回传提示或卡片正文 | 隔离只读 MCP 及插件 `add`/`list`/`remove`/`list` 数据保留实测通过 | 仅统计单个工作区。命中时仅向 TTY 的 `stderr` 写一行固定提示，每个 `apply` 实例最多一次，不含路径、卡片键名或正文。不注入上下文，命中不代表模型采纳。详见 [DSH 生态接入指南](dsh.md)。 |
 | **Claude Code** | Tier-0 或可选本地只读 MCP | `PreToolUse` 软提醒（`plugin/hooks/md-nudge.mjs`），**默认关闭**，需显式设置 `LAVATORY_MD_NUDGE=1` | 开启时对高置信临时 `.md` 返回可忽略的 `jot` 一行普通笔记提示（`exit 0` 不阻断）；已在本地模拟模型端点中确认提示进入 stream 与下次请求，真实真人/付费模型消费未验证 | 插件与 marketplace 严格校验通过；Windows Claude Code `2.1.300` 实际 `--plugin-dir` 真实 `PreToolUse` + `scripts/verify-claude-local.mjs` 固定本地模拟模型端点（非真人/付费模型）实测默认 off `debug-notes.md` 不提示、开启 `debug-notes.md` stream 与下次请求收到提醒、开启 `README.md` 不提示，三次写入均成功 | 仅匹配 `write\|create\|save` 类工具名，不覆盖 shell 重定向；无状态，按规范 `realpath` 边界不跨项目。 |
 | **Antigravity（AGY）** | Tier-0 或可选本地只读 MCP | 专用插件包内的 `PreToolUse` 软提醒，**默认关闭**，需显式设置 `LAVATORY_MD_NUDGE=1` | **不承诺任何上下文或规则注入**；仅在开启时返回 `reason` 文本提示（不阻断）；真实宿主消费未验证 | 专用插件包严格校验通过；AGY 及其他宿主真实 hook 未验 | 普通共享 `plugin/` 非严格 AGY 目录，须用 `scripts/verify-optional-hosts.mjs --agy-out` 生成并校验专用包。 |
 

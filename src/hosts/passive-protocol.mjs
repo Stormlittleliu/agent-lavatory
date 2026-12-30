@@ -1,7 +1,7 @@
 import path from 'node:path';
+import { getHostDescriptor } from '../core/passive-contract.mjs';
 import { extractPatchPaths } from './codex-paths.mjs';
 
-const HOSTS = new Set(['claude', 'codex', 'gemini', 'antigravity', 'dsh']);
 const MAX_TOOL_CALLS = 32;
 const MAX_PATHS = 16;
 const MAX_PATH_LENGTH = 4096;
@@ -62,12 +62,16 @@ const PATH_FIELDS = [
   'filename',
 ];
 
-const EXPECTED_EVENTS = {
-  claude: 'PostToolBatch',
-  codex: 'PostToolUse',
-  gemini: 'AfterTool',
-  antigravity: 'PostToolUse',
-};
+const UNSUPPORTED_CAPABILITY = Object.freeze({
+  observation: 'unsupported',
+  preview: 'unsupported',
+  delivery: 'unsupported',
+});
+
+export function describePassiveHost(host) {
+  const descriptor = getHostDescriptor(host);
+  return descriptor ? descriptor.capability : UNSUPPORTED_CAPABILITY;
+}
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -140,20 +144,19 @@ function failedResponse(call) {
 }
 
 export function normalize(host, payload) {
-  if (!HOSTS.has(host) || !isObject(payload) || isFailed(payload)) return null;
+  const descriptor = getHostDescriptor(host);
+  if (!descriptor || !isObject(payload) || isFailed(payload)) return null;
 
   if (Object.hasOwn(payload, 'hook_event_name') && payload.hook_event_name !== undefined) {
-    const expected = Object.hasOwn(EXPECTED_EVENTS, host) ? EXPECTED_EVENTS[host] : null;
-    if (!expected || payload.hook_event_name !== expected) return null;
+    if (!descriptor.event || payload.hook_event_name !== descriptor.event) return null;
   }
 
-  const sid = cleanId(host === 'dsh' ? payload.sid : payload.session_id);
+  const sid = cleanId(payload[descriptor.sidField]);
   if (!sid) return null;
 
-  const agentField = host === 'dsh' ? 'agent' : 'agent_id';
   let agent = 'main';
-  if (Object.hasOwn(payload, agentField) && payload[agentField] !== undefined) {
-    agent = cleanId(payload[agentField]);
+  if (Object.hasOwn(payload, descriptor.agentField) && payload[descriptor.agentField] !== undefined) {
+    agent = cleanId(payload[descriptor.agentField]);
     if (!agent) return null;
   }
 
@@ -168,7 +171,7 @@ export function normalize(host, payload) {
   }
 
   let calls;
-  if (host === 'claude') {
+  if (descriptor.capability.observation === 'batch') {
     if (!Array.isArray(payload.tool_calls) || payload.tool_calls.length === 0) return null;
     calls = payload.tool_calls.slice(0, MAX_TOOL_CALLS);
   } else {
@@ -185,10 +188,10 @@ export function normalize(host, payload) {
     if (!toolName || SELF_TOOL_RE.test(toolName)) continue;
 
     if (canonicalToolName(toolName) === 'applypatch') {
-      if (host !== 'codex' && host !== 'dsh') continue;
+      if (!descriptor.patchField) continue;
       const input = call.tool_input;
       if (!isObject(input)) continue;
-      const patch = host === 'dsh' ? input.input : input.command;
+      const patch = input[descriptor.patchField];
       if (typeof patch !== 'string') continue;
       for (const patchPath of extractPatchPaths(patch)) {
         addPath(paths, seen, patchPath);
@@ -205,9 +208,9 @@ export function normalize(host, payload) {
 }
 
 export function preview(host, hit) {
-  if (host === 'dsh') return null;
+  const descriptor = getHostDescriptor(host);
+  if (!descriptor || descriptor.capability.preview === 'unsupported') return null;
   if (!isObject(hit)) return null;
-  if (typeof host !== 'string' || !Object.hasOwn(EXPECTED_EVENTS, host)) return null;
 
   const key = typeof hit.key === 'string' ? hit.key.trim() : '';
   if (!SAFE_KEY_RE.test(key)) return null;
@@ -217,10 +220,10 @@ export function preview(host, hit) {
   if (!Number.isInteger(version) || version < 1) return null;
 
   const pointer = `lavatory:${key}@v${version}`;
-  if (host === 'antigravity') return { additional_context: pointer };
+  if (descriptor.capability.preview === 'additional_context') return { additional_context: pointer };
   return {
     hookSpecificOutput: {
-      hookEventName: EXPECTED_EVENTS[host],
+      hookEventName: descriptor.event,
       additionalContext: pointer,
     },
   };

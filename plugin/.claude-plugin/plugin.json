@@ -1,6 +1,6 @@
 {
   "name": "mcp-agent-lavatory",
-  "version": "0.4.2-rc.1",
+  "version": "0.4.2-rc.2",
   "description": "Keep coding-agent handoffs and decisions in Git-ignored .lavatory/HANDOFF.md instead of littering your repo root with PLAN.md and TODO.md. Local CLI, soft .md reminder hook, and static .restaurant.",
   "author": {
     "name": "Stormlittleliu"

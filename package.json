@@ -1,6 +1,6 @@
 {
   "name": "agent-lavatory",
-  "version": "0.4.2-rc.1",
+  "version": "0.4.2-rc.2",
   "description": "Keep coding-agent handoffs and decisions in Git-ignored .lavatory/HANDOFF.md instead of littering your repo root with PLAN.md and TODO.md.",
   "license": "MIT",
   "keywords": [
@@ -71,6 +71,8 @@
     "!test",
     "!.lavatory",
     "docs",
+    "!docs/engineering.md",
+    "!docs/assets/handoff.svg",
     "!assets/hero.jpg",
     ".restaurant"
   ],

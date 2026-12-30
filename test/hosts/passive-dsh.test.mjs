@@ -1042,3 +1042,265 @@ test('prefetch failure keeps an unexpired snapshot usable, stops consuming after
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function withStderrStub({ isTTY, write }, fn) {
+  const stderr = process.stderr;
+  const prevIsTTY = Object.getOwnPropertyDescriptor(stderr, 'isTTY');
+  const prevWrite = Object.getOwnPropertyDescriptor(stderr, 'write');
+  Object.defineProperty(stderr, 'isTTY', {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: isTTY,
+  });
+  Object.defineProperty(stderr, 'write', {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: write,
+  });
+  const restore = () => {
+    if (prevIsTTY) Object.defineProperty(stderr, 'isTTY', prevIsTTY);
+    else delete stderr.isTTY;
+    if (prevWrite) Object.defineProperty(stderr, 'write', prevWrite);
+    else delete stderr.write;
+  };
+  let result;
+  try {
+    result = fn();
+  } catch (error) {
+    restore();
+    throw error;
+  }
+  if (result && typeof result.then === 'function') {
+    return result.finally(restore);
+  }
+  restore();
+  return result;
+}
+
+const EXPECTED_HIT_NOTICE = '[Lavatory] Project memory matched (shadow only; not injected).\n';
+
+test('hitNotice stays silent when off, non-TTY, non-matching, or snapshot loading fails', async () => {
+  const dir = makeTempDir();
+  const emptyDir = makeTempDir();
+  const writes = [];
+  const origWrite = (...args) => {
+    writes.push(args[0]);
+    return true;
+  };
+  try {
+    initProject(dir);
+    const result = { isError: false, content: [] };
+    const decision = { kind: 'accept', additionalContexts: ['keep'] };
+
+    await withStderrStub({ isTTY: true, write: origWrite }, async () => {
+      for (const extra of [{}, { hitNotice: false }, { hitNotice: 'true' }]) {
+        const mockCtx = makeCtx();
+        const dispose = apply(mockCtx.ctx, { shadow: true, workspace: dir, ...extra });
+        await dispose.ready();
+        const [handler] = mockCtx.list('tools/post-execute');
+        const got = await handler(makeExec({ cwd: dir, sid: 'sid-off' }), result, async () => decision);
+        assert.equal(got, decision);
+        assert.equal(dispose.stats().hits, 1);
+        dispose();
+      }
+
+      const failCtx = makeCtx();
+      const failDispose = apply(failCtx.ctx, { shadow: true, workspace: emptyDir, hitNotice: true });
+      await failDispose.ready();
+      const [failHandler] = failCtx.list('tools/post-execute');
+      const failGot = await failHandler(
+        makeExec({ cwd: emptyDir, sid: 'sid-fail' }),
+        result,
+        async () => decision,
+      );
+      assert.equal(failGot, decision);
+      assert.equal(failDispose.stats().hits, 0);
+      failDispose();
+
+      const missCtx = makeCtx();
+      const missDispose = apply(missCtx.ctx, { shadow: true, workspace: dir, hitNotice: true });
+      await missDispose.ready();
+      const [missHandler] = missCtx.list('tools/post-execute');
+      const missGot = await missHandler(
+        makeExec({ cwd: dir, sid: 'sid-miss', args: { file_path: 'src/unmatched.js' } }),
+        result,
+        async () => decision,
+      );
+      assert.equal(missGot, decision);
+      assert.equal(missDispose.stats().consumeCalls, 1);
+      assert.equal(missDispose.stats().hits, 0);
+      const errGot = await missHandler(
+        makeExec({ cwd: dir, sid: 'sid-err', args: { file_path: 'src/app.js' } }),
+        { isError: true, content: [] },
+        async () => decision,
+      );
+      assert.equal(errGot, decision);
+      assert.equal(missDispose.stats().hits, 0);
+      missDispose();
+    });
+    assert.deepEqual(writes, []);
+
+    for (const nonTty of [false, undefined]) {
+      await withStderrStub({ isTTY: nonTty, write: origWrite }, async () => {
+        const mockCtx = makeCtx();
+        const dispose = apply(mockCtx.ctx, { shadow: true, workspace: dir, hitNotice: true });
+        await dispose.ready();
+        const [handler] = mockCtx.list('tools/post-execute');
+        const got = await handler(makeExec({ cwd: dir, sid: 'sid-nontty' }), result, async () => decision);
+        assert.equal(got, decision);
+        assert.equal(dispose.stats().hits, 1);
+        dispose();
+      });
+    }
+    assert.deepEqual(writes, []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  }
+});
+
+test('hitNotice emits fixed line once per apply instance across distinct hits in TTY', async () => {
+  const dir = makeTempDir();
+  const writes = [];
+  try {
+    initProject(dir);
+    const saved = saveCard({
+      workspace: dir,
+      key: 'card-b',
+      category: 'concept',
+      domain: 'core',
+      title: 'Card B',
+      summary: 'Tracks src/b.js',
+      body: 'Second card.',
+      waypoints: ['src/b.js'],
+      expectedVersion: 0,
+    });
+    assert.equal(saved.ok, true);
+
+    await withStderrStub(
+      {
+        isTTY: true,
+        write: (chunk) => {
+          writes.push(chunk);
+          return true;
+        },
+      },
+      async () => {
+        const result = { isError: false, content: [] };
+        const decision = { kind: 'accept', additionalContexts: ['unchanged'] };
+        const mockCtx = makeCtx();
+        const dispose = apply(mockCtx.ctx, { shadow: true, workspace: dir, hitNotice: true });
+        await dispose.ready();
+        const [handler] = mockCtx.list('tools/post-execute');
+
+        let nextCalls = 0;
+        const first = await handler(
+          makeExec({ cwd: dir, sid: 'sid-once', args: { file_path: 'src/app.js' } }),
+          result,
+          async () => {
+            nextCalls += 1;
+            return decision;
+          },
+        );
+        const second = await handler(
+          makeExec({ cwd: dir, sid: 'sid-once', args: { file_path: 'src/b.js' } }),
+          result,
+          async () => {
+            nextCalls += 1;
+            return decision;
+          },
+        );
+        assert.equal(first, decision);
+        assert.equal(second, decision);
+        assert.equal(nextCalls, 2);
+        const stats = dispose.stats();
+        assert.equal(stats.hits, 2);
+        assert.equal(stats.errors, 0);
+        assert.deepEqual(writes, [EXPECTED_HIT_NOTICE]);
+        dispose();
+
+        const secondCtx = makeCtx();
+        const secondDispose = apply(secondCtx.ctx, { shadow: true, workspace: dir, hitNotice: true });
+        await secondDispose.ready();
+        const [secondHandler] = secondCtx.list('tools/post-execute');
+        await secondHandler(
+          makeExec({ cwd: dir, sid: 'sid-second-instance', args: { file_path: 'src/app.js' } }),
+          result,
+          async () => decision,
+        );
+        assert.deepEqual(writes, [EXPECTED_HIT_NOTICE, EXPECTED_HIT_NOTICE]);
+        secondDispose();
+      },
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hitNotice swallows synchronous stderr write errors without affecting next or stats', async () => {
+  const dir = makeTempDir();
+  let attempts = 0;
+  try {
+    initProject(dir);
+    const saved = saveCard({
+      workspace: dir,
+      key: 'card-b',
+      category: 'concept',
+      domain: 'core',
+      title: 'Card B',
+      summary: 'Tracks src/b.js',
+      body: 'Second card.',
+      waypoints: ['src/b.js'],
+      expectedVersion: 0,
+    });
+    assert.equal(saved.ok, true);
+
+    await withStderrStub(
+      {
+        isTTY: true,
+        write: () => {
+          attempts += 1;
+          throw new Error('stderr write failed');
+        },
+      },
+      async () => {
+        const result = { isError: false, content: [] };
+        const decision = { kind: 'accept' };
+        const mockCtx = makeCtx();
+        const dispose = apply(mockCtx.ctx, { shadow: true, workspace: dir, hitNotice: true });
+        await dispose.ready();
+        const [handler] = mockCtx.list('tools/post-execute');
+
+        let nextCalls = 0;
+        const first = await handler(
+          makeExec({ cwd: dir, sid: 'sid-throw', args: { file_path: 'src/app.js' } }),
+          result,
+          async () => {
+            nextCalls += 1;
+            return decision;
+          },
+        );
+        const second = await handler(
+          makeExec({ cwd: dir, sid: 'sid-throw', args: { file_path: 'src/b.js' } }),
+          result,
+          async () => {
+            nextCalls += 1;
+            return decision;
+          },
+        );
+        assert.equal(first, decision);
+        assert.equal(second, decision);
+        assert.equal(nextCalls, 2);
+        assert.equal(attempts, 1);
+        const stats = dispose.stats();
+        assert.equal(stats.hits, 2);
+        assert.equal(stats.errors, 0);
+        dispose();
+      },
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

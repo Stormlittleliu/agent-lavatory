@@ -1,6 +1,6 @@
 # Contributing
 
-感谢参与 `agent-lavatory` 贡献。本文档面向 `0.4.2-rc.1`（本地 RC，未发布 npm；公网已发布版本仍为 `0.4.1`）；历史版本保留在 Git 历史与标签。
+感谢参与 `agent-lavatory` 贡献。本文档面向 `0.4.2-rc.2`（本地 RC，未发布 npm；公网已发布版本仍为 `0.4.1`）；历史版本保留在 Git 历史与标签。
 
 ## 环境要求
 
@@ -35,6 +35,21 @@ node scripts/verify-installed.mjs <temp-prefix>
 - 修改 `docs/` 或 `README.md` 后，请确保相对 Markdown 链接有效，不引用已移除的 v0.2.x 路径（旧版归档于 Git 标签 `0.2.1`）。
 - 只引用当前源码实际存在的 CLI 命令与脚本，不要恢复旧版已移除的文档命令。
 
+### 可选本地手工验证脚本
+
+以下脚本不随默认 `npm test` 自动执行，按需在本地手工运行：
+
+```sh
+# 使用内置合成示例数据生成 show HTML 本地预览（输出至绝对路径目录，不读私有 .lavatory/）
+node scripts/preview-rc-local.mjs <absolute-output-dir>
+
+# 在仓库外临时 prefix 中验证真实宿主（Codex / DSH）注册、模板探针与只读 MCP 验收
+node scripts/verify-hosts.mjs <temp-prefix>
+
+# 零模型 RC 交接验证：隔离临时 Git 仓库内验证 init、空 show --json、中文 jot 与去重、HANDOFF.md 及独立进程交接
+node scripts/verify-rc-handoff.mjs
+```
+
 ## 测试数据规范
 
 - **严禁**在测试夹具、截图、PR 或 Issue 中提交真实用户数据、私有文档、密钥、令牌或本机绝对路径。
@@ -51,3 +66,4 @@ node scripts/verify-installed.mjs <temp-prefix>
 - [ ] 无真实用户数据、密钥、令牌、本机绝对路径或私有文档泄漏；测试仅使用临时目录。
 - [ ] 保持本地优先、离线本地安装 CLI、无遥测与不主动上传、无自动历史采集或上下文注入、CLI 不调用额外模型、`.restaurant/` 纯静态零脚本、软提醒不强制阻断的边界。
 - [ ] 如变更命令、字段或错误码，同步更新 `docs/reference.md` 与 `docs/CHANGELOG.md`。
+- [ ] 如变更外部接口、核心引擎导出或内部被动协议约定，同步更新 [API 与内部协议参考](api.md) 与对应测试。

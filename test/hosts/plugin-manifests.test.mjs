@@ -7,8 +7,9 @@ import { pathToFileURL } from 'node:url';
 const ROOT = path.resolve('.');
 const PACKAGE = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const VERSION = PACKAGE.version;
-const EXPECTED_VERSION = '0.4.2-rc.1';
+const EXPECTED_VERSION = VERSION;
 const EXPECTED_MCP_TEMPLATE = { command: 'agent-lavatory', args: ['--mode', 'readonly'] };
+const EXPECTED_AGY_MCP_ARGS = [...EXPECTED_MCP_TEMPLATE.args, '--client-root'];
 
 function readText(rel) {
   return fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -58,8 +59,9 @@ test(`version consistency includes package, lockfile, plugin manifests, template
   for (const rel of ['plugin/mcp_config.json', 'plugin/.mcp.json']) {
     const raw = readText(rel);
     const server = JSON.parse(raw).mcpServers['mcp-agent-lavatory'];
+    const expectedArgs = rel === 'plugin/mcp_config.json' ? EXPECTED_AGY_MCP_ARGS : EXPECTED_MCP_TEMPLATE.args;
     assert.equal(server.command, EXPECTED_MCP_TEMPLATE.command, `${rel} should use ${EXPECTED_MCP_TEMPLATE.command}`);
-    assert.deepEqual(server.args, EXPECTED_MCP_TEMPLATE.args, `${rel} should preserve installed PATH readonly MCP template`);
+    assert.deepEqual(server.args, expectedArgs, `${rel} should preserve installed PATH readonly MCP template`);
     assert.equal(/\bnpx\b/.test(raw), false, `${rel} must not use npx`);
   }
   const patchCode = stripYamlComments(readText('plugin/dsh-bundle.patch.yml'));
@@ -103,17 +105,34 @@ test('plugin manifests, hooks, rules, skill, and dsh patch contain no v0.2 histo
   }
 });
 
-test('mcp_config.json and .mcp.json are byte-identical, use installed PATH agent-lavatory --mode readonly without npx, and omit LAVATORY_HISTORY', () => {
-  const a = readText('plugin/mcp_config.json');
-  const b = readText('plugin/.mcp.json');
-  assert.equal(a, b, 'plugin/mcp_config.json and plugin/.mcp.json must match exactly');
-  assert.equal(a.includes('LAVATORY_HISTORY'), false);
-  assert.equal(/\bnpx\b/.test(a), false, 'MCP template must not use npx');
-  const parsed = JSON.parse(a);
-  const server = parsed.mcpServers['mcp-agent-lavatory'];
-  assert.equal(server.command, EXPECTED_MCP_TEMPLATE.command);
-  assert.deepEqual(server.args, EXPECTED_MCP_TEMPLATE.args);
-  assert.equal(server.env, undefined);
+test('mcp_config.json derives from .mcp.json by appending only --client-root, preserves readonly without npx, and omits LAVATORY_HISTORY', () => {
+  const sourceRaw = readText('plugin/.mcp.json');
+  const agyRaw = readText('plugin/mcp_config.json');
+  assert.equal(sourceRaw.includes('LAVATORY_HISTORY'), false);
+  assert.equal(agyRaw.includes('LAVATORY_HISTORY'), false);
+  assert.equal(/\bnpx\b/.test(sourceRaw), false, 'MCP template must not use npx');
+  assert.equal(/\bnpx\b/.test(agyRaw), false, 'AGY MCP template must not use npx');
+
+  const source = JSON.parse(sourceRaw);
+  const agy = JSON.parse(agyRaw);
+  const sourceServer = source.mcpServers['mcp-agent-lavatory'];
+  const agyServer = agy.mcpServers['mcp-agent-lavatory'];
+  assert.equal(sourceServer.command, EXPECTED_MCP_TEMPLATE.command);
+  assert.deepEqual(sourceServer.args, EXPECTED_MCP_TEMPLATE.args);
+  assert.equal(sourceServer.env, undefined);
+
+  const expectedAgy = {
+    ...source,
+    mcpServers: {
+      ...source.mcpServers,
+      'mcp-agent-lavatory': {
+        ...sourceServer,
+        args: EXPECTED_AGY_MCP_ARGS,
+      },
+    },
+  };
+  assert.deepEqual(agy, expectedAgy, 'plugin/mcp_config.json must match plugin/.mcp.json with only --client-root appended to args');
+  assert.equal(agyServer.env, undefined);
 });
 
 test('plugin/rules/AGENTS.md stays concise (<= 240 chars, <= 3 non-empty lines)', () => {
@@ -124,18 +143,18 @@ test('plugin/rules/AGENTS.md stays concise (<= 240 chars, <= 3 non-empty lines)'
   assert.ok(lines.length <= 3, `Expected <= 3 non-empty lines, got ${lines.length}`);
 });
 
-test('hooks.json and hooks/hooks.json register only PreToolUse with self-contained md-nudge.mjs and no ../src/', () => {
+test('hooks.json registers only PostToolUse and hooks/hooks.json registers only PreToolUse with self-contained md-nudge.mjs and no ../src/', () => {
   const agyRaw = readText('plugin/hooks.json');
   assert.equal(agyRaw.includes('../src/'), false, 'plugin/hooks.json must not reference ../src/');
   const agy = JSON.parse(agyRaw);
   const agyGroups = Object.keys(agy);
   assert.equal(agyGroups.length, 1);
   const agyEvents = agy[agyGroups[0]];
-  assert.deepEqual(Object.keys(agyEvents), ['PreToolUse']);
-  assert.equal(agyEvents.PreToolUse.length, 1);
-  assert.notEqual(agyEvents.PreToolUse[0].matcher, '*');
-  assert.equal(agyEvents.PreToolUse[0].matcher, 'write_to_file|write_file|create_file|save_file');
-  assert.equal(agyEvents.PreToolUse[0].hooks[0].command, 'node ./hooks/md-nudge.mjs');
+  assert.deepEqual(Object.keys(agyEvents), ['PostToolUse']);
+  assert.equal(agyEvents.PostToolUse.length, 1);
+  assert.notEqual(agyEvents.PostToolUse[0].matcher, '*');
+  assert.equal(agyEvents.PostToolUse[0].matcher, 'write_to_file|write_file|create_file|save_file');
+  assert.equal(agyEvents.PostToolUse[0].hooks[0].command, 'node ./hooks/md-nudge.mjs');
 
   const claudeRaw = readText('plugin/hooks/hooks.json');
   assert.equal(claudeRaw.includes('../src/'), false, 'plugin/hooks/hooks.json must not reference ../src/');
@@ -183,4 +202,15 @@ test('dsh-plugin.mjs imports cleanly with no deleted v0.2 references', async () 
   const dispose = mod.apply({}, {});
   assert.equal(typeof dispose, 'function');
   assert.doesNotThrow(() => dispose());
+});
+
+test('package.json files excludes docs/engineering.md and keeps existing exclusions', () => {
+  const files = PACKAGE.files;
+  const docsIndex = files.indexOf('docs');
+  const engineeringIndex = files.indexOf('!docs/engineering.md');
+  assert.ok(docsIndex >= 0, 'files must include docs');
+  assert.ok(engineeringIndex > docsIndex, 'files must place !docs/engineering.md after docs');
+  for (const entry of ['!bench', '!test', '!.lavatory', '!src/cli/passive-replay.mjs']) {
+    assert.ok(files.includes(entry), `files must keep ${entry}`);
+  }
 });

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { initWorkspace, saveCard } from '../../src/core/lav-engine.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const CLI_PATH = path.resolve(HERE, '../../src/cli/passive-replay.mjs');
+const CLI_PATH = path.resolve(HERE, '../../bench/passive-replay.mjs');
 
 function makeProject() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lav-passive-replay-'));

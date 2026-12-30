@@ -39,11 +39,11 @@ function withLavatoryWorkspace(fn) {
   }
 }
 
-test('plugin/hooks/md-nudge.mjs has zero external deps, stays within 90 lines, and is stateless', () => {
+test('plugin/hooks/md-nudge.mjs has zero external deps, stays within 110 lines, and is stateless', () => {
   const src = fs.readFileSync(HOOK_PATH, 'utf8');
   assert.ok(src.startsWith('#!/usr/bin/env node'), 'Expected node shebang');
   const lineCount = src.replace(/\r?\n$/, '').split(/\r?\n/).length;
-  assert.ok(lineCount <= 90, `Expected <= 90 lines, got ${lineCount}`);
+  assert.ok(lineCount <= 110, `Expected <= 110 lines, got ${lineCount}`);
   const imports = [...src.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
   assert.ok(imports.length > 0);
   for (const spec of imports) {
@@ -595,6 +595,316 @@ test('symlink and relative cross-directory targets do not cross project or forma
         assert.equal(formalRes.stdout, '', 'Symlink into formal docs dir must stay silent');
       } finally {
         fs.rmSync(outside, { recursive: true, force: true });
+      }
+    });
+  });
+});
+
+test('both hosts emit identical nudge text and leak no raw content, paths, or metadata', () => {
+  withLavatoryWorkspace((ws) => {
+    const sub = path.join(ws, 'packages', 'app');
+    fs.mkdirSync(sub, { recursive: true });
+    const secretContent = 'SECRET_BODY_CANARY_9f3c2a';
+    const secretMeta = 'SECRET_META_CANARY_7b1e4d';
+    const targetName = 'debug-notes-xyz987.md';
+    const targetPath = path.join(ws, targetName);
+
+    for (const [label, cwd] of [['same-root', ws], ['nested-subdir', sub]]) {
+      const flatRes = runHook(
+        {
+          tool_name: 'Write',
+          session_id: secretMeta,
+          cwd,
+          tool_input: { file_path: targetPath, content: secretContent, Content: secretContent },
+        },
+        { cwd },
+      );
+      const agyRes = runHook(
+        {
+          hookEventName: 'PreToolUse',
+          conversationId: secretMeta,
+          cwd,
+          toolCall: { id: secretMeta, name: 'write_file', args: { filePath: targetPath, content: secretContent } },
+        },
+        { cwd },
+      );
+      assert.equal(flatRes.status, 0, `${label}: flat exit 0`);
+      assert.equal(agyRes.status, 0, `${label}: agy exit 0`);
+
+      const flatParsed = JSON.parse(flatRes.stdout.trim());
+      const agyParsed = JSON.parse(agyRes.stdout.trim());
+      const flatMsg = flatParsed.hookSpecificOutput?.additionalContext;
+      assert.equal(flatParsed.systemMessage, flatMsg, `${label}: flat systemMessage matches additionalContext`);
+      assert.equal(agyParsed.reason, flatMsg, `${label}: AGY reason matches Claude/flat additionalContext`);
+      assert.equal('decision' in agyParsed, false, `${label}: AGY must not block`);
+      assert.equal('overwrite' in agyParsed, false, `${label}: AGY must not overwrite`);
+      assert.equal('decision' in flatParsed, false, `${label}: flat must not block`);
+      assert.equal('overwrite' in flatParsed, false, `${label}: flat must not overwrite`);
+
+      for (const [host, out] of [['flat', flatRes.stdout], ['agy', agyRes.stdout]]) {
+        assert.equal(out.includes(secretContent), false, `${label}/${host}: must not leak file content`);
+        assert.equal(out.includes(secretMeta), false, `${label}/${host}: must not leak session/call id`);
+        assert.equal(out.includes(targetName), false, `${label}/${host}: must not leak target filename`);
+        assert.equal(out.includes(path.resolve(ws)), false, `${label}/${host}: must not leak workspace path`);
+      }
+    }
+  });
+});
+
+test('symlink or non-directory .lavatory stops upward search and exits 0 silently', () => {
+  withLavatoryWorkspace((outerWs) => {
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const fakeTarget = makeTempDir('lav-real-dir-');
+    try {
+      const symChild = path.join(outerWs, 'sym-child');
+      fs.mkdirSync(symChild, { recursive: true });
+      fs.symlinkSync(fakeTarget, path.join(symChild, '.lavatory'), linkType);
+
+      const symRes = runHook(
+        { tool_name: 'write_file', cwd: symChild, tool_input: { Path: path.join(symChild, 'PLAN.md') } },
+        { cwd: symChild },
+      );
+      assert.equal(symRes.status, 0);
+      assert.equal(symRes.stdout, '', 'Symlink .lavatory must stop upward search and stay silent');
+
+      const fileChild = path.join(outerWs, 'file-child');
+      fs.mkdirSync(fileChild, { recursive: true });
+      fs.writeFileSync(path.join(fileChild, '.lavatory'), 'not a directory\n');
+
+      const fileRes = runHook(
+        { tool_name: 'write_file', cwd: fileChild, tool_input: { Path: path.join(fileChild, 'NOTES.md') } },
+        { cwd: fileChild },
+      );
+      assert.equal(fileRes.status, 0);
+      assert.equal(fileRes.stdout, '', 'Non-directory .lavatory must stop upward search and stay silent');
+
+      const nestedUnderFile = path.join(fileChild, 'deep');
+      fs.mkdirSync(nestedUnderFile, { recursive: true });
+      const nestedRes = runHook(
+        { tool_name: 'write_file', cwd: nestedUnderFile, tool_input: { Path: path.join(nestedUnderFile, 'SCRATCH.md') } },
+        { cwd: nestedUnderFile },
+      );
+      assert.equal(nestedRes.status, 0);
+      assert.equal(nestedRes.stdout, '', 'Nested dir under non-directory .lavatory must stop upward search and stay silent');
+    } finally {
+      fs.rmSync(fakeTarget, { recursive: true, force: true });
+    }
+  });
+});
+
+test('non-PreToolUse hook_event_name/hookEventName and lavatory self-tools exit 0 silently', () => {
+  withLavatoryWorkspace((dir) => {
+    for (const [label, extra] of [
+      ['snake PostToolUse', { hook_event_name: 'PostToolUse' }],
+      ['snake SessionStart', { hook_event_name: 'SessionStart' }],
+      ['snake empty string', { hook_event_name: '' }],
+      ['snake null', { hook_event_name: null }],
+      ['camel PostToolUse', { hookEventName: 'PostToolUse' }],
+      ['camel Notification', { hookEventName: 'Notification' }],
+    ]) {
+      const res = runHook(
+        { ...extra, tool_name: 'write_file', cwd: dir, tool_input: { Path: path.join(dir, 'PLAN.md') } },
+        { cwd: dir },
+      );
+      assert.equal(res.status, 0, `${label}: must exit 0`);
+      assert.equal(res.stdout, '', `${label}: must stay silent`);
+    }
+
+    const snakeOk = runHook(
+      { hook_event_name: 'PreToolUse', tool_name: 'write_file', cwd: dir, tool_input: { Path: path.join(dir, 'PLAN.md') } },
+      { cwd: dir },
+    );
+    assert.equal(snakeOk.status, 0);
+    assert.equal(JSON.parse(snakeOk.stdout.trim()).hookSpecificOutput?.hookEventName, 'PreToolUse');
+
+    for (const toolName of ['mcp__lavatory__write', 'lavatory_create_note', 'LavatorySave', 'write_lavatory_card']) {
+      const flatRes = runHook(
+        { tool_name: toolName, cwd: dir, tool_input: { Path: path.join(dir, 'PLAN.md') } },
+        { cwd: dir },
+      );
+      assert.equal(flatRes.status, 0, `${toolName}: flat exit 0`);
+      assert.equal(flatRes.stdout, '', `${toolName}: flat must stay silent`);
+
+      const agyRes = runHook(
+        {
+          hookEventName: 'PreToolUse',
+          cwd: dir,
+          toolCall: { id: 'call-self', name: toolName, args: { path: path.join(dir, 'NOTES.md') } },
+        },
+        { cwd: dir },
+      );
+      assert.equal(agyRes.status, 0, `${toolName}: agy exit 0`);
+      assert.equal(agyRes.stdout, '', `${toolName}: agy must stay silent`);
+    }
+  });
+});
+
+test('Codex apply_patch PreToolUse only nudges single-target Add File temp markdown patches', () => {
+  withLavatoryWorkspace((dir) => {
+    const lfPatch = '*** Begin Patch\n*** Add File: PLAN.md\n+draft line\n*** End Patch';
+    const lfRes = runHook(
+      { hook_event_name: 'PreToolUse', tool_name: 'apply_patch', cwd: dir, tool_input: { command: lfPatch } },
+      { cwd: dir },
+    );
+    assert.equal(lfRes.status, 0);
+    const lfParsed = JSON.parse(lfRes.stdout.trim());
+    assert.equal(lfParsed.hookSpecificOutput?.hookEventName, 'PreToolUse');
+    assert.ok(lfParsed.hookSpecificOutput?.additionalContext?.includes('node .lavatory/tools/lav.mjs jot "<note>"'));
+    assert.equal(lfParsed.systemMessage, lfParsed.hookSpecificOutput.additionalContext);
+    assert.equal('decision' in lfParsed, false);
+    assert.equal('overwrite' in lfParsed, false);
+
+    const crlfPatch = '*** Begin Patch\r\n*** Add File: NOTES.md\r\n+line 1\r\n+line 2\r\n*** End Patch\r\n';
+    const crlfRes = runHook(
+      { hook_event_name: 'PreToolUse', tool_name: 'apply_patch', cwd: dir, tool_input: { command: crlfPatch } },
+      { cwd: dir },
+    );
+    assert.equal(crlfRes.status, 0);
+    const crlfParsed = JSON.parse(crlfRes.stdout.trim());
+    assert.equal(crlfParsed.hookSpecificOutput?.hookEventName, 'PreToolUse');
+    assert.ok(crlfParsed.hookSpecificOutput?.additionalContext?.includes('node .lavatory/tools/lav.mjs jot "<note>"'));
+
+    const offByDefault = runHook(
+      { hook_event_name: 'PreToolUse', tool_name: 'apply_patch', cwd: dir, tool_input: { command: lfPatch } },
+      { cwd: dir, enabled: false },
+    );
+    assert.equal(offByDefault.status, 0);
+    assert.equal(offByDefault.stdout, '');
+
+    const ignoredCases = [
+      ['multi-file Add File', '*** Begin Patch\n*** Add File: PLAN.md\n+a\n*** Add File: NOTES.md\n+b\n*** End Patch'],
+      ['formal README.md', '*** Begin Patch\n*** Add File: README.md\n+# Readme\n*** End Patch'],
+      ['formal docs/PLAN.md', '*** Begin Patch\n*** Add File: docs/PLAN.md\n+plan\n*** End Patch'],
+      ['update file', '*** Begin Patch\n*** Update File: PLAN.md\n@@\n-old\n+new\n*** End Patch'],
+      ['delete file', '*** Begin Patch\n*** Delete File: PLAN.md\n*** End Patch'],
+      ['move file', '*** Begin Patch\n*** Add File: PLAN.md\n+a\n*** Move to: NOTES.md\n*** End Patch'],
+      ['forged header in update body', '*** Begin Patch\n*** Update File: src/app.mjs\n@@\n+*** Begin Patch\n+*** Add File: PLAN.md\n+*** End Patch\n*** End Patch'],
+      ['forged header in non-md Add File body', '*** Begin Patch\n*** Add File: src/app.mjs\n+*** Begin Patch\n+*** Add File: PLAN.md\n+*** End Patch\n*** End Patch'],
+      ['shell-wrapped apply_patch', "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: PLAN.md\n+a\n*** End Patch\nEOF"],
+    ];
+
+    for (const [label, command] of ignoredCases) {
+      const res = runHook(
+        { hook_event_name: 'PreToolUse', tool_name: 'apply_patch', cwd: dir, tool_input: { command } },
+        { cwd: dir },
+      );
+      assert.equal(res.status, 0, `${label}: must exit 0`);
+      assert.equal(res.stdout, '', `${label}: must stay silent`);
+    }
+  });
+});
+
+test('plugin/hooks.json configures AGY PostToolUse with original matcher and command', () => {
+  const cfg = JSON.parse(fs.readFileSync(path.resolve('plugin/hooks.json'), 'utf8'));
+  const entry = cfg['mcp-agent-lavatory-md-nudge'];
+  assert.equal('PreToolUse' in entry, false);
+  assert.equal(entry.PostToolUse?.length, 1);
+  assert.equal(entry.PostToolUse[0].matcher, 'write_to_file|write_file|create_file|save_file');
+  assert.equal(entry.PostToolUse[0].hooks?.[0]?.command, 'node ./hooks/md-nudge.mjs');
+});
+
+test('AGY PostToolUse emits overwriteResult on successful temp write and stays silent on duplicates', () => {
+  withLavatoryWorkspace((ws) => {
+    const sub = path.join(ws, 'packages', 'app');
+    fs.mkdirSync(sub, { recursive: true });
+    const rawResult = '  Wrote file\n';
+    let lastMsg = '';
+
+    for (const toolName of ['write_to_file', 'write_file', 'create_file', 'save_file']) {
+      const res = runHook(
+        {
+          hookEventName: 'PostToolUse',
+          toolCall: { id: `call-${toolName}`, name: toolName, args: { path: path.join(ws, 'PLAN.md') } },
+          result: rawResult,
+          cwd: ws,
+        },
+        { cwd: ws },
+      );
+      assert.equal(res.status, 0, `${toolName}: exit 0`);
+      const parsed = JSON.parse(res.stdout.trim());
+      assert.deepEqual(Object.keys(parsed), ['overwriteResult'], `${toolName}: only overwriteResult`);
+      assert.ok(parsed.overwriteResult.startsWith(`${rawResult}\n`), `${toolName}: preserves original result verbatim`);
+      const msg = parsed.overwriteResult.slice(rawResult.length + 1);
+      assert.ok(msg.includes('node .lavatory/tools/lav.mjs jot "<note>"'));
+      lastMsg = msg;
+    }
+
+    const subRes = runHook(
+      {
+        hookEventName: 'PostToolUse',
+        toolCall: { id: 'call-sub-post', name: 'write_file', args: { filePath: path.join(ws, 'NOTES.md') } },
+        result: 'ok',
+        cwd: sub,
+      },
+      { cwd: sub },
+    );
+    assert.equal(subRes.status, 0);
+    const subParsed = JSON.parse(subRes.stdout.trim());
+    assert.ok(subParsed.overwriteResult.includes('lavatory jot --workspace <project-root> "<note>"'));
+
+    const dupRes = runHook(
+      {
+        hookEventName: 'PostToolUse',
+        toolCall: { id: 'call-dup', name: 'write_file', args: { path: path.join(ws, 'PLAN.md') } },
+        result: `${rawResult}\n${lastMsg}`,
+        cwd: ws,
+      },
+      { cwd: ws },
+    );
+    assert.equal(dupRes.status, 0);
+    assert.equal(dupRes.stdout, '', 'Duplicate nudge must stay silent');
+  });
+});
+
+test('AGY PostToolUse stays silent on failure, non-string, disabled, formal, cross-project, and forged events', () => {
+  withLavatoryWorkspace((wsA) => {
+    withLavatoryWorkspace((wsB) => {
+      const base = (overrides = {}) => ({
+        hookEventName: 'PostToolUse',
+        toolCall: { id: 'call-post', name: 'write_file', args: { path: path.join(wsA, 'PLAN.md') } },
+        result: 'ok',
+        cwd: wsA,
+        ...overrides,
+      });
+
+      const offRes = runHook(base(), { cwd: wsA, enabled: false });
+      assert.equal(offRes.status, 0);
+      assert.equal(offRes.stdout, '', 'Default off must stay silent');
+
+      const disabledRes = runHook(base(), { cwd: wsA, env: { LAVATORY_MD_NUDGE: '0' } });
+      assert.equal(disabledRes.status, 0);
+      assert.equal(disabledRes.stdout, '', 'Explicit off must stay silent');
+
+      const silentCases = [
+        ['error string', base({ error: 'EACCES' })],
+        ['error true', base({ error: true })],
+        ['error object', base({ error: { message: 'failed' } })],
+        ['empty result', base({ result: '' })],
+        ['whitespace result', base({ result: '   \n' })],
+        ['missing result', { hookEventName: 'PostToolUse', toolCall: base().toolCall, cwd: wsA }],
+        ['null result', base({ result: null })],
+        ['number result', base({ result: 123 })],
+        ['boolean result', base({ result: true })],
+        ['object result', base({ result: { ok: true } })],
+        ['array result', base({ result: ['ok'] })],
+        ['formal README.md', base({ toolCall: { id: 'c', name: 'write_file', args: { path: path.join(wsA, 'README.md') } } })],
+        ['formal docs/scratch.md', base({ toolCall: { id: 'c', name: 'write_file', args: { path: path.join(wsA, 'docs', 'scratch.md') } } })],
+        ['cross-project wsB', base({ toolCall: { id: 'c', name: 'write_file', args: { path: path.join(wsB, 'PLAN.md') } } })],
+        ['forged Write tool', base({ toolCall: { id: 'c', name: 'Write', args: { path: path.join(wsA, 'PLAN.md') } } })],
+        ['forged edit_file', base({ toolCall: { id: 'c', name: 'edit_file', args: { path: path.join(wsA, 'PLAN.md') } } })],
+        ['forged prefix write_file_v2', base({ toolCall: { id: 'c', name: 'write_file_v2', args: { path: path.join(wsA, 'PLAN.md') } } })],
+        ['forged uppercase WRITE_FILE', base({ toolCall: { id: 'c', name: 'WRITE_FILE', args: { path: path.join(wsA, 'PLAN.md') } } })],
+        ['forged empty tc.name with tool_name', base({ tool_name: 'write_file', toolCall: { id: 'c', name: '', args: { path: path.join(wsA, 'PLAN.md') } } })],
+        ['forged lavatory tool', base({ toolCall: { id: 'c', name: 'mcp__lavatory__write_file', args: { path: path.join(wsA, 'PLAN.md') } } })],
+        ['forged PostToolUse without toolCall', { hookEventName: 'PostToolUse', tool_name: 'write_file', tool_input: { Path: path.join(wsA, 'PLAN.md') }, result: 'ok', cwd: wsA }],
+        ['forged array toolCall', base({ toolCall: [] })],
+        ['forged SessionStart with result', base({ hookEventName: 'SessionStart' })],
+      ];
+
+      for (const [label, payload] of silentCases) {
+        const res = runHook(payload, { cwd: wsA });
+        assert.equal(res.status, 0, `${label}: must exit 0`);
+        assert.equal(res.stdout, '', `${label}: must stay silent`);
       }
     });
   });

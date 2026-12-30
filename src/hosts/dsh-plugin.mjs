@@ -1,8 +1,9 @@
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { createMatcher } from '../core/passive.mjs';
-import { createPolicy } from '../core/passive-policy.mjs';
+import { createConsumptionScope, createPathIndex } from '../core/passive.mjs';
 import { normalize } from './passive-protocol.mjs';
+import { createHitNotice } from '../features/hit-notice.mjs';
+import { hostFeatures } from '../../plugin/feature-settings.mjs';
 
 export const name = 'mcp-agent-lavatory';
 export const inject = [];
@@ -29,10 +30,10 @@ const TIMING_FIELDS = [
   'budgetFirstBlockedPositionSum',
 ];
 
-function readPolicyTiming(policy) {
+function readScopeTiming(scope) {
   let source = null;
   try {
-    source = policy && typeof policy.timing === 'function' ? policy.timing() : null;
+    source = scope && typeof scope.timing === 'function' ? scope.timing() : null;
   } catch {
     source = null;
   }
@@ -42,6 +43,22 @@ function readPolicyTiming(policy) {
     out[key] = typeof value === 'number' && Number.isFinite(value) ? value : 0;
   }
   return out;
+}
+
+function readScopeStats(scope) {
+  let source = null;
+  try {
+    source = scope && typeof scope.stats === 'function' ? scope.stats() : null;
+  } catch {
+    source = null;
+  }
+  const obj = source && typeof source === 'object' ? source : null;
+  return {
+    dedupSize: obj && Number.isFinite(obj.dedupSize) ? obj.dedupSize : 0,
+    dedupSessions: obj && Number.isFinite(obj.dedupSessions) ? obj.dedupSessions : 0,
+    duplicates: obj && Number.isFinite(obj.duplicates) ? obj.duplicates : 0,
+    capped: obj && Number.isFinite(obj.capped) ? obj.capped : 0,
+  };
 }
 
 function isNonEmptyString(value) {
@@ -91,6 +108,7 @@ function readSession(exec, ctx, workspace) {
 }
 
 export const apply = (ctx, config = {}) => {
+  const options = config && typeof config === 'object' ? config : {};
   const state = {
     events: 0,
     skipped: 0,
@@ -114,11 +132,12 @@ export const apply = (ctx, config = {}) => {
     prefetchConsumed: 0,
     prefetchSteps: 0,
   };
-  const policy = createPolicy();
+  let scope = null;
   let retainedTiming = null;
   let cache = null;
   let worker = null;
   let off = null;
+  let listenerRegistered = false;
   let timer = null;
   let inFlight = false;
   let requestSeq = 0;
@@ -126,7 +145,7 @@ export const apply = (ctx, config = {}) => {
   let publishedEpoch = 0;
   let disposed = false;
   let waiters = [];
-  const activeSessions = new Map();
+  let activeSessions = null;
   let prefetchTimer = null;
   let prefetchEnabled = false;
   let prefetchRegistered = false;
@@ -157,7 +176,7 @@ export const apply = (ctx, config = {}) => {
 
   function countSnapshotMiss() {
     try {
-      if (typeof policy.noteSnapshotMiss === 'function') policy.noteSnapshotMiss();
+      scope.noteSnapshotMiss();
     } catch {
       // Silent by contract.
     }
@@ -181,18 +200,23 @@ export const apply = (ctx, config = {}) => {
     disposed = true;
     state.registered = false;
     cache = null;
-    retainedTiming = readPolicyTiming(policy);
-    try {
-      policy.clear();
-    } catch {
-      state.errors += 1;
+    if (scope) {
+      const finalStats = readScopeStats(scope);
+      state.duplicates = finalStats.duplicates;
+      state.capped = finalStats.capped;
+      retainedTiming = readScopeTiming(scope);
+      try {
+        scope.close();
+      } catch {
+        state.errors += 1;
+      }
     }
     inFlight = false;
     activeRequestId = 0;
     inFlightPrefetch = false;
     inFlightBaseExpiry = 0;
     prefetchEnabled = false;
-    activeSessions.clear();
+    if (activeSessions) activeSessions.clear();
     prefetchBackoffUntil = 0;
     prefetchFailures = 0;
     clearTimer();
@@ -203,7 +227,9 @@ export const apply = (ctx, config = {}) => {
     settleWaiters();
     try {
       if (typeof off === 'function') off();
-      else if (typeof ctx?.off === 'function') ctx.off('tools/post-execute', listener);
+      else if (listenerRegistered && typeof ctx?.off === 'function') {
+        ctx.off('tools/post-execute', listener);
+      }
     } catch {
       state.errors += 1;
     }
@@ -217,19 +243,15 @@ export const apply = (ctx, config = {}) => {
     }
   };
   dispose.stats = () => {
-    let policyStats = null;
-    try {
-      policyStats = policy.stats();
-    } catch {
-      policyStats = null;
-    }
-    const timing = disposed && retainedTiming ? retainedTiming : readPolicyTiming(policy);
+    const scopeStats = scope && !disposed ? readScopeStats(scope) : null;
+    const timing = disposed && retainedTiming ? retainedTiming : readScopeTiming(scope);
     return {
       ...state,
       ...timing,
-      dedupSize: policyStats && Number.isFinite(policyStats.dedupSize) ? policyStats.dedupSize : 0,
-      dedupSessions:
-        policyStats && Number.isFinite(policyStats.dedupSessions) ? policyStats.dedupSessions : 0,
+      duplicates: scopeStats ? scopeStats.duplicates : state.duplicates,
+      capped: scopeStats ? scopeStats.capped : state.capped,
+      dedupSize: scopeStats ? scopeStats.dedupSize : 0,
+      dedupSessions: scopeStats ? scopeStats.dedupSessions : 0,
       activeWorkers: state.workersStarted - state.workersStopped,
       lastHit: state.lastHit ? { ...state.lastHit } : null,
     };
@@ -242,14 +264,30 @@ export const apply = (ctx, config = {}) => {
     });
   };
 
-  if (config.shadow !== true || !isAbs(config.workspace)) return dispose;
-  if (!ctx || typeof ctx.on !== 'function') return dispose;
+  if (!isAbs(options.workspace) || !ctx || typeof ctx.on !== 'function') return dispose;
+  const overrides = {};
+  if (Object.hasOwn(options, 'shadow')) overrides['dsh-shadow'] = options.shadow === true;
+  if (Object.hasOwn(options, 'prefetch')) overrides['dsh-prefetch'] = options.prefetch === true;
+  if (Object.hasOwn(options, 'hitNotice')) overrides['dsh-hit-notice'] = options.hitNotice === true;
+  if (overrides['dsh-shadow'] === false) return dispose;
+  const features = hostFeatures(options.workspace, overrides);
+  if (features['dsh-shadow']?.enabled !== true) return dispose;
 
-  const workspace = config.workspace;
-  const ttlMs = Number.isFinite(config.ttlMs) && config.ttlMs > 0 ? config.ttlMs : DEFAULT_TTL_MS;
+  scope = createConsumptionScope();
+  activeSessions = new Map();
+  const workspace = options.workspace;
+  const ttlMs = Number.isFinite(options.ttlMs) && options.ttlMs > 0 ? options.ttlMs : DEFAULT_TTL_MS;
+  const emitHitNotice = createHitNotice({
+    enabled: features['dsh-hit-notice']?.enabled === true,
+    emit(message) {
+      const stderr = process.stderr;
+      if (!stderr || stderr.isTTY !== true || typeof stderr.write !== 'function') return false;
+      stderr.write(message);
+    },
+  });
 
   function setEmptySnapshot(prefetchRetry = false) {
-    cache = { at: Date.now(), matcher: null, available: false };
+    cache = { at: Date.now(), index: null, available: false };
     if (prefetchRetry) cache.prefetchRetry = true;
     state.cards = 0;
   }
@@ -279,7 +317,7 @@ export const apply = (ctx, config = {}) => {
     if (
       cache &&
       cache.available === true &&
-      cache.matcher &&
+      cache.index &&
       typeof cache.at === 'number' &&
       Number.isFinite(cache.at) &&
       now >= cache.at &&
@@ -292,7 +330,7 @@ export const apply = (ctx, config = {}) => {
       Boolean(
         cache &&
           cache.available === true &&
-          cache.matcher &&
+          cache.index &&
           typeof cache.at === 'number' &&
           Number.isFinite(cache.at),
       );
@@ -514,15 +552,15 @@ export const apply = (ctx, config = {}) => {
     inFlightBaseExpiry = 0;
     if (message && message.ok === true && Array.isArray(message.cards)) {
       const cards = message.cards;
-      let matcher = null;
+      let index = null;
       try {
-        matcher = createMatcher({ root: workspace, cards });
+        index = createPathIndex({ root: workspace, cards });
       } catch {
         state.errors += 1;
       }
-      if (matcher) {
+      if (index) {
         publishedEpoch += 1;
-        cache = { at: Date.now(), matcher, available: true, epoch: publishedEpoch };
+        cache = { at: Date.now(), index, available: true, epoch: publishedEpoch };
         prefetchFailures = 0;
         prefetchBackoffUntil = 0;
         if (wasPrefetch) {
@@ -688,8 +726,8 @@ export const apply = (ctx, config = {}) => {
     }
     if (
       cache.available !== true ||
-      !cache.matcher ||
-      typeof cache.matcher.match !== 'function'
+      !cache.index ||
+      typeof cache.index.match !== 'function'
     ) {
       state.skipped += 1;
       countSnapshotMiss();
@@ -697,15 +735,9 @@ export const apply = (ctx, config = {}) => {
     }
     const snapshot = cache;
     state.consumeCalls += 1;
-    let decision;
+    let hit;
     try {
-      const candidates = snapshot.matcher.match(event);
-      decision = policy.decide(event, candidates, { epoch: snapshot.epoch });
-      const policyStats = policy.stats();
-      if (policyStats && typeof policyStats === 'object') {
-        if (Number.isFinite(policyStats.duplicates)) state.duplicates = policyStats.duplicates;
-        if (Number.isFinite(policyStats.capped)) state.capped = policyStats.capped;
-      }
+      hit = scope.offer(snapshot.index, event, { epoch: snapshot.epoch });
     } catch {
       state.errors += 1;
       return;
@@ -720,10 +752,10 @@ export const apply = (ctx, config = {}) => {
         state.prefetchUsed += 1;
       }
     }
-    const hit = decision && decision.hit ? decision.hit : null;
-    if (!hit || !isNonEmptyString(hit.key) || !Number.isInteger(hit.version)) return;
+    if (!hit) return;
     state.hits += 1;
     state.lastHit = { key: hit.key, version: hit.version };
+    emitHitNotice();
   }
 
   async function listener(exec, result, next) {
@@ -737,9 +769,16 @@ export const apply = (ctx, config = {}) => {
     return next();
   }
 
-  off = ctx.on('tools/post-execute', listener);
+  try {
+    off = ctx.on('tools/post-execute', listener);
+  } catch {
+    state.errors += 1;
+    dispose();
+    return dispose;
+  }
+  listenerRegistered = true;
   state.registered = true;
-  if (config.prefetch === true) {
+  if (features['dsh-prefetch']?.enabled === true) {
     try {
       const offSession = ctx.on('session/event', onSessionEvent);
       if (typeof offSession === 'function') offPrefetch = offSession;

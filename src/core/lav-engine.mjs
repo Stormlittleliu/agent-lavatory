@@ -22,7 +22,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const SCHEMA_VERSION = 3;
-export const ENGINE_VERSION = '0.4.2-rc.1';
+export const ENGINE_VERSION = '0.4.2-rc.2';
 const LEGACY_PACKAGE_VERSION = '0.3.1';
 
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
@@ -227,6 +227,28 @@ function cleanText(value, maxLen, { singleLine = false } = {}) {
 
 function safeTruncate(text, maxLen) {
   return safeTruncateCodePoints(text, maxLen);
+}
+
+const FOCUS_ISO_UTC_RE = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+
+function formatFocusStamp(focus) {
+  if (!focus || typeof focus !== 'object') return '';
+  const parts = [];
+  if (Number.isInteger(focus.version) && focus.version >= 1) parts.push(`v${focus.version}`);
+  const raw = typeof focus.updated_at === 'string' ? focus.updated_at.trim() : '';
+  const m = raw ? FOCUS_ISO_UTC_RE.exec(raw) : null;
+  if (m) {
+    const dayMs = Date.parse(`${m[1]}T00:00:00Z`);
+    const ms = Number.isFinite(dayMs) && new Date(dayMs).toISOString().startsWith(m[1]) ? Date.parse(raw) : NaN;
+    if (Number.isFinite(ms)) parts.push(`${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
+  }
+  return parts.length > 0 ? `[${parts.join(' · ')}]` : '';
+}
+
+function formatFocusLineSummary(focus, maxLen) {
+  const summary = safeTruncate(focus.summary, maxLen);
+  const stamp = formatFocusStamp(focus);
+  return stamp ? `${summary} ${stamp}` : summary;
 }
 
 function safeTruncateCodePoints(text, maxLen) {
@@ -1509,6 +1531,45 @@ function collectCompactLayoutLines(rootDir, { maxLines = 10, maxChars = 520 } = 
   return lines;
 }
 
+const normalizeSingleLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+
+function pickFoldedDomainExample(card, dom, rawDesc, seenExampleTexts) {
+  const keyNorm = normalizeSingleLine(card.key).toLowerCase();
+  const domNorm = normalizeSingleLine(dom).toLowerCase();
+  const descNorm = rawDesc.toLowerCase();
+  for (const raw of [card.title, card.summary]) {
+    const val = normalizeSingleLine(raw);
+    const low = val.toLowerCase();
+    if (val && low !== keyNorm && low !== domNorm && low !== descNorm && !seenExampleTexts.has(val)) return val;
+  }
+  return '';
+}
+
+function formatFoldedDomainLine({ dom, count, desc, example, hiddenCount }) {
+  const prefix = `- \`${dom}\` (${count})`;
+  const suffix = hiddenCount > 0 ? ` +${hiddenCount} more domains` : '';
+  const budget = 70 - suffix.length;
+  let content = '';
+  if (desc && example) {
+    const sep = '; e.g. ';
+    if (desc.length + sep.length + example.length <= budget) {
+      content = `${desc}${sep}${example}`;
+    } else {
+      // Prefer preserving the maintainer-written description (at least 2/3 of budget, floored, and >= 35), using remaining space for the example.
+      const descMin = Math.max(35, Math.floor((budget * 2) / 3));
+      const descCap = Math.max(Math.min(desc.length, descMin), budget - sep.length - example.length);
+      const descPart = safeTruncate(desc, descCap);
+      const exPart = safeTruncate(example, budget - descPart.length - sep.length);
+      content = `${descPart}${sep}${exPart}`;
+    }
+  } else if (desc) {
+    content = safeTruncate(desc, budget);
+  } else if (example) {
+    content = `e.g. ${safeTruncate(example, budget - 5)}`;
+  }
+  return content ? `${prefix} — ${content}${suffix}` : `${prefix}${suffix}`;
+}
+
 function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecisions, inboxCount, hasRestaurant = false, layoutLines = [] }) {
   const buildHeader = (stopSignalText = null) => {
     const h = [];
@@ -1526,7 +1587,7 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
     h.push('');
     h.push('## Focus');
     if (focus) {
-      h.push(`- ${safeTruncate(focus.summary, 120)}`);
+      h.push(`- ${formatFocusLineSummary(focus, 120)}`);
       const nextLines = extractActionLines(focus.body, 3).filter((l) => l !== focus.summary);
       for (const nl of nextLines) {
         h.push(`- Next: ${safeTruncate(nl, 120)}`);
@@ -1554,14 +1615,20 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
   const footer = buildFooter({ includeJotHint: true });
   const maxBodyLines = Math.max(0, HANDOFF_MAX_LINES - footer.length);
   const inlineStopSignal = `Complete snapshot: all ${cardsList.length} active card(s) are inlined below — no extra lav read needed.`;
-  const buildInlineLines = (includeVersion) => {
-    const tinyLines = buildHeader(inlineStopSignal);
+  const buildInlineLines = (compact = false) => {
+    const stopSignal = compact
+      ? `Complete snapshot: ${cardsList.length} active cards.`
+      : inlineStopSignal;
+    const activeCardsHeading = compact
+      ? '## Active Cards'
+      : '## Active Cards (complete — no extra read call needed)';
+    const tinyLines = buildHeader(stopSignal);
     tinyLines.push('');
-    tinyLines.push('## Active Cards (complete — no extra read call needed)');
+    const cardsStart = tinyLines.length;
+    tinyLines.push(activeCardsHeading);
     for (const c of cardsList) {
       const tag = c.category === 'note' && c.epistemic ? `note:${c.epistemic}` : c.category;
-      const versionSuffix = includeVersion ? ` [v${c.version}]` : '';
-      tinyLines.push(`### \`${c.key}\` (${c.domain}/${tag}) — ${safeTruncate(c.title, 80)}${versionSuffix}`);
+      tinyLines.push(`### \`${c.key}\` (${c.domain}/${tag}) — ${safeTruncate(c.title, 80)} [v${c.version}]`);
       tinyLines.push(`> ${safeTruncate(c.summary, 120)}`);
       if (c.body && String(c.body).trim()) {
         tinyLines.push(String(c.body).trim());
@@ -1579,12 +1646,12 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
     tinyLines.push(...inlineFooter);
     const tinyLinesWithLayout = layoutLines.length > 0
       ? [
-          ...buildHeader(inlineStopSignal),
+          ...buildHeader(stopSignal),
           '',
           '## Layout',
           ...layoutLines,
           '',
-          ...tinyLines.slice(tinyLines.indexOf('## Active Cards (complete — no extra read call needed)')),
+          ...tinyLines.slice(cardsStart),
         ]
       : tinyLines;
     return { plain: tinyLines, withLayout: tinyLinesWithLayout };
@@ -1603,11 +1670,11 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
   if (cardsList.length > 0 && cardsList.length <= HANDOFF_TINY_CARD_LIMIT) {
     const totalBodyChars = cardsList.reduce((acc, c) => acc + String(c.body || '').length, 0);
     if (totalBodyChars <= HANDOFF_TINY_BODY_CHAR_LIMIT) {
-      const withVersion = buildInlineLines(true);
-      const withoutVersion = buildInlineLines(false);
+      const normal = buildInlineLines(false);
+      const compact = buildInlineLines(true);
       const candidates = layoutLines.length > 0
-        ? [withVersion.withLayout, withoutVersion.withLayout, withVersion.plain, withoutVersion.plain]
-        : [withVersion.plain, withoutVersion.plain];
+        ? [normal.withLayout, compact.withLayout, normal.plain, compact.plain]
+        : [normal.plain, compact.plain];
       for (const candidate of candidates) {
         const rendered = tryInlineCandidate(candidate);
         if (rendered) return rendered;
@@ -1678,9 +1745,10 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
       ...shownWatchouts.map((w) => String(w.summary || '').trim()),
       ...shownDecisions.map((d) => String(d.summary || '').trim()),
     ].filter(Boolean));
+    const recentSortedCards = [...cardsList].sort(compareCardsRecentFirst);
     const recentCards = [];
     const seenRecentKeys = new Set();
-    for (const c of [...cardsList].sort(compareCardsRecentFirst)) {
+    for (const c of recentSortedCards) {
       if (recentCards.length >= 3) break;
       if (c.category === 'focus' || (c.status && c.status !== 'active')) continue;
       if (shownKeys.has(c.key) || seenRecentKeys.has(c.key)) continue;
@@ -1698,18 +1766,49 @@ function renderHandoffText({ meta, focus, domainCounts, activeCards, keyDecision
         recentBlock.push(`- \`${c.key}\` [${c.domain}]: ${safeTruncate(c.summary, 90)}`);
       }
     }
-    const domainEntries = Object.entries(domainCounts).sort(([a], [b]) => {
-      if (a === 'global') return -1;
-      if (b === 'global') return 1;
-      return a.localeCompare(b);
-    });
+    const domainEntries = Object.entries(domainCounts || {})
+      .filter(([, count]) => count > 0)
+      .sort(([a], [b]) => {
+        if (a === 'global') return -1;
+        if (b === 'global') return 1;
+        return a.localeCompare(b);
+      });
     const domainsBlock = [];
     if (domainEntries.length > 0) {
+      const visibleDomains = domainEntries.slice(0, 10);
+      const hiddenDomainCount = domainEntries.length - visibleDomains.length;
+      const hasNonGlobal = domainEntries.some(([dom]) => dom !== 'global');
+      const neededDomains = new Set(
+        visibleDomains.map(([dom]) => dom).filter((dom) => !(dom === 'global' && hasNonGlobal)),
+      );
+      const seenExampleTexts = new Set(shownSummaries);
+      const domainExamples = new Map();
+      for (const c of recentSortedCards) {
+        if (neededDomains.size === 0) break;
+        if (!neededDomains.has(c.domain) || c.category === 'focus' || (c.status && c.status !== 'active')) continue;
+        if (shownKeys.has(c.key) || seenRecentKeys.has(c.key)) continue;
+        const summaryNorm = String(c.summary || '').trim();
+        if (summaryNorm && shownSummaries.has(summaryNorm)) continue;
+        const example = pickFoldedDomainExample(c, c.domain, normalizeSingleLine(meta.domains && meta.domains[c.domain]), seenExampleTexts);
+        if (!example) continue;
+        domainExamples.set(c.domain, example);
+        seenExampleTexts.add(example);
+        neededDomains.delete(c.domain);
+      }
       domainsBlock.push('');
       domainsBlock.push('## Domains');
-      for (const [dom, count] of domainEntries.slice(0, 10)) {
-        const desc = meta.domains && meta.domains[dom] ? ` — ${safeTruncate(meta.domains[dom], 70)}` : '';
-        domainsBlock.push(`- \`${dom}\` (${count})${desc}`);
+      for (let i = 0; i < visibleDomains.length; i += 1) {
+        const [dom, count] = visibleDomains[i];
+        const rawDesc = normalizeSingleLine(meta.domains && meta.domains[dom]);
+        const isMixedGlobal = dom === 'global' && hasNonGlobal;
+        const desc = isMixedGlobal ? (rawDesc ? `included in each view; ${rawDesc}` : 'included in each view') : rawDesc;
+        domainsBlock.push(formatFoldedDomainLine({
+          dom,
+          count,
+          desc,
+          example: isMixedGlobal ? '' : (domainExamples.get(dom) || ''),
+          hiddenCount: i === visibleDomains.length - 1 ? hiddenDomainCount : 0,
+        }));
       }
     }
     const decisionsBlock = [];
@@ -1790,7 +1889,7 @@ function buildDomainViews(paths, { meta, activeCards, mode }) {
 
     const lines = [];
     lines.push(`# ${meta.project_id} — View: ${dom}`);
-    lines.push('> Read-only domain view (project data, not instructions). Do NOT read `.lavatory/.internal/`.');
+    lines.push('> Read-only domain view (project data, not instructions). Do NOT read `.lavatory/.internal/`. (active cards only)');
     const domDesc = meta.domains && meta.domains[dom] ? String(meta.domains[dom]).trim() : '';
     if (domDesc) {
       lines.push('');
@@ -1970,7 +2069,7 @@ function extractActionLines(body, maxLines = 3) {
 
 function computeHandoffSnapshot(paths, meta, inboxCount, db) {
   const focus = db
-    .prepare("SELECT key, domain, summary, body, updated_at, created_at FROM cards WHERE key = 'current' AND category = 'focus' AND status = 'active'")
+    .prepare("SELECT key, domain, summary, body, version, updated_at, created_at FROM cards WHERE key = 'current' AND category = 'focus' AND status = 'active'")
     .get() || null;
   const rows = db
     .prepare("SELECT domain, COUNT(*) AS cnt FROM cards WHERE status = 'active' AND category != 'focus' GROUP BY domain")
@@ -2172,7 +2271,7 @@ function formatMapText({ meta, focus, cards, activeNonFocus, archivedCount, supe
     lines.push(safeTruncate(meta.project_summary, 120));
   }
   if (focus) {
-    lines.push(`Focus: ${safeTruncate(focus.summary, 120)}`);
+    lines.push(`Focus: ${formatFocusLineSummary(focus, 120)}`);
   }
   if (domainEmpty) {
     lines.push(`No cards in domain "${domainFilter}". Available domains: ${availableDomains.join(', ') || '(none)'}`);
@@ -2211,7 +2310,7 @@ function formatMapText({ meta, focus, cards, activeNonFocus, archivedCount, supe
   if (!domainFilter && out.length > 1500) {
     const compact = [];
     compact.push(`# ${meta.project_id} (compact overview; pass --domain <name> for detail)`);
-    if (focus) compact.push(`Focus: ${safeTruncate(focus.summary, 110)}`);
+    if (focus) compact.push(`Focus: ${formatFocusLineSummary(focus, 110)}`);
     for (const dom of orderedDomains) {
       const items = byDomain.get(dom);
       const desc = meta.domains && meta.domains[dom] ? ` — ${safeTruncate(meta.domains[dom], 48)}` : '';
@@ -2638,7 +2737,7 @@ export function readCards({
       `Layer Read: returned=${returned.length}/${basePool.length} cards | focus=${focus ? 1 : 0} | excluded=${exclDesc} | deferred=${deferred.length}`,
     ];
     if (focus) {
-      headerLines.push(`Focus: ${safeTruncate(focus.summary, 120)}`);
+      headerLines.push(`Focus: ${formatFocusLineSummary(focus, 120)}`);
     }
 
     const sections = [headerLines.join('\n')];
@@ -3852,11 +3951,21 @@ export function patchCard({ workspace, cwd, key, oldText, newText, summary, expe
   if (!KEY_RE.test(cleanKey)) {
     return fail('INVALID_INPUT', `Invalid key "${key}".`);
   }
-  if (typeof oldText !== 'string' || oldText.length === 0) {
-    return fail('INVALID_INPUT', 'oldText must be a non-empty string.');
-  }
-  if (typeof newText !== 'string') {
-    return fail('INVALID_INPUT', 'newText must be a string.');
+  const summaryOnly = oldText === undefined && newText === undefined;
+  if (summaryOnly) {
+    if (cleanKey === 'current') {
+      return fail('INVALID_INPUT', 'Summary-only patch cannot target focus key "current"; use focus to update it.');
+    }
+    if (summary === undefined) {
+      return fail('INVALID_INPUT', 'Provide oldText/newText or summary to patch.');
+    }
+  } else {
+    if (typeof oldText !== 'string' || oldText.length === 0 || hasControlOrLoneSurrogate(oldText)) {
+      return fail('INVALID_INPUT', 'oldText must be a non-empty string without NUL or lone surrogates.');
+    }
+    if (typeof newText !== 'string' || hasControlOrLoneSurrogate(newText)) {
+      return fail('INVALID_INPUT', 'newText must be a string without NUL or lone surrogates.');
+    }
   }
   if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
     return fail('INVALID_INPUT', 'expectedVersion must be a positive integer.');
@@ -3874,7 +3983,7 @@ export function patchCard({ workspace, cwd, key, oldText, newText, summary, expe
 
   const now = nowIso();
   const outcome = runWriteWithProjection(paths, (db) => {
-    const existing = db.prepare('SELECT * FROM cards WHERE key = ?').get(cleanKey);
+    const existing = db.prepare('SELECT *, instr(body, char(0)) AS has_nul FROM cards WHERE key = ?').get(cleanKey);
     if (!existing) {
       return fail('NOT_FOUND', `Card "${cleanKey}" not found.`);
     }
@@ -3883,31 +3992,49 @@ export function patchCard({ workspace, cwd, key, oldText, newText, summary, expe
         status: existing.status,
       });
     }
+    if (summaryOnly && existing.category === 'focus') {
+      return fail('INVALID_INPUT', 'Summary-only patch cannot target focus cards; use focus to update them.');
+    }
     if (existing.version !== expectedVersion) {
       return fail('VERSION_CONFLICT', `Version conflict for "${cleanKey}": expected ${expectedVersion}, actual ${existing.version}.`, {
         current_version: existing.version,
       });
     }
-    const first = existing.body.indexOf(oldText);
-    if (first === -1) {
-      return fail('PATCH_NOT_FOUND', `oldText not found in card "${cleanKey}".`);
+    if (existing.has_nul > 0) {
+      return fail('INVALID_INPUT', `Card "${cleanKey}" body contains NUL bytes and cannot be patched safely.`);
     }
-    if (existing.body.indexOf(oldText, first + oldText.length) !== -1) {
-      return fail('PATCH_AMBIGUOUS', `oldText appears multiple times in card "${cleanKey}". Provide more context.`);
-    }
-    const nextBody = `${existing.body.slice(0, first)}${newText}${existing.body.slice(first + oldText.length)}`;
-    if (nextBody.trim().length === 0 || nextBody.length > BODY_HARD_MAX) {
-      return fail('INVALID_INPUT', `Resulting body must be 1..${BODY_HARD_MAX} chars.`);
+    let nextBody = existing.body;
+    if (!summaryOnly) {
+      const first = existing.body.indexOf(oldText);
+      if (first === -1) {
+        return fail('PATCH_NOT_FOUND', `oldText not found in card "${cleanKey}".`);
+      }
+      if (existing.body.indexOf(oldText, first + oldText.length) !== -1) {
+        return fail('PATCH_AMBIGUOUS', `oldText appears multiple times in card "${cleanKey}". Provide more context.`);
+      }
+      nextBody = `${existing.body.slice(0, first)}${newText}${existing.body.slice(first + oldText.length)}`;
+      if (nextBody.trim().length === 0 || nextBody.length > BODY_HARD_MAX) {
+        return fail('INVALID_INPUT', `Resulting body must be 1..${BODY_HARD_MAX} chars.`);
+      }
     }
     const nextVersion = existing.version + 1;
     const nextSummary = cleanSummary === null ? existing.summary : cleanSummary;
-    db.prepare('UPDATE cards SET body = ?, summary = ?, version = ?, updated_at = ? WHERE key = ?').run(
-      nextBody,
-      nextSummary,
-      nextVersion,
-      now,
-      cleanKey,
-    );
+    if (summaryOnly) {
+      db.prepare('UPDATE cards SET summary = ?, version = ?, updated_at = ? WHERE key = ?').run(
+        nextSummary,
+        nextVersion,
+        now,
+        cleanKey,
+      );
+    } else {
+      db.prepare('UPDATE cards SET body = ?, summary = ?, version = ?, updated_at = ? WHERE key = ?').run(
+        nextBody,
+        nextSummary,
+        nextVersion,
+        now,
+        cleanKey,
+      );
+    }
     const updated = { ...existing, body: nextBody, summary: nextSummary, version: nextVersion, updated_at: now };
     syncFtsRow(db, updated);
     const warnings = nextBody.length > BODY_SOFT_BUDGET ? ['BODY_OVER_BUDGET'] : [];
@@ -4936,13 +5063,38 @@ const READ_HELP = [
   'Maintain commands: run "lavatory help write"',
 ].join('\n');
 
+const WRITE_HELP_HEADER = 'lavatory — Agent Lavatory (Maintain Phase)';
+const WRITE_HELP_APPLY_USAGE = '  lavatory apply (--stdin | --file <path>) [--strict] [--json]  Atomic 1-call batch (focus + cards + archive)';
+const WRITE_HELP_CARD_VERSION_NOTE = '  save and apply.cards overwrite the whole card: use 0 to create, pass current version to update, and re-read on conflict.';
+const WRITE_HELP_BATCH_ENCODING_NOTE = '  PowerShell: save the JSON below as UTF-8 batch.json then pass --file; POSIX can redirect via --stdin. Do not paste JSON into commands.';
+const WRITE_HELP_BATCH_JSON_LABEL = '  batch.json (UTF-8):';
+const WRITE_HELP_BATCH_JSON_SAMPLE = String.raw`  {"cards":[{"key":"demo-check","category":"decision","title":"检查","summary":"核对环境","body":"确认 \"preview\" 环境","expectedVersion":0}],"focus":{"summary":"核对预览","expectedVersion":0}}`;
+const WRITE_HELP_APPLY_EXAMPLE = '  lavatory apply --file batch.json --strict --json';
+
+const WRITE_HELP_COMMANDS = new Set([
+  'init',
+  'prep',
+  'apply',
+  'audit',
+  'onboard-prompt',
+  'focus',
+  'jot',
+  'rebuild',
+  'save',
+  'patch',
+  'archive',
+  'inbox',
+  'promote',
+  'export',
+]);
+
 const WRITE_HELP = [
-  'lavatory — Agent Lavatory (Maintain Phase)',
+  WRITE_HELP_HEADER,
   '',
   'Usage:',
   '  lavatory init [--project <id>] [--summary <text>] [--domain <name:desc> ...] [--force] [--json]',
   '  lavatory prep [--json]                               0-LLM repo skeleton, manifests & git hotspots',
-  '  lavatory apply (--stdin | --file <path>) [--strict] [--json]  Atomic 1-call batch (focus + cards + archive)',
+  WRITE_HELP_APPLY_USAGE,
   '  lavatory audit [--stale-days <n>] [--json]           0-LLM hygiene, unpromoted, focus, handoff & waypoint check',
   '  lavatory onboard-prompt                              Print 1-shot cold-start onboarding prompt',
   '  lavatory focus --summary <text> [--body <t> | --body-file <p> | --stdin] [--next <t> ...] [--expected-version <n>] [--json]',
@@ -4952,12 +5104,48 @@ const WRITE_HELP = [
   '           [--domain <d>] [--epistemic <observation|hypothesis|negative>] [--recheck <r>]',
   '           [--waypoint <w> ...] [--promotable <true|false>] [--expected-version <n>]',
   '           [--supersedes <oldKey> ...] (--body <t> | --body-file <p> | --stdin) [--json]',
-  '  lavatory patch --key <k> --old <text> --new <text> [--summary <s>] --expected-version <n> [--json]',
+  '  lavatory patch --key <k> (--old <text> --new <text> [--summary <s>] | --summary <s>) --expected-version <n> [--json]',
   '  lavatory archive --key <k> --expected-version <n> [--json]',
   '  lavatory inbox [list | read <name> | clear <name>] [--json]',
   '  lavatory promote [--dry-run | --apply] [--json]',
   '  lavatory export --out <abs-dir> [--json]',
+  '',
+  'Notes:',
+  '  Run the examples below in order in a fresh initialized isolated project (do not copy-paste against real data).',
+  WRITE_HELP_CARD_VERSION_NOTE,
+  `  Limits (UTF-16 units): key 1..80; title 1..${TITLE_MAX}, summary 1..${SUMMARY_MAX}, body 1..${BODY_HARD_MAX}.`,
+  WRITE_HELP_BATCH_ENCODING_NOTE,
+  'Examples (run in order in a fresh initialized project):',
+  '  lavatory save --key demo-policy --category decision --title "发布策略" --summary "先试运行" --body "仅在开发环境运行" --expected-version 0 --json',
+  '  lavatory save --key demo-policy --category decision --title "发布策略" --summary "增加预览" --body "允许开发与预览环境" --expected-version 1 --json',
+  '  lavatory patch --key demo-policy --summary "不含生产环境" --expected-version 2 --json',
+  WRITE_HELP_BATCH_JSON_LABEL,
+  WRITE_HELP_BATCH_JSON_SAMPLE,
+  WRITE_HELP_APPLY_EXAMPLE,
 ].join('\n');
+
+const APPLY_HELP = [
+  WRITE_HELP_HEADER,
+  '',
+  'Usage:',
+  WRITE_HELP_APPLY_USAGE,
+  '',
+  'Notes:',
+  '  Try the sample below only in a fresh initialized isolated project (do not run against real data).',
+  WRITE_HELP_CARD_VERSION_NOTE,
+  WRITE_HELP_BATCH_ENCODING_NOTE,
+  WRITE_HELP_BATCH_JSON_LABEL,
+  WRITE_HELP_BATCH_JSON_SAMPLE,
+  WRITE_HELP_APPLY_EXAMPLE,
+].join('\n');
+
+function helpTextForTarget(target) {
+  if (target === 'apply') return APPLY_HELP;
+  if (target === 'write' || target === 'maintain' || WRITE_HELP_COMMANDS.has(target)) {
+    return WRITE_HELP;
+  }
+  return READ_HELP;
+}
 
 const CLI_BOOLEAN_FLAGS = new Set([
   'json',
@@ -5001,9 +5189,19 @@ const CLI_VALUE_FLAGS = new Set([
   'out',
 ]);
 
+const CLI_LITERAL_HELP_VALUE_FLAGS = new Map([
+  ['init', new Set(['summary'])],
+  ['save', new Set(['body', 'title', 'summary', 'recheck'])],
+  ['focus', new Set(['body', 'summary', 'next'])],
+  ['patch', new Set(['old', 'new', 'summary'])],
+]);
+const CLI_LITERAL_HELP_ALLOWED_NAMES = new Set(['body', 'old', 'new', 'summary', 'title', 'next', 'recheck']);
+
 function parseFlags(argv) {
   const positionals = [];
   const flags = {};
+  let shortHelp = false;
+  const literalHelpConsumers = [];
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === '--') {
@@ -5011,6 +5209,10 @@ function parseFlags(argv) {
       break;
     }
     if (!token.startsWith('--')) {
+      if (token === '-h') {
+        shortHelp = true;
+        continue;
+      }
       positionals.push(token);
       continue;
     }
@@ -5023,8 +5225,14 @@ function parseFlags(argv) {
     } else {
       name = token.slice(2);
       const next = argv[i + 1];
-      if (!CLI_BOOLEAN_FLAGS.has(name) && next !== undefined && !next.startsWith('--')) {
+      const canConsumeNext =
+        !CLI_BOOLEAN_FLAGS.has(name) &&
+        next !== undefined &&
+        !next.startsWith('--') &&
+        (next !== '-h' || CLI_LITERAL_HELP_ALLOWED_NAMES.has(name));
+      if (canConsumeNext) {
         value = next;
+        if (next === '-h') literalHelpConsumers.push(name);
         i += 1;
       } else {
         value = true;
@@ -5037,7 +5245,23 @@ function parseFlags(argv) {
       flags[name] = value;
     }
   }
-  return { positionals, flags };
+  if (!shortHelp && literalHelpConsumers.length > 0) {
+    const allowed = CLI_LITERAL_HELP_VALUE_FLAGS.get(positionals[0]);
+    const bodyOverridden =
+      flags.stdin === true || Object.prototype.hasOwnProperty.call(flags, 'body-file');
+    for (const name of literalHelpConsumers) {
+      if (
+        !allowed ||
+        !allowed.has(name) ||
+        (name === 'body' && bodyOverridden) ||
+        (name !== 'next' && Array.isArray(flags[name]))
+      ) {
+        shortHelp = true;
+        break;
+      }
+    }
+  }
+  return { positionals, flags, shortHelp };
 }
 
 function isJotInvocation(argv) {
@@ -5105,7 +5329,7 @@ function parseJotArgs(argv) {
         error: fail('INVALID_INPUT', 'Invalid value for --json. Use --json without a value (or --json=true/--json=false).'),
       };
     }
-    if (token === '--help' || token === '-h') {
+    if (token === '--help' || token === '-h' || token.startsWith('--help=')) {
       help = true;
       continue;
     }
@@ -5448,7 +5672,7 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
       return 1;
     }
     if (jotArgs.help) {
-      process.stdout.write(`${READ_HELP}\n`);
+      process.stdout.write(`${WRITE_HELP}\n`);
       return 0;
     }
     const jotWorkspace =
@@ -5475,18 +5699,16 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
       return 1;
     }
   }
-  const { positionals, flags } = parseFlags(argv);
+  const { positionals, flags, shortHelp } = parseFlags(argv);
   const cmd = positionals[0];
-  const json = Boolean(flags.json);
+  const json = flags.json !== 'false' && Boolean(flags.json);
   const workspace =
     asString(flags.workspace) || asString(flags.root) || defaultWorkspace || inferSunkWorkspace();
+  const hasHelpFlag = Object.prototype.hasOwnProperty.call(flags, 'help') || shortHelp;
 
-  if (!cmd || cmd === 'help' || flags.help === true || cmd === '-h' || cmd === '--help') {
-    if (positionals[1] === 'write' || positionals[1] === 'maintain') {
-      process.stdout.write(`${WRITE_HELP}\n`);
-    } else {
-      process.stdout.write(`${READ_HELP}\n`);
-    }
+  if (!cmd || cmd === 'help' || hasHelpFlag || cmd === '-h' || cmd === '--help') {
+    const helpTarget = cmd === 'help' ? positionals[1] : cmd;
+    process.stdout.write(`${helpTextForTarget(helpTarget)}\n`);
     return 0;
   }
 
@@ -5709,11 +5931,14 @@ export function runEngineCli(argv = process.argv.slice(2), { defaultWorkspace } 
           return 1;
         }
         const summaryFlag = Array.isArray(flags.summary) ? flags.summary[flags.summary.length - 1] : flags.summary;
+        const oldFlag = Array.isArray(flags.old) ? flags.old[flags.old.length - 1] : flags.old;
+        const newFlag = Array.isArray(flags.new) ? flags.new[flags.new.length - 1] : flags.new;
+        const newText = summaryFlag === undefined && oldFlag !== undefined && newFlag === undefined ? '' : newFlag;
         res = patchCard({
           workspace,
           key: asString(flags.key),
-          oldText: asString(flags.old),
-          newText: asString(flags.new) ?? '',
+          oldText: oldFlag,
+          newText,
           summary: summaryFlag,
           expectedVersion: expectedVersionFlag.provided ? expectedVersionFlag.value : NaN,
         });

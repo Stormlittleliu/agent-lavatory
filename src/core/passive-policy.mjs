@@ -1,6 +1,5 @@
-const HOSTS = new Set(['claude', 'codex', 'gemini', 'antigravity', 'dsh']);
-const SAFE_KEY_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/;
-const MAX_ID = 512;
+import { isPassiveKey, normalizeActor } from './passive-contract.mjs';
+
 const MAX_SESSIONS = 512;
 const MAX_HITS_PER_SESSION = 2;
 const EMPTY_SEEN = new Map();
@@ -15,22 +14,10 @@ function boundedAdd(left, right) {
   return left >= MAX_COUNT - right ? MAX_COUNT : left + right;
 }
 
-function normalizeEvent(event) {
-  if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
-  const host = event.host;
-  if (typeof host !== 'string' || !HOSTS.has(host)) return null;
-  const sid = event.sid;
-  if (typeof sid !== 'string' || !sid.trim() || sid.length > MAX_ID) return null;
-  let agent = event.agent;
-  if (agent === undefined) agent = 'main';
-  if (typeof agent !== 'string' || !agent.trim() || agent.length > MAX_ID) return null;
-  return { host, sid, agent };
-}
-
 function normalizeCandidate(candidate) {
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return null;
   const key = candidate.key;
-  if (typeof key !== 'string' || !SAFE_KEY_RE.test(key)) return null;
+  if (!isPassiveKey(key)) return null;
   const version = candidate.version;
   if (typeof version !== 'number' || !Number.isInteger(version) || version <= 0) return null;
   return { key, version, fallback: candidate.fallback === true };
@@ -146,7 +133,7 @@ export function createPolicy(config = {}) {
         if (options.epoch !== undefined) epoch = normalizeEpoch(options.epoch);
       }
 
-      const info = normalizeEvent(event);
+      const info = normalizeActor(event);
       if (!info || !Array.isArray(candidates)) return { hit: null, reason: 'empty' };
 
       const sessionKey = JSON.stringify([info.host, info.sid, info.agent]);

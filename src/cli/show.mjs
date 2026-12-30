@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { summarizeCards } from './show-insights.mjs';
+import { findShowCommandIndex } from './command-routing.mjs';
 
 const SHOW_HELP = [
   'lavatory — Agent Lavatory (show)',
@@ -287,26 +288,6 @@ export function renderTerminal(report) {
   }
 
   return lines.join('\n');
-}
-
-function findShowCommandIndex(argv) {
-  let i = 0;
-  while (i < argv.length) {
-    const token = argv[i];
-    if (token === '--workspace') {
-      if (i + 1 >= argv.length) return -1;
-      const value = argv[i + 1];
-      if (typeof value !== 'string' || value.startsWith('-')) return -1;
-      i += 2;
-      continue;
-    }
-    if (token.startsWith('--workspace=')) {
-      i += 1;
-      continue;
-    }
-    break;
-  }
-  return argv[i] === 'show' ? i : -1;
 }
 
 export async function runShow(

@@ -40,7 +40,7 @@ lavatory save --key test-db-migration --category decision --title "Test DB fixes
 lavatory read test-db-migration
 ```
 
-> **Local RC (`0.4.2-rc.1`, unpublished)**: Public installs continue to point to published `agent-lavatory@0.4.1`. The current source/RC is distributed only as a local `.tgz` (see [Host matrix](docs/hosts.md) and [Changelog](docs/CHANGELOG.md)). Recent additions: lightweight `jot "<text>"` normal note entry, local read-only `show` inspection (source / local RC only, not in published `0.4.1`), and terminal receipts. The `PreToolUse` `.md` soft-nudge hook is off by default (`LAVATORY_MD_NUDGE=1` to enable); verified on Windows Claude Code `2.1.300` with a real `--plugin-dir` `PreToolUse` hook against a local mock model endpoint (`scripts/verify-claude-local.mjs`, non-human / non-paid model). AGY and other real host hooks remain unverified.
+> **Local RC (`0.4.2-rc.2`, unpublished)**: Public installs continue to point to published `agent-lavatory@0.4.1`. The current source/RC is distributed only as a local `.tgz` (see [Host matrix](docs/hosts.md) and [Changelog](docs/CHANGELOG.md)). Recent additions: lightweight `jot "<text>"` normal note entry, local read-only `show` inspection (source / local RC only, not in published `0.4.1`), and terminal receipts. The `PreToolUse` `.md` soft-nudge hook is off by default (`LAVATORY_MD_NUDGE=1` to enable); verified on Windows Claude Code `2.1.300` with a real `--plugin-dir` `PreToolUse` hook against a local mock model endpoint (`scripts/verify-claude-local.mjs`, non-human / non-paid model). AGY CLI 1.6.6 verified (CLI only); others unverified.
 
 ## How It Works
 
@@ -55,7 +55,7 @@ Instead of making the next session dig through chat logs—or letting `PLAN.md` 
 
 ### Experimental Mechanisms (Off by Default): Exploring Frictionless Help
 
-Alongside explicit notes, we're testing quieter ways for tooling to help: an off-by-default, non-blocking `PreToolUse` `.md` soft-nudge hook (`LAVATORY_MD_NUDGE=1` to enable; verified on Windows Claude Code `2.1.300` against a local mock model endpoint with writes succeeding, AGY and other real hooks unverified) and, inside DSH, a **passive path shadow observer with inference-time prefetch** that refreshes lightweight match hints while the model is thinking. In theory, that lets a host surface relevant pitfalls right when an agent touches a file—without extra LLM calls or blocking the main path.
+Alongside explicit notes, we're testing quieter ways for tooling to help: an off-by-default, non-blocking `PreToolUse` `.md` soft-nudge hook (`LAVATORY_MD_NUDGE=1` to enable; verified on Windows Claude Code `2.1.300` against a local mock model endpoint with writes succeeding, AGY CLI 1.6.6 verified; others unverified) and, inside DSH, a **passive path shadow observer with inference-time prefetch** that refreshes lightweight match hints while the model is thinking. The local RC also provides `lavatory features` to manage these four default-off experimental switches (explicit host switches take precedence; see [Reference](docs/reference.md)). In theory, that lets a host surface relevant pitfalls right when an agent touches a file—without extra LLM calls or blocking the main path.
 
 > **Local test example**: Across a replay of 3 real DSH traces (43 normalized events), enabling experimental prefetch dropped TTL-expiry snapshot skips from **5 to 0** and raised policy decisions from **24 to 29**; in a shadow pass of 106 real tool calls the main path saw zero blocking. (Local telemetry only—**zero context is injected into the model**, and this is not a causal gain claim. See the [DSH guide](docs/dsh.md).)
 
@@ -78,6 +78,6 @@ Context engineering—and getting the most out of AI—still has no settled play
 | **DSH** | ✅ Verified | Optional offline plugin per profile; uninstall keeps `.lavatory/` ([guide](docs/dsh.md)) |
 | **Codex** | ✅ Verified | Isolated read-only MCP verified; `HANDOFF.md` + CLI also works |
 | **Claude Code** | 🧪 Hook mock-endpoint verified | Plugin & marketplace validation pass; real `--plugin-dir` `PreToolUse` on Windows `2.1.300` with local mock model endpoint (non-human / non-paid) verified default-off, enabled `debug-notes.md` nudge, and enabled `README.md` silent pass (all 3 writes succeeded) |
-| **Antigravity** | 🧪 Validated | Dedicated package validated; no injection promised, real hook unverified |
+| **Antigravity** | 🧪 CLI verified | CLI 1.6.6 `lav_map` & `PostToolUse` verified (CLI only) |
 
-[Host matrix](docs/hosts.md) · [Reference](docs/reference.md) · [Public menu](.restaurant/MENU.md) · [Architecture](docs/architecture.md) · [Changelog](docs/CHANGELOG.md) · [Privacy](docs/PRIVACY.md) · [Security](docs/SECURITY.md) · [Contributing](docs/CONTRIBUTING.md)
+[Host matrix](docs/hosts.md) · [Reference](docs/reference.md) · [API](docs/api.md) · [Public menu](.restaurant/MENU.md) · [Architecture](docs/architecture.md) · [Changelog](docs/CHANGELOG.md) · [Privacy](docs/PRIVACY.md) · [Security](docs/SECURITY.md) · [Contributing](docs/CONTRIBUTING.md)

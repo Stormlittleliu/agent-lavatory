@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { ENGINE_VERSION, initWorkspace, saveCard } from '../../src/core/lav-engine.mjs';
+import { ENGINE_VERSION, initWorkspace, readCards, saveCard } from '../../src/core/lav-engine.mjs';
 import { PACKAGE_VERSION } from '../../src/core/version.mjs';
 
 const LAUNCHER_PATH = path.resolve('src/mcp/launcher.mjs');
@@ -924,5 +924,290 @@ test('RC5 symlink boot alias accepts canonical B and rejects retargeted alias on
       fs.unlinkSync(link);
     } catch {}
     for (const dir of [rootA, rootB, linkParent]) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('focus version and UTC timestamp stay consistent across lav_map, lav_read all, CLI map, and HANDOFF.md', async () => {
+  const dir = makeTempDir('lav-focus-stamp-');
+  const oldSummary = 'OLD_FOCUS_SUMMARY_SENTINEL';
+  const latestSummary = 'LATEST_FOCUS_SUMMARY_SENTINEL';
+  const stampPattern = /^(\[v2 · \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\])$/;
+
+  try {
+    initWorkspace({
+      workspace: dir,
+      projectId: 'focus-stamp-demo',
+      projectSummary: 'Focus stamp contract test',
+      domains: { core: 'Core domain' },
+    });
+
+    const full = await connectMcp(['--mode', 'full', '--workspace', dir]);
+    try {
+      const first = await full.client.callTool({ name: 'lav_focus', arguments: { summary: oldSummary } });
+      assert.notEqual(first.isError, true);
+      assert.equal(getToolText(first), `OK focus v1: ${oldSummary}`);
+
+      const second = await full.client.callTool({ name: 'lav_focus', arguments: { summary: latestSummary } });
+      assert.notEqual(second.isError, true);
+      assert.equal(getToolText(second), `OK focus v2: ${latestSummary}`);
+    } finally {
+      await full.client.close();
+    }
+
+    let mapText;
+    let readAllText;
+    const ro = await connectMcp(['--workspace', dir]);
+    try {
+      const mapRes = await ro.client.callTool({ name: 'lav_map', arguments: {} });
+      assert.notEqual(mapRes.isError, true);
+      mapText = getToolText(mapRes);
+
+      const readRes = await ro.client.callTool({ name: 'lav_read', arguments: { all: true } });
+      assert.notEqual(readRes.isError, true);
+      readAllText = getToolText(readRes);
+    } finally {
+      await ro.client.close();
+    }
+
+    const shimPath = path.join(dir, '.lavatory', 'tools', 'lav.mjs');
+    const cliRes = spawnSync(process.execPath, [shimPath, 'map'], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 5000,
+      env: makeChildEnv(),
+    });
+    assert.equal(cliRes.error, undefined);
+    assert.equal(cliRes.status, 0, cliRes.stderr);
+    const cliMapText = cliRes.stdout;
+
+    const handoffText = fs.readFileSync(path.join(dir, '.lavatory', 'HANDOFF.md'), 'utf8');
+
+    const surfaces = [
+      { name: 'lav_map', text: mapText, prefix: `Focus: ${latestSummary} ` },
+      { name: 'lav_read all', text: readAllText, prefix: `Focus: ${latestSummary} ` },
+      { name: 'lav.mjs map', text: cliMapText, prefix: `Focus: ${latestSummary} ` },
+      { name: 'HANDOFF.md', text: handoffText, prefix: `- ${latestSummary} ` },
+    ];
+
+    let expectedStamp = null;
+    for (const { name, text, prefix } of surfaces) {
+      assert.equal(text.includes(oldSummary), false, `${name} must not contain old focus summary`);
+      const line = text
+        .split(/\r?\n/)
+        .map((l) => l.trimEnd())
+        .find((l) => l.startsWith(prefix));
+      assert.ok(line, `${name} must show latest focus line starting with ${JSON.stringify(prefix)}; got:\n${text}`);
+      const suffix = line.slice(prefix.length);
+      assert.match(suffix, stampPattern, `${name} focus line must end with [v2 · YYYY-MM-DD HH:mm UTC], got: ${line}`);
+      if (expectedStamp === null) expectedStamp = suffix;
+      else assert.equal(suffix, expectedStamp, `${name} stamp must match ${expectedStamp}, got: ${suffix}`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('MCP patch summary updates summary and body atomically, preserves when omitted, rejects invalid or stale patches, and syncs FTS and HANDOFF', async () => {
+  const dir = makeTempDir('lav-mcp-patch-summary-');
+  const key = 'mcp-patch-summary-card';
+  const oldSummary = 'mcpsummaryoldtok initial summary';
+  const newSummary = 'mcpsummarynewtok updated summary';
+
+  initWorkspace({
+    workspace: dir,
+    projectId: 'mcp-patch-summary-demo',
+    projectSummary: 'MCP patch summary regression test',
+    domains: { core: 'Core domain' },
+  });
+  assert.equal(saveCard({
+    workspace: dir,
+    key,
+    category: 'note',
+    domain: 'core',
+    title: 'MCP Patch Summary Card',
+    summary: oldSummary,
+    body: 'mcpsummarybodyold baseline body.',
+    expectedVersion: 0,
+  }).ok, true);
+
+  const readCard = () => {
+    const res = readCards({ workspace: dir, keys: [key], full: true });
+    assert.equal(res.ok, true, res.message);
+    return res.cards[0];
+  };
+  const { client } = await connectMcp(['--mode', 'full', '--workspace', dir]);
+  const patch = (args) => client.callTool({ name: 'lav_write', arguments: { action: 'patch', key, ...args } });
+
+  try {
+    const ok1 = await patch({ old_text: 'mcpsummarybodyold', new_text: 'mcpsummarybodymid', summary: newSummary, expected_version: 1 });
+    assert.notEqual(ok1.isError, true);
+    assert.equal(getToolText(ok1), `OK patch ${key} v2`);
+    const v2 = readCard();
+    assert.equal(v2.summary, newSummary);
+    assert.equal(v2.body, 'mcpsummarybodymid baseline body.');
+    assert.equal(v2.version, 2);
+
+    const ok2 = await patch({ old_text: 'mcpsummarybodymid', new_text: 'mcpsummarybodyfinal', expected_version: 2 });
+    assert.notEqual(ok2.isError, true);
+    assert.equal(getToolText(ok2), `OK patch ${key} v3`);
+    const v3 = readCard();
+    assert.equal(v3.summary, newSummary);
+    assert.equal(v3.body, 'mcpsummarybodyfinal baseline body.');
+    assert.equal(v3.version, 3);
+
+    for (const [args, pattern] of [
+      [{ old_text: 'mcpsummarybodyfinal', new_text: 'mcpsummarybodybad', summary: 'X'.repeat(121), expected_version: 3 }, /^ERROR INVALID_INPUT:/],
+      [{ old_text: 'mcpsummarybodyfinal', new_text: 'mcpsummarybodystale', summary: 'mcpsummarystaletok', expected_version: 2 }, /^ERROR VERSION_CONFLICT:.*\(current_version=3\)$/],
+    ]) {
+      const err = await patch(args);
+      assert.equal(err.isError, true);
+      assert.match(getToolText(err), pattern);
+      const after = readCard();
+      assert.deepEqual([after.summary, after.body, after.version], [v3.summary, v3.body, v3.version]);
+    }
+
+    const hit = await client.callTool({ name: 'lav_search', arguments: { query: 'mcpsummarynewtok' } });
+    assert.notEqual(hit.isError, true);
+    assert.match(getToolText(hit), new RegExp(key));
+    const miss = await client.callTool({ name: 'lav_search', arguments: { query: 'mcpsummaryoldtok' } });
+    assert.notEqual(miss.isError, true);
+    assert.doesNotMatch(getToolText(miss), new RegExp(key));
+
+    const handoff = fs.readFileSync(path.join(dir, '.lavatory', 'HANDOFF.md'), 'utf8');
+    assert.equal(handoff.includes(newSummary), true);
+    assert.equal(handoff.includes(oldSummary), false);
+    assert.equal(handoff.includes('mcpsummarybodyfinal'), true);
+    assert.equal(handoff.includes('mcpsummarybodyold'), false);
+    assert.equal(handoff.includes('[v3]'), true);
+
+    const summaryOnly = 'mcpsummaryonlytok single summary';
+    const ok4 = await patch({ summary: summaryOnly, expected_version: 3 });
+    assert.notEqual(ok4.isError, true);
+    assert.equal(getToolText(ok4), `OK patch ${key} v4`);
+    const v4 = readCard();
+    assert.deepEqual([v4.summary, v4.body, v4.version], [summaryOnly, v3.body, 4]);
+
+    for (const args of [
+      { old_text: 'mcpsummarybodyfinal', summary: 'mcpsummaryrejtok', expected_version: 4 },
+      { new_text: 'mcpsummarynewonly', expected_version: 4 },
+      { expected_version: 4 },
+    ]) {
+      const err = await patch(args);
+      assert.equal(err.isError, true);
+      assert.match(getToolText(err), /^ERROR INVALID_INPUT:/);
+      const after = readCard();
+      assert.deepEqual([after.summary, after.body, after.version], [v4.summary, v4.body, 4]);
+    }
+
+    const delSummary = 'mcpsummarydeltok deleted with summary';
+    const ok5 = await patch({ old_text: 'mcpsummarybodyfinal ', new_text: '', summary: delSummary, expected_version: 4 });
+    assert.notEqual(ok5.isError, true);
+    assert.equal(getToolText(ok5), `OK patch ${key} v5`);
+    const v5 = readCard();
+    assert.deepEqual([v5.summary, v5.body, v5.version], [delSummary, 'baseline body.', 5]);
+
+    const ok6 = await patch({ old_text: 'baseline ', expected_version: 5 });
+    assert.notEqual(ok6.isError, true);
+    assert.equal(getToolText(ok6), `OK patch ${key} v6`);
+    const v6 = readCard();
+    assert.deepEqual([v6.summary, v6.body, v6.version], [delSummary, 'body.', 6]);
+  } finally {
+    await client.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('F04 stdio: lav_read header version drives one patch summary and rejects stale tamper with VERSION_CONFLICT', async () => {
+  const dir = makeTempDir('lav-mcp-f04-');
+  const key = 'f04-stdio-card';
+  const initialSummary = 'f04 initial summary sentinel';
+  const patchedSummary = 'f04 patched summary sentinel';
+  const tamperedSummary = 'f04 tampered summary sentinel';
+  const body = 'F04_BODY_PRESERVED_SENTINEL original card body.';
+  const headerRe = /^\[([^\]]+)\][^\r\n]*\|\s*status=([^\s|]+)\s*\|[^\r\n]*\|\s*v(\d+)\b/m;
+
+  initWorkspace({
+    workspace: dir,
+    projectId: 'mcp-f04-demo',
+    projectSummary: 'F04 stdio version conflict test',
+    domains: { core: 'Core domain' },
+  });
+
+  const { client } = await connectMcp(['--mode', 'full', '--workspace', dir]);
+  try {
+    const saveRes = await client.callTool({
+      name: 'lav_write',
+      arguments: {
+        action: 'save',
+        key,
+        category: 'note',
+        domain: 'core',
+        title: 'F04 Stdio Card',
+        summary: initialSummary,
+        body,
+        expected_version: 0,
+      },
+    });
+    assert.notEqual(saveRes.isError, true);
+    assert.equal(getToolText(saveRes), `OK save ${key} v1`);
+
+    const readRes = await client.callTool({
+      name: 'lav_read',
+      arguments: { keys: [key], full: true },
+    });
+    assert.notEqual(readRes.isError, true);
+    const readHeader = getToolText(readRes).match(headerRe);
+    assert.ok(readHeader, `Expected card header in lav_read output:\n${getToolText(readRes)}`);
+    assert.equal(readHeader[1], key);
+    assert.equal(readHeader[2], 'active');
+    const extractedVersion = Number(readHeader[3]);
+    assert.equal(Number.isInteger(extractedVersion) && extractedVersion >= 1, true);
+    const expectedNextVersion = extractedVersion + 1;
+
+    const patchRes = await client.callTool({
+      name: 'lav_write',
+      arguments: {
+        action: 'patch',
+        key,
+        summary: patchedSummary,
+        expected_version: extractedVersion,
+      },
+    });
+    assert.notEqual(patchRes.isError, true);
+    assert.equal(getToolText(patchRes), `OK patch ${key} v${expectedNextVersion}`);
+
+    const conflictRes = await client.callTool({
+      name: 'lav_write',
+      arguments: {
+        action: 'patch',
+        key,
+        summary: tamperedSummary,
+        expected_version: extractedVersion,
+      },
+    });
+    assert.equal(conflictRes.isError, true);
+    assert.match(
+      getToolText(conflictRes),
+      new RegExp(`^ERROR VERSION_CONFLICT:.*\\(current_version=${expectedNextVersion}\\)$`),
+    );
+
+    const finalRes = await client.callTool({
+      name: 'lav_read',
+      arguments: { keys: [key], full: true },
+    });
+    assert.notEqual(finalRes.isError, true);
+    const finalText = getToolText(finalRes);
+    const finalHeader = finalText.match(headerRe);
+    assert.ok(finalHeader, `Expected card header in final lav_read output:\n${finalText}`);
+    assert.equal(finalHeader[1], key);
+    assert.equal(finalHeader[2], 'active');
+    assert.equal(Number(finalHeader[3]), expectedNextVersion);
+    assert.equal(finalText.includes(patchedSummary), true);
+    assert.equal(finalText.includes(initialSummary), false);
+    assert.equal(finalText.includes(tamperedSummary), false);
+    assert.equal(finalText.includes(body), true);
+  } finally {
+    await client.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

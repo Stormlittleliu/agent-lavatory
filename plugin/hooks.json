@@ -1,6 +1,6 @@
 {
   "mcp-agent-lavatory-md-nudge": {
-    "PreToolUse": [
+    "PostToolUse": [
       {
         "matcher": "write_to_file|write_file|create_file|save_file",
         "hooks": [

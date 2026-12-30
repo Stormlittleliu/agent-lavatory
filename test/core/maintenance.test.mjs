@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import {
   initWorkspace,
@@ -309,6 +310,14 @@ test('patchCard optional summary updates atomically, refreshes FTS, preserves me
     assertCardUnchanged(dir, 'old-superseded', supersededBefore);
     assert.equal(readFullCard(dir, 'old-superseded').summary, supersededBefore.summary);
     assert.equal(readFullCard(dir, 'new-replacement').version, 1);
+
+    // F02: summary-only patch rejects non-active targets with PATCH_NOT_ACTIVE.
+    for (const [k, before] of [['arch-card', archBefore], ['old-superseded', supersededBefore]]) {
+      const res = patchCard({ workspace: dir, key: k, summary: 'f02inactive', expectedVersion: before.version });
+      assert.equal(res.ok, false);
+      assert.equal(res.code, 'PATCH_NOT_ACTIVE');
+      assertCardUnchanged(dir, k, before);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -696,14 +705,19 @@ test('static domain views and inline HANDOFF card titles append [vN] at the end'
   }
 });
 
-test('inline 6400-char boundary keeps original inline mode without [vN] suffixes when they push it over', () => {
+test('inline 6400-char boundary compacts heading and stop signal to keep [vN] inline, and falls back to index with core view when over budget', () => {
   const directions = [];
-  const makeEdgeWorkspace = (projectId, bodyLengths) => {
+  const makeEdgeWorkspace = (projectId, bodyLengths, { projectSummary, withLayout = false } = {}) => {
     const dir = makeTempDir('lav-maint-boundary-');
     directions.push(dir);
+    if (withLayout) {
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+    }
     const init = initWorkspace({
       workspace: dir,
       projectId,
+      projectSummary,
       domains: { core: 'Core boundary' },
     });
     assert.equal(init.ok, true);
@@ -746,36 +760,242 @@ test('inline 6400-char boundary keeps original inline mode without [vN] suffixes
       `boundary fixture must stay inside inline body budget, got ${totalBodyChars}`,
     );
 
-    const target = makeEdgeWorkspace(projectId, targetBodyLengths);
+    // Proof that the expected non-compact fixture lands exactly on 6400 and adding [v1] pushes it over.
+    const expectedNonCompactLength = basePreVersionLength + delta;
     assert.equal(
-      stripInlineVersionSuffix(target.handoff).length,
+      expectedNonCompactLength,
       targetPreVersionLength,
-      'fixture pre-version length must land exactly on the 6400-char boundary',
+      'expected non-compact fixture length must land exactly on the 6400-char boundary',
     );
     assert.ok(
-      targetPreVersionLength + cardCount * ' [v1]'.length > 6400,
-      'adding [v1] to every card must exceed 6400 chars',
+      expectedNonCompactLength + cardCount * ' [v1]'.length > 6400,
+      'adding [v1] to every card in the non-compact layout must exceed 6400 chars',
     );
 
+    const target = makeEdgeWorkspace(projectId, targetBodyLengths);
     assert.equal(target.res.handoff.mode, 'inline');
-    assert.equal(target.handoff.length, targetPreVersionLength);
-    assert.ok(target.handoff.length <= 6400);
+    const targetLineCount = target.handoff.trimEnd().split(/\r\n|\r|\n/).length;
+    assert.ok(
+      target.handoff.length <= 6400,
+      `compact inline HANDOFF must fit in 6400 chars, got ${target.handoff.length}`,
+    );
+    assert.ok(target.res.handoff.chars <= 6400);
+    assert.ok(
+      target.res.handoff.lines <= 120,
+      `compact inline HANDOFF must fit in 120 lines, got ${target.res.handoff.lines}`,
+    );
+    assert.ok(
+      targetLineCount <= 120,
+      `compact inline HANDOFF line count must be <= 120, got ${targetLineCount}`,
+    );
     assert.ok(target.handoff.includes('Complete snapshot:'));
-    const inlineHeadings = target.handoff
-      .split('\n')
-      .filter((line) => line.startsWith('### `edge-'));
+    assert.ok(target.handoff.includes('## Active Cards'));
+    const targetLines = target.handoff.split('\n');
+    const inlineHeadings = targetLines.filter((line) => line.startsWith('### `edge-'));
     assert.equal(inlineHeadings.length, cardCount);
-    for (const line of inlineHeadings) {
+    for (let i = 0; i < cardCount; i += 1) {
+      const key = `edge-${String(i + 1).padStart(2, '0')}`;
+      const headingIdx = targetLines.findIndex((line) => line.startsWith(`### \`${key}\``));
+      assert.ok(headingIdx !== -1, `inline HANDOFF must contain heading for ${key}`);
       assert.ok(
-        !/ \[v\d+\]$/.test(line),
-        `version-less inline fallback heading must not carry [vN], got: ${line}`,
+        targetLines[headingIdx].endsWith(' [v1]'),
+        `compact inline heading must retain [v1], got: ${targetLines[headingIdx]}`,
+      );
+      assert.equal(
+        targetLines[headingIdx + 2],
+        'B'.repeat(targetBodyLengths[i]),
+        `compact inline mode must preserve full body for ${key}`,
       );
     }
     assert.deepEqual(target.res.handoff.views_written, []);
     assert.equal(fs.existsSync(path.join(target.dir, '.lavatory', 'views')), false);
+
+    // Adding ~150 chars while staying inside the 4200 body budget pushes even compact inline over 6400.
+    const overflowBodyLengths = [...targetBodyLengths];
+    overflowBodyLengths[0] += 150;
+    const overflowTotalBodyChars = overflowBodyLengths.reduce((sum, n) => sum + n, 0);
+    assert.ok(
+      overflowTotalBodyChars <= 4200,
+      `overflow fixture must stay inside inline body budget, got ${overflowTotalBodyChars}`,
+    );
+
+    const overflow = makeEdgeWorkspace(projectId, overflowBodyLengths);
+    assert.equal(overflow.res.handoff.mode, 'index');
+    assert.deepEqual(overflow.res.handoff.views_written, ['core.md']);
+    const coreViewPath = path.join(overflow.dir, '.lavatory', 'views', 'core.md');
+    assert.equal(fs.existsSync(coreViewPath), true, 'index fallback must write views/core.md');
+    const coreView = fs.readFileSync(coreViewPath, 'utf8');
+    assert.match(coreView, /active cards only/i, 'views/core.md must state active cards only');
+    const viewHeadings = coreView.split('\n').filter((line) => line.startsWith('## `edge-'));
+    assert.equal(viewHeadings.length, cardCount);
+    for (const line of viewHeadings) {
+      assert.ok(
+        line.endsWith(' [v1]'),
+        `index view heading must retain [v1], got: ${line}`,
+      );
+    }
+
+    // Compact layout path must not slice from a projectSummary equal to "## Active Cards".
+    const layoutProjectSummary = '## Active Cards';
+    const layoutBase = makeEdgeWorkspace(projectId, baseBodyLengths, {
+      projectSummary: layoutProjectSummary,
+      withLayout: true,
+    });
+    assert.equal(layoutBase.res.handoff.mode, 'inline');
+    assert.ok(layoutBase.handoff.includes('## Layout'), 'layout baseline must include ## Layout');
+    const layoutDelta = 6401 - layoutBase.handoff.length;
+    assert.ok(layoutDelta > 0, `layout baseline should be below 6401, got ${layoutBase.handoff.length}`);
+    const layoutTargetBodyLengths = [...baseBodyLengths];
+    layoutTargetBodyLengths[0] += layoutDelta;
+    const layoutTotalBodyChars = layoutTargetBodyLengths.reduce((sum, n) => sum + n, 0);
+    assert.ok(
+      layoutTotalBodyChars <= 4200,
+      `layout boundary fixture must stay inside inline body budget, got ${layoutTotalBodyChars}`,
+    );
+    assert.equal(
+      layoutBase.handoff.length + layoutDelta,
+      6401,
+      'expected normal layout inline length must land exactly at 6401 chars',
+    );
+
+    const layoutTarget = makeEdgeWorkspace(projectId, layoutTargetBodyLengths, {
+      projectSummary: layoutProjectSummary,
+      withLayout: true,
+    });
+    assert.equal(layoutTarget.res.handoff.mode, 'inline');
+    assert.ok(
+      layoutTarget.handoff.length <= 6400,
+      `compact layout inline HANDOFF must fit in 6400 chars, got ${layoutTarget.handoff.length}`,
+    );
+    assert.ok(
+      layoutTarget.res.handoff.lines <= 120,
+      `compact layout inline HANDOFF must fit in 120 lines, got ${layoutTarget.res.handoff.lines}`,
+    );
+    const layoutLines = layoutTarget.handoff.split('\n');
+    assert.equal(
+      layoutLines.filter((line) => line === '## Focus').length,
+      1,
+      'compact layout inline HANDOFF must contain exactly one ## Focus heading',
+    );
+    assert.ok(layoutLines.includes('## Layout'), 'compact layout inline HANDOFF must keep ## Layout');
+    const layoutHeadings = layoutLines.filter((line) => line.startsWith('### `edge-'));
+    assert.equal(layoutHeadings.length, cardCount);
+    for (const line of layoutHeadings) {
+      assert.ok(
+        line.endsWith(' [v1]'),
+        `compact layout inline heading must retain [v1], got: ${line}`,
+      );
+    }
+    assert.deepEqual(layoutTarget.res.handoff.views_written, []);
   } finally {
     for (const dir of directions) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test('F02 patchCard summary-only preserves Unicode body/metadata, updates FTS/HANDOFF, and rejects invalid targets', () => {
+  const dir = makeTempDir('lav-maint-f02-');
+  try {
+    assert.equal(initWorkspace({ workspace: dir, projectId: 'maint-f02', domains: { core: 'Core' } }).ok, true);
+    assert.equal(saveCard({
+      workspace: dir, key: 'f02-card', category: 'note', domain: 'core', title: 'F02 Card',
+      summary: 'f02oldsum baseline', body: 'f02unicodetok 中文正文🚀\n第二行 keepme.',
+      epistemic: 'observation', recheck: 'Re-run F02.', waypoints: ['src/core/lav-engine.mjs'],
+      promotable: true, expectedVersion: 0,
+    }).ok, true);
+    assert.equal(saveCard({
+      workspace: dir, key: 'current', category: 'focus', domain: 'global',
+      title: 'Current Focus', summary: 'f02focus baseline', body: 'focus keep', expectedVersion: 0,
+    }).ok, true);
+    const initial = readFullCard(dir, 'f02-card');
+    const focusBefore = readFullCard(dir, 'current');
+
+    const ok = patchCard({ workspace: dir, key: 'f02-card', summary: '  f02newsum   norm\t摘要  ', expectedVersion: 1 });
+    assert.equal(ok.ok, true, ok.message);
+    assert.equal(ok.card.version, 2);
+    assert.equal(ok.card.summary, 'f02newsum norm 摘要');
+    assert.equal(ok.card.body, initial.body);
+    assert.deepEqual(pickMeta(readFullCard(dir, 'f02-card')), pickMeta(initial));
+    assert.equal(searchCards({ workspace: dir, query: 'f02oldsum' }).total, 0);
+    assert.equal(searchCards({ workspace: dir, query: 'f02newsum' }).total, 1);
+    assert.equal(searchCards({ workspace: dir, query: 'f02unicodetok' }).total, 1);
+    const handoff = fs.readFileSync(path.join(dir, '.lavatory', 'HANDOFF.md'), 'utf8');
+    assert.ok(handoff.includes('f02newsum norm 摘要') && !handoff.includes('f02oldsum') && handoff.includes('[v2]'));
+
+    const baseline = readFullCard(dir, 'f02-card');
+    const stale = patchCard({ workspace: dir, key: 'f02-card', summary: 'f02stale', expectedVersion: 1 });
+    assert.equal(stale.ok, false);
+    assert.equal(stale.code, 'VERSION_CONFLICT');
+    assert.equal(stale.current_version, 2);
+    assertCardUnchanged(dir, 'f02-card', baseline);
+
+    const focusBad = patchCard({ workspace: dir, key: 'current', summary: 'f02focusbad', expectedVersion: 1 });
+    assert.equal(focusBad.ok, false);
+    assert.equal(focusBad.code, 'INVALID_INPUT');
+    assertCardUnchanged(dir, 'current', focusBefore);
+
+    const invalidCases = [
+      {}, { newText: 'onlynew' }, { newText: 'onlynew', summary: 'x' },
+      { oldText: 'keepme' }, { oldText: 'keepme', summary: 'x' },
+      { oldText: '', summary: 'x' }, { oldText: '', newText: 'x' },
+      { oldText: true, newText: 'x' }, { oldText: 'keepme', newText: true },
+      { summary: '' }, { summary: '   ' }, { summary: true }, { summary: 's'.repeat(121) },
+      { summary: 'x', expectedVersion: 0 },
+      { oldText: '\ud83d', newText: '' }, { oldText: '\ude80', newText: '' },
+      { oldText: 'keepme', newText: '\ud83d' },
+    ];
+    for (const extra of invalidCases) {
+      const res = patchCard({ workspace: dir, key: 'f02-card', expectedVersion: 2, ...extra });
+      assert.equal(res.ok, false, JSON.stringify(extra));
+      assert.equal(res.code, 'INVALID_INPUT', JSON.stringify(extra));
+      assertCardUnchanged(dir, 'f02-card', baseline);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('F02 NUL body and newText are rejected with INVALID_INPUT without mutation', () => {
+  const dir = makeTempDir('lav-maint-f02-nul-');
+  const dbPath = path.join(dir, '.lavatory', '.internal', 'lavatory.sqlite');
+  const readRow = () => {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      return db.prepare('SELECT hex(body) AS body_hex, version, summary FROM cards WHERE key = ?').get('nul-card');
+    } finally {
+      db.close();
+    }
+  };
+  try {
+    assert.equal(initWorkspace({ workspace: dir, projectId: 'maint-f02-nul', domains: { core: 'Core' } }).ok, true);
+    assert.equal(saveCard({
+      workspace: dir, key: 'nul-card', category: 'note', domain: 'core',
+      title: 'NUL Card', summary: 'nul baseline', body: 'normal token text', expectedVersion: 0,
+    }).ok, true);
+    const initial = readFullCard(dir, 'nul-card');
+
+    const badNew = patchCard({
+      workspace: dir, key: 'nul-card', oldText: 'token', newText: 'bad\0val', expectedVersion: 1,
+    });
+    assert.equal(badNew.ok, false);
+    assert.equal(badNew.code, 'INVALID_INPUT');
+    assertCardUnchanged(dir, 'nul-card', initial);
+
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.prepare("UPDATE cards SET body = 'before' || char(0) || 'after' WHERE key = ?").run('nul-card');
+    } finally {
+      db.close();
+    }
+    const before = readRow();
+    assert.ok(before.body_hex.includes('00'), `expected NUL byte in hex(body), got ${before.body_hex}`);
+
+    const badSum = patchCard({ workspace: dir, key: 'nul-card', summary: 'nul updated', expectedVersion: 1 });
+    assert.equal(badSum.ok, false);
+    assert.equal(badSum.code, 'INVALID_INPUT');
+    assert.deepEqual(readRow(), before);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
