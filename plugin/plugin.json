@@ -1,7 +1,7 @@
 {
   "name": "mcp-agent-lavatory",
   "displayName": "MCP Agent Lavatory",
-  "version": "0.4.2-rc.2",
+  "version": "0.4.2",
   "description": "Keep coding-agent handoffs and decisions in Git-ignored .lavatory/HANDOFF.md instead of littering your repo root with PLAN.md and TODO.md. Local CLI, single-project readonly-default MCP, soft .md reminder hook, and static .restaurant.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

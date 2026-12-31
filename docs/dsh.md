@@ -2,36 +2,36 @@
 
 Agent Lavatory（`agent-lavatory`）把 Coding Agent 产生的临时交接、决策与踩坑收进项目私有的 `.lavatory/`（自动加入 `.gitignore`），不再在仓库根目录散落 `PLAN.md`、`TODO.md` 或一次性报告；正式文档（`README*`、`docs/**`）留在仓库，公开静态菜单放在 `.restaurant/`，三者严格分开。
 
-本文是 **`0.4.2-rc.2`**（本地 RC，未发布 npm）的 DSH 生态接入说明。公网固定版本安装仍指向已发布的 `npm install -g agent-lavatory@0.4.1`；本地 RC 或 DSH 离线注册使用本地打包 `.tgz`（见第 2 节）。CLI 与薄垫片不调用额外模型，也不主动上传数据。
+本文是 **`0.4.2`**（源码版，未发布 npm）的 DSH 生态接入说明。公网固定版本安装仍指向已发布的 `npm install -g agent-lavatory@0.4.1`；源码版或 DSH 离线注册使用本地打包 `.tgz`（见第 2 节）。CLI 与薄垫片不调用额外模型，也不主动上传数据。
 
 ## 1. 环境要求与验证边界
 
 - **运行时**：**Node.js >= 24.15.0**（官方构建，内置 `node:sqlite` 含 FTS5）；DSH `>= 0.1.5`。Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败并返回 `SQLITE_FTS5_UNAVAILABLE`（拒绝且不落盘，不修改旧库）。
-- **验证状态（Windows `0.4.2-rc.2` 本地 RC）**：
+- **验证状态（Windows `0.4.2` 源码版）**：
   - **DSH**：隔离只读 MCP 实测通过（`LAVATORY_MCP=1`），并已实测 `dsh plugin` 的 `add` / `list` / `remove` / `list` 流程且确认 `.lavatory/` 项目数据保留。
   - **Codex**：隔离只读 MCP 实测通过。
   - **Claude Code**：Claude CLI 插件严格校验与 marketplace 校验通过；Windows Claude Code `2.1.300` 实际 `--plugin-dir` 真实 `PreToolUse` + `scripts/verify-claude-local.mjs` 固定本地模拟模型端点（非真人/付费模型）已验默认 off `debug-notes.md` 不提示、开启 `LAVATORY_MD_NUDGE=1` 后 `debug-notes.md` stream 和下次请求收到提醒、开启 `README.md` 不提示，三次写入均成功。
   - **Antigravity（AGY）**：专用插件包严格校验通过（由源码 `node scripts/verify-optional-hosts.mjs --agy-out "C:\path\to\agy-plugin-out"` 配合 `AGY_BIN` 或 `PATH` 中的 `agy` 生成并校验；普通共享 `plugin/` 含其他宿主文件，不是严格 AGY 插件目录）；真实 hook 仍未验，**不承诺任何上下文或规则注入**。
 - 完整跨宿主兼容矩阵见 [宿主接入与兼容矩阵](hosts.md)。
 
-## 2. 安装步骤（公网 `0.4.1` / 本地 RC `0.4.2-rc.2` 隔离 prefix + DSH `--offline`）
+## 2. 安装步骤（公网 `0.4.1` / 源码版 `0.4.2` 隔离 prefix + DSH `--offline`）
 
 > **快速上手（公网已发布 `0.4.1`）**：只需普通 CLI 时直接运行：
 > ```sh
 > npm install -g agent-lavatory@0.4.1
 > lavatory init
 > ```
-> 若需为 DSH 做离线插件注册或验证本地 RC `0.4.2-rc.2`，请按下述隔离 prefix 步骤取得已安装包目录。
+> 若需为 DSH 做离线插件注册或验证源码版 `0.4.2`，请按下述隔离 prefix 步骤取得已安装包目录。
 
-**核心原则**：先打包本地 `0.4.2-rc.2` tgz（若已有 `agent-lavatory-0.4.2-rc.2.tgz` 可从第二步开始），安装到**显式隔离的 prefix 目录**，再用 `dsh plugin --profile desktop add --offline`（示例使用 `desktop`，请按本机实际已安装的 profile 替换为 `web` / `desktop` / `headless` 其一）传入**已安装包目录的绝对路径**（**不是**包名 `agent-lavatory`，也**不是** `.tgz` 文件路径）。
+**核心原则**：先打包本地 `0.4.2` tgz（若已有 `agent-lavatory-0.4.2.tgz` 可从第二步开始），安装到**显式隔离的 prefix 目录**，再用 `dsh plugin --profile desktop add --offline`（示例使用 `desktop`，请按本机实际已安装的 profile 替换为 `web` / `desktop` / `headless` 其一）传入**已安装包目录的绝对路径**（**不是**包名 `agent-lavatory`，也**不是** `.tgz` 文件路径）。
 
-### 第一步：打包本地 `0.4.2-rc.2` tgz
+### 第一步：打包本地 `0.4.2` tgz
 
 在 `agent-lavatory` 源码根目录执行：
 
 ```sh
 npm pack --ignore-scripts
-# 生成 ./agent-lavatory-0.4.2-rc.2.tgz
+# 生成 ./agent-lavatory-0.4.2.tgz
 ```
 
 ### 第二步：安装到显式隔离的 prefix 目录并校验版本
@@ -42,7 +42,7 @@ Linux / macOS（`sh`）：
 
 ```sh
 mkdir -p "/abs/path/to/lavatory-prefix"
-npm install --prefix "/abs/path/to/lavatory-prefix" ./agent-lavatory-0.4.2-rc.2.tgz
+npm install --prefix "/abs/path/to/lavatory-prefix" ./agent-lavatory-0.4.2.tgz
 node "/abs/path/to/lavatory-prefix/node_modules/agent-lavatory/src/cli/cli.mjs" --version
 ```
 
@@ -50,7 +50,7 @@ Windows（`PowerShell`）：
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "C:\path\to\lavatory-prefix" | Out-Null
-npm install --prefix "C:\path\to\lavatory-prefix" .\agent-lavatory-0.4.2-rc.2.tgz
+npm install --prefix "C:\path\to\lavatory-prefix" .\agent-lavatory-0.4.2.tgz
 node "C:\path\to\lavatory-prefix\node_modules\agent-lavatory\src\cli\cli.mjs" --version
 ```
 
@@ -77,7 +77,7 @@ dsh plugin --profile desktop add --offline "C:\path\to\lavatory-prefix\node_modu
 
 ### 第四步：显式指定工作区初始化并核对（无需 `cd`）
 
-先确认第二步中 `--version` 输出为 `0.4.2-rc.2`，再对目标项目显式传 `--workspace` 执行初始化与诊断（避免受当前工作目录偏差影响，无需 `cd`，**不要调用全局 `lavatory`**；Windows 请逐行执行，避免使用 `&&`）：
+先确认第二步中 `--version` 输出为 `0.4.2`，再对目标项目显式传 `--workspace` 执行初始化与诊断（避免受当前工作目录偏差影响，无需 `cd`，**不要调用全局 `lavatory`**；Windows 请逐行执行，避免使用 `&&`）：
 
 Linux / macOS（`sh`）：
 

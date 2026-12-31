@@ -40,7 +40,7 @@ lavatory save --key test-db-migration --category decision --title "测试库重�
 lavatory read test-db-migration
 ```
 
-> **本地 RC（`0.4.2-rc.2`，未发布 npm）**：公网安装仍为 `agent-lavatory@0.4.1`，RC 仅支持本地 `.tgz`（见 [宿主接入](docs/hosts.md) · [更新日志](docs/CHANGELOG.md)）。新增轻量 `jot "文本"`、只读 `show`（源码/本地 RC）及终端回执；软提醒默认关闭（AGY CLI 1.6.6 已验，仅 CLI）。
+> **源码版（`0.4.2`，未发布 npm）**：公网安装仍为 `agent-lavatory@0.4.1`，源码版仅支持本地 `.tgz`（见 [宿主接入](docs/hosts.md) · [更新日志](docs/CHANGELOG.md)）。新增轻量 `jot "文本"`、只读 `show`（源码版）及终端回执；软提醒默认关闭（AGY CLI 1.6.6 已验，仅 CLI）。
 
 ## 它是怎么运作的
 
@@ -55,7 +55,7 @@ lavatory read test-db-migration
 
 ### 实验性机制（默认关闭）：为未来的“无感配合”探路
 
-除了显式读写，我们也在尝试低打扰配合：`PreToolUse` `.md` 软提醒（默认关闭，`LAVATORY_MD_NUDGE=1` 开启，提醒但不阻断写入）；以及 DSH 里的**被动路径影子观察 + 推理期预取**——趁模型思考的空档在后台备好相关记忆线索。本地 RC 另提供 `lavatory features` 管理上述 4 个默认关闭的实验开关（宿主显式开关优先，见 [参考文档](docs/reference.md)）。理论上，未来 Agent 碰到某段代码时，可以不增额外模型调用、不卡主流程就把踩坑提示递到手边。
+除了显式读写，我们也在尝试低打扰配合：`PreToolUse` `.md` 软提醒（默认关闭，`LAVATORY_MD_NUDGE=1` 开启，提醒但不阻断写入）；以及 DSH 里的**被动路径影子观察 + 推理期预取**——趁模型思考的空档在后台备好相关记忆线索。源码版另提供 `lavatory features` 管理上述 4 个默认关闭的实验开关（宿主显式开关优先，见 [参考文档](docs/reference.md)）。理论上，未来 Agent 碰到某段代码时，可以不增额外模型调用、不卡主流程就把踩坑提示递到手边。
 
 > **局部实测**：3 段真实 DSH 轨迹回放（43 条事件）开启预取后，过期跳过从 **5 降到 0**，策略决策从 **24 升到 29**；106 次工具调用影子观察零阻塞。（仅本地统计、**不注入上下文**，详见 [DSH 指南](docs/dsh.md)。）
 

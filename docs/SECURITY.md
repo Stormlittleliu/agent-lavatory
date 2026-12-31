@@ -10,11 +10,11 @@
 
 ## 版本状态
 
-当前文档面向 `0.4.2-rc.2`（本地 RC，未发布 npm；版本以 `package.json` 为准，Schema `v3` 保持不变；公网已发布版本仍为 `0.4.1`）。本项目当前未承诺单独的安全支持计划或发布日程；历史版本按 Git 历史与标签保留：
+当前文档面向 `0.4.2`（源码版，未发布 npm；版本以 `package.json` 为准，Schema `v3` 保持不变；公网已发布版本仍为 `0.4.1`）。本项目当前未承诺单独的安全支持计划或发布日程；历史版本按 Git 历史与标签保留：
 
 | 版本线 | 状态 |
 | :--- | :--- |
-| `0.4.2-rc.2` | 当前本地 RC（未发布 npm，仅本地 `.tgz`） |
+| `0.4.2` | 当前源码版（未发布 npm，仅本地 `.tgz`） |
 | `0.4.1` | 最新公网已发布版本（固定版本安装 `agent-lavatory@0.4.1`） |
 | `0.3.x` | 历史版本线，保留在 Git 历史 |
 | `0.2.x` | 仅作为历史代码保留在 Git 标签 `0.2.1` |
@@ -23,7 +23,7 @@
 ## 安全边界
 
 - **零外部运行时依赖与离线本地 CLI**：`src/core/lav-engine.mjs`（以及项目内下沉副本 `.lavatory/.internal/lav-engine.mjs`，由薄垫片 `.lavatory/tools/lav.mjs` 调用）仅使用 Node.js 内置模块（`node:sqlite`、`node:fs`、`node:path`、`node:crypto`、`node:url`），要求 Node.js >= 24.15.0 且内置 SQLite 含 FTS5；本地已安装的 `lavatory` CLI 与薄垫片离线运行，无原生二进制编译、无远端网络调用，也不调用额外模型。
-- **引擎版本契约与降级保护**：引擎导出 `ENGINE_VERSION='0.4.2-rc.2'` 与 `SCHEMA_VERSION=3`；薄垫片 `--version` 输出包含引擎版本；若项目内已下沉引擎版本高于当前 CLI 版本，`init` 返回 `ok:false`、`code:ENGINE_DOWNGRADE_BLOCKED`，拒绝静默降级且不覆写现有引擎、薄垫片或旧库。`doctor --json` 只返回 `ok`、`version`、`engine_version`、`project_engine_version`、`schema_version`、`node_version`、`initialized`、`git_privacy`、`handoff` 字段，不输出项目标识、路径、正文或环境变量；`ok:true` 只表示诊断成功执行，必须逐项核对各字段。
+- **引擎版本契约与降级保护**：引擎导出 `ENGINE_VERSION='0.4.2'` 与 `SCHEMA_VERSION=3`；薄垫片 `--version` 输出包含引擎版本；若项目内已下沉引擎版本高于当前 CLI 版本，`init` 返回 `ok:false`、`code:ENGINE_DOWNGRADE_BLOCKED`，拒绝静默降级且不覆写现有引擎、薄垫片或旧库。`doctor --json` 只返回 `ok`、`version`、`engine_version`、`project_engine_version`、`schema_version`、`node_version`、`initialized`、`git_privacy`、`handoff` 字段，不输出项目标识、路径、正文或环境变量；`ok:true` 只表示诊断成功执行，必须逐项核对各字段。
 - **MCP 默认只读、无自动历史与无自动注入**：裸启动 MCP 默认 `readonly`（3 个读工具），显式 `--mode full` 或 `LAVATORY_MODE=full` 才暴露写工具；实验开关（`md-nudge`、`dsh-shadow`、`dsh-prefetch`、`dsh-hit-notice`，默认全 `false`）**不授予** MCP 写能力，按 **宿主显式布尔 > 项目级 `<root>/.lavatory/features.json`（仅非链接目录与普通非链接 `HANDOFF.md`，不向上查找）> 用户级 `~/.config/agent-lavatory/features.json`（测试环境 `LAVATORY_CONFIG_DIR`）> 默认 `false`** 解析，不信任项目可通过宿主显式 `false` 关闭，详见 [参考手册](reference.md)。不包含自动会话采集、`history_*` 取证库或旧正文历史快照；不向模型自动注入提示或上下文（DSH 插件仅在显式绝对路径 `workspace`、`ctx.on` 且 `dsh-shadow` 为 `true` 时在本地统计；`dsh-prefetch` 与 `dsh-hit-notice` 依赖 `dsh-shadow`，再开启 `dsh-hit-notice` 后命中时仅向 TTY 的 `stderr` 写一行固定提示，每个实例最多一次，不含路径、键名或正文）；不承诺云同步或并发多机同步。
 - **Git 私有边界 fail-closed**：若 `.lavatory/` 私有文件已被 Git 跟踪、`.gitignore` 存在明确否定规则或忽略规则写入失败，`init` 返回 `ok:false`、`code:GIT_PRIVACY_UNSAFE`，且不创建私有文件、不修改已有旧库。`.gitignore` 不是加密或访问控制，手动强制添加/提交私有文件仍会泄露；`doctor --json` 的 `git_privacy` 仅报告 `ignored` / `tracked` / `not_ignored` / `not_git` / `unknown`。
 - **FTS5 fail-closed（拒绝且不落盘）**：Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败；内置 `node:sqlite` 缺少 FTS5 时，`init` 返回 `ok:false`、`code:SQLITE_FTS5_UNAVAILABLE`（退出码非 0），在落盘前拒绝，不创建私有文件、不修改旧库/旧 `.lavatory/`。升级办法：先停写并备份整个 `.lavatory/` 到仓库外可信位置，升级到 Node.js >= 24.15.0 官方构建后重开进程，只用本地已安装的 `lavatory init` 重试。`init` 即使不加 `--force` 也会刷新生成的 `.lavatory/.internal/lav-engine.mjs` 与 `.lavatory/tools/lav.mjs`，勿用旧薄垫片自升级。

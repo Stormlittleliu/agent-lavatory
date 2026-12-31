@@ -60,7 +60,7 @@ test('compareSemver handles numeric segments and prerelease precedence', () => {
 });
 
 test('init rejects newer same-schema engine with ENGINE_DOWNGRADE_BLOCKED even with force and before any writes including .gitignore', () => {
-  for (const newerVersion of ['0.4.2', '0.4.2-rc.3', '0.10.0', '1.0.0-alpha.1']) {
+  for (const newerVersion of ['0.4.3', '0.4.3-rc.1', '0.10.0', '1.0.0-alpha.1']) {
     const dir = makeTempDir('lav-downgrade-');
     try {
       const seed = initWorkspace({ workspace: dir, projectId: 'demo' });
@@ -109,8 +109,8 @@ test('init preserves existing .gitignore untouched when newer engine blocks down
   }
 });
 
-test('init allows upgrades from 0.3.1, 0.4.0-rc.1, 0.4.0, 0.4.1, and 0.4.2-rc.1 and preserves existing cards', () => {
-  for (const oldVersion of ['0.3.1', '0.4.0-rc.1', '0.4.0', '0.4.1', '0.4.2-rc.1']) {
+test('init allows upgrades from 0.3.1, 0.4.0-rc.1, 0.4.0, 0.4.1, 0.4.2-rc.1, and 0.4.2-rc.2 and preserves existing cards', () => {
+  for (const oldVersion of ['0.3.1', '0.4.0-rc.1', '0.4.0', '0.4.1', '0.4.2-rc.1', '0.4.2-rc.2']) {
     const dir = makeTempDir('lav-upgrade-');
     try {
       const seed = initWorkspace({ workspace: dir, projectId: 'upgrade-demo' });
@@ -273,7 +273,7 @@ test('init accepts standard v0.3.1 shim with LF or CRLF and preserves legacy ful
   try {
     mkdirSync(path.join(dirLegacyNewer, '.lavatory', 'tools'), { recursive: true });
     const gitignorePath = path.join(dirLegacyNewer, '.gitignore');
-    const newerLegacyEngine = `export const SCHEMA_VERSION = ${SCHEMA_VERSION};\nexport const ENGINE_VERSION = '0.4.2';\n`;
+    const newerLegacyEngine = `export const SCHEMA_VERSION = ${SCHEMA_VERSION};\nexport const ENGINE_VERSION = '0.4.3';\n`;
     writeFileSync(engineShimPath(dirLegacyNewer), newerLegacyEngine, 'utf8');
 
     const res = initWorkspace({ workspace: dirLegacyNewer, force: true });

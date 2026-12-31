@@ -1,6 +1,6 @@
 # API 与内部协议参考
 
-> 适用基线：`0.4.2-rc.2`（`ENGINE_VERSION='0.4.2-rc.2'`，`SCHEMA_VERSION=3`，要求 Node.js `>= 24.15.0` 且内置 `node:sqlite` 含 FTS5）。公网已发布版本仍为 `0.4.1`。本文区分**外部契约**与**内部约定**；完整 CLI 命令表见 [参考手册](reference.md)。
+> 适用基线：`0.4.2`（`ENGINE_VERSION='0.4.2'`，`SCHEMA_VERSION=3`，要求 Node.js `>= 24.15.0` 且内置 `node:sqlite` 含 FTS5）。公网已发布版本仍为 `0.4.1`。本文区分**外部契约**与**内部约定**；完整 CLI 命令表见 [参考手册](reference.md)。
 
 ## 1. 接口边界与非承诺功能
 
@@ -98,7 +98,7 @@
 | `dsh` | `single` | `unsupported` | `unsupported` | 无 `hook_event_name`，字段为 `sid`/`agent`（含 `apply_patch` 的 `tool_input.input`）；`preview('dsh', ...)` 返回 `null` |
 | 其他/未知 | `unsupported` | `unsupported` | `unsupported` | `normalize` 与 `preview` 均返回 `null` |
 
-> 软提醒时机与验证边界：Claude/Codex 仍使用 `PreToolUse`（Codex 已实测单目标 `apply_patch` 新增文件）；AGY 新版原生 `PostToolUse` 仅在成功写入临时 `.md` 且结果非空时附加一行并保留原文（旧 pre `reason` 不等于模型收到）；Windows AGY CLI `1.6.6` `--no-server` 本地 RC 已实测开启 `md-nudge` 后真实 `write_file` 模型逐字收到提示且正式 `README-*.md` 静默（仅确认 CLI 链，不宣称桌面或全宿主）。
+> 软提醒时机与验证边界：Claude/Codex 仍使用 `PreToolUse`（Codex 已实测单目标 `apply_patch` 新增文件）；AGY 新版原生 `PostToolUse` 仅在成功写入临时 `.md` 且结果非空时附加一行并保留原文（旧 pre `reason` 不等于模型收到）；Windows AGY CLI `1.6.6` `--no-server` 源码版已实测开启 `md-nudge` 后真实 `write_file` 模型逐字收到提示且正式 `README-*.md` 静默（仅确认 CLI 链，不宣称桌面或全宿主）。
 
 - **`src/hosts/passive-protocol.mjs`**：导出 `describePassiveHost(host)`、`normalize(host, payload)`、`preview(host, hit)`。`describePassiveHost` 返回冻结对象 `{ observation, preview, delivery }`，仅描述编解码能力，不代表宿主已安装或启用。
 - **`src/core/passive.mjs`**：导出 `createPathIndex({ root, cards })`、`offerContext(index, policy, event, options)`、`createConsumptionScope()`、`createMatcher({ root, cards })`。
