@@ -1,6 +1,6 @@
 # 架构与产品边界
 
-Agent Lavatory `0.4.2`（源码版，未发布 npm；版本以 `package.json` 为准，公网已发布版本仍为 `0.4.1`）是一个可选的本地离线项目记忆与仓库卫生工具：把项目事实保存在本机私有库，再通过只读视图、本地已安装 CLI/薄垫片或默认只读的可选本地 MCP 提供给 Agent。它不替代源码和正式文档，也不承诺上线、支持计划、性能或收益提升；记忆过期或写错时可能误导 Agent，最终事实以源码与测试为准。
+Agent Lavatory `0.4.2`（本次目标版本，版本以 `package.json` 为准；固定安装 `npm install -g agent-lavatory@0.4.2`，本地 `.tgz` 离线包仍可保留）是一个可选的本地离线项目记忆与仓库卫生工具：把项目事实保存在本机私有库，再通过只读视图、本地已安装 CLI/薄垫片或默认只读的可选本地 MCP 提供给 Agent。它不替代源码和正式文档，也不承诺上线、支持计划、性能或收益提升；记忆过期或写错时可能误导 Agent，最终事实以源码与测试为准。
 
 > 外部 CLI/MCP/引擎接口与内部协议约定详见 [API 与内部协议参考](api.md)。
 
@@ -34,7 +34,7 @@ Agent Lavatory `0.4.2`（源码版，未发布 npm；版本以 `package.json` �
 ## 2. 关键约束
 
 - **无自动会话采集、无旧正文历史与无自动注入**：`0.4.2` 不包含 R1 自动会话采集 hooks、`history_*` 取证库或旧正文历史快照；更新卡片会覆盖当前正文，版本号仅用于乐观并发控制而非历史回放。工具不自动向模型注入提示或上下文：宿主层完全可选，实验开关（`md-nudge`、`dsh-shadow`、`dsh-prefetch`、`dsh-hit-notice`）默认全 `false`，显式宿主布尔覆盖优先于 `local`/`global`，DSH 开启时也仅本地统计且不注入上下文、不改工具结果。
-- **固定版本与离线本地安装 CLI**：公网安装继续指向已发布的 `npm install -g agent-lavatory@0.4.1`；源码版 `0.4.2` 仅通过本地打包 `.tgz` 离线安装；日常使用本地已安装的 `lavatory` CLI、项目内薄垫片 `node .lavatory/tools/lav.mjs` 或本地启动的可选 MCP，已安装后完全离线运行，不调用额外模型。
+- **固定版本与离线本地安装 CLI**：本次目标版本固定安装 `npm install -g agent-lavatory@0.4.2`（本地 `.tgz` 离线包仍可保留用于离线安装与历史对比）；项目本地记忆安装入口固定为 `lavatory setup --workspace "<现存Git根绝对路径>" --json`（可信源码可用 `node src/cli/cli.mjs` 代替 `lavatory`；要求 Node.js `>= 24.15.0` 内置 FTS5 及 Git），仅安装项目本地记忆、不改 MCP/Hook，已存在时严格核验不覆盖，旧库需另备份升级，失败时保留现场并可回退 `doctor --json` 核验；日常使用本地已安装的 `lavatory` CLI、项目内薄垫片 `node .lavatory/tools/lav.mjs` 或本地启动的可选 MCP，已安装后完全离线运行，不调用额外模型。
 - **无授权不改项目规则**：`init` 只在项目内创建/更新 `.lavatory/` 与 `.gitignore` 条目；不会改写用户 `AGENTS.md`、`README.md`、正式文档，也不会自动创建 `.restaurant/`。
 - **Git 私有边界与拒绝风险**：`init` 会检查 `.lavatory/` 是否被 Git 忽略；若检测到私有文件已被 Git 跟踪、`.gitignore` 存在明确否定规则（例如重新纳入 `.lavatory/` 的规则），或忽略规则写入失败，则返回 `ok:false`、`code:GIT_PRIVACY_UNSAFE`，且不创建私有文件、不修改旧库。`.gitignore` 只防误提交，不是访问控制或加密；手动强制添加或提交私有文件仍会泄露，本工具不承诺云同步或并发多机同步。
 - **引擎降级保护（`ENGINE_DOWNGRADE_BLOCKED`）**：若项目内已下沉的 `.lavatory/.internal/lav-engine.mjs` 版本高于当前运行的 CLI 引擎版本，`init` 返回 `ok:false`、`code:ENGINE_DOWNGRADE_BLOCKED`，拒绝静默降级且不覆写现有引擎、薄垫片或旧库。

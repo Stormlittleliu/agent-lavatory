@@ -5495,7 +5495,7 @@ function readSunkEngineVersion(paths) {
   return info.state === 'valid' ? info.version : null;
 }
 
-function buildDoctorReport({ workspace, cwd } = {}) {
+export function buildDoctorReport({ workspace, cwd } = {}) {
   const target = workspace || cwd;
   let resolvedWorkspace = target ? path.resolve(target) : process.cwd();
   let initialized = false;
@@ -5534,6 +5534,40 @@ function buildDoctorReport({ workspace, cwd } = {}) {
     git_privacy: gitPrivacy,
     handoff,
   };
+}
+
+export function inspectSetupFiles(workspace) {
+  const paths = pathsForWorkspace(workspace);
+  const layout = checkInitPrivateLayoutSafety(paths);
+  if (!layout.ok) return { ok: false, code: layout.code };
+  const lock = checkPrivatePathComponents(paths.workspace, [LAVATORY_DIR, INIT_LOCK_FILENAME], { expect: 'file' });
+  if (!lock.ok) return { ok: false, code: lock.code };
+  if (lock.exists) return { ok: false, code: 'INIT_LOCK_BUSY' };
+  for (const parts of [
+    [LAVATORY_DIR, HANDOFF_FILENAME],
+    [LAVATORY_DIR, TOOLS_DIR, ENGINE_SINK_FILENAME],
+    [LAVATORY_DIR, INTERNAL_DIR, ENGINE_INTERNAL_FILENAME],
+  ]) {
+    const res = checkPrivatePathComponents(paths.workspace, parts, { expect: 'file', allowMissing: false });
+    if (!res.ok) return { ok: false, code: res.code };
+  }
+  try {
+    const shimStat = lstatSync(paths.engineSinkPath);
+    if (shimStat.size > ENGINE_SHIM_SOURCE.length * 2 || !isStandardEngineShim(readFileSync(paths.engineSinkPath, 'utf8'))) {
+      return { ok: false, code: 'ENGINE_SHIM_CUSTOMIZED' };
+    }
+    const trusted = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+    const engineStat = lstatSync(paths.engineInternalPath);
+    if (
+      engineStat.size > Buffer.byteLength(trusted, 'utf8') * 2 ||
+      normalizeLineEndings(readFileSync(paths.engineInternalPath, 'utf8')) !== normalizeLineEndings(trusted)
+    ) {
+      return { ok: false, code: 'ENGINE_MISMATCH' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, code: 'SETUP_VERIFY_FAILED' };
+  }
 }
 
 function projectionWarningText(res) {

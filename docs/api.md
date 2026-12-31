@@ -1,6 +1,6 @@
 # API 与内部协议参考
 
-> 适用基线：`0.4.2`（`ENGINE_VERSION='0.4.2'`，`SCHEMA_VERSION=3`，要求 Node.js `>= 24.15.0` 且内置 `node:sqlite` 含 FTS5）。公网已发布版本仍为 `0.4.1`。本文区分**外部契约**与**内部约定**；完整 CLI 命令表见 [参考手册](reference.md)。
+> 适用基线：`0.4.2`（本次目标版本，固定安装 `npm install -g agent-lavatory@0.4.2`，本地 `.tgz` 离线包仍可保留；`ENGINE_VERSION='0.4.2'`，`SCHEMA_VERSION=3`，要求 Node.js `>= 24.15.0` 且内置 `node:sqlite` 含 FTS5，及 Git）。本文区分**外部契约**与**内部约定**；完整 CLI 命令表见 [参考手册](reference.md)。
 
 ## 1. 接口边界与非承诺功能
 
@@ -28,6 +28,8 @@
 | 投影/维护 | `rebuildWorkspace`、`renderHandoff`、`promoteRestaurant`、`auditWorkspace`、`prepWorkspace`、`exportMarkdown`、`listInbox`、`readInboxItem`、`clearInboxItem`、`resolveWorkspace`、`runEngineCli` | `promoteRestaurant` 默认 `apply=false`（干跑）。`auditWorkspace` 默认 `staleDays=14`。`exportMarkdown` 仅允许输出到 `.lavatory/` 之外的绝对目录。 |
 
 注：`show`（`--json`/`--html`/`--open`）由 `src/cli/show*.mjs` 提供，不在薄垫片或 MCP 中；`launcher.mjs` 支持前置 `--workspace` 与 `--json`（含 `--json=true`/`--json=false`）路由至 CLI（包括 `show`），但 `show` 仅接受裸 `--json`（不接受 `=` 值），普通命令如 `map --json=false` 输出文本。`doctor --json` 仅返回固定脱敏字段（`ok`、`version`、`engine_version`、`project_engine_version`、`schema_version`、`node_version`、`initialized`、`git_privacy`、`handoff`）；`ok:true` 只表示诊断完成。
+
+**`setup` 入口契约**：`lavatory setup --workspace "<现存Git根绝对路径>" --json`（可信源码可用 `node src/cli/cli.mjs` 代替 `lavatory`；要求 Node.js `>= 24.15.0` 内置 FTS5 及 Git）。仅安装项目本地记忆，不改 MCP 或 Hook；目标已存在记忆库时严格核验且不覆盖，旧库需另行备份升级。失败时停止写入并保留现场，可回退用 `lavatory doctor --json` 核验后按既有 `init` 或备份升级流程处理。
 
 ### 2.2 MCP 工具与单项目边界
 

@@ -1,12 +1,12 @@
 # Contributing
 
-感谢参与 `agent-lavatory` 贡献。本文档面向 `0.4.2`（源码版，未发布 npm；公网已发布版本仍为 `0.4.1`）；历史版本保留在 Git 历史与标签。
+感谢参与 `agent-lavatory` 贡献。本文档面向本次目标版本 `0.4.2`（固定安装 `npm install -g agent-lavatory@0.4.2`，保留本地 `.tgz` 与历史对比）；历史版本保留在 Git 历史与标签。
 
 ## 环境要求
 
 运行时与开发门槛分开：
 
-- **运行时（离线本地安装 CLI / 日常使用）**：Node.js `>= 24.15.0`（内置无旗标 `node:sqlite` 且必须包含 FTS5）；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败并返回 `SQLITE_FTS5_UNAVAILABLE`（拒绝且不落盘），需先停写并备份整个 `.lavatory/`，升级到 Node.js >= 24.15.0 官方构建后用本地已安装的 `lavatory init` 重试。若项目内已下沉引擎版本高于当前 CLI，`init` 返回 `ENGINE_DOWNGRADE_BLOCKED` 拒绝静默降级。无原生编译工具链依赖，无需外部 API Key，已安装 CLI/薄垫片离线运行。
+- **运行时（离线本地安装 CLI / 日常使用）**：Node.js `>= 24.15.0`（内置无旗标 `node:sqlite` 且必须包含 FTS5）与 Git；项目本地安装固定命令为 `lavatory setup --workspace "<现存Git根绝对路径>" --json`（可信源码可用 `node src/cli/cli.mjs` 代替 `lavatory`），仅安装项目本地记忆，已存在时严格核验不覆盖，旧库需另行备份升级，不修改 MCP 或 Hook。Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败并返回 `SQLITE_FTS5_UNAVAILABLE`（拒绝且不落盘），需先停写并备份整个 `.lavatory/`，升级到 Node.js >= 24.15.0 官方构建后用本地已安装的 `lavatory init` 重试。若项目内已下沉引擎版本高于当前 CLI，`init` 返回 `ENGINE_DOWNGRADE_BLOCKED` 拒绝静默降级。无原生编译工具链依赖，无需外部 API Key，已安装 CLI/薄垫片离线运行。
 - **开发与完整测试**：Node.js `24+`（最低运行时 `24.15.0`）与 Git。Git 供部分测试与仓库流程使用；CI 在 Linux、macOS、Windows 上用 Node 24 跑开发矩阵，并在最低运行时版本 `24.15.0` 上做真实打包安装验收。`init` 即使不加 `--force` 也会刷新生成的内部引擎与薄垫片，升级测试前先停写备份；`doctor --json` 的 `ok:true` 只表示诊断成功，需核对各字段。
 - 支持 Linux、macOS 与 Windows；请按本机 shell 调整命令写法。
 

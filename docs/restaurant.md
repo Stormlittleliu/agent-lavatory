@@ -1,6 +1,6 @@
 # `.restaurant/` 纯静态 L2 规范
 
-`.restaurant/` 是 Agent Lavatory `0.4.2`（源码版，未发布 npm；版本以 `package.json` 为准，公网已发布版本仍为 `0.4.1`）的 **L2 公开静态层**：100% 纯静态 Markdown，零脚本、零可执行指令、零运行时依赖、纳入 Git 管理，是面向人类、外部协作者和零配置 Agent 的公开静态分享产物。
+`.restaurant/` 是 Agent Lavatory `0.4.2`（本次目标版本；版本以 `package.json` 为准；固定安装 `npm install -g agent-lavatory@0.4.2`，可保留本地 `.tgz`）的 **L2 公开静态层**：100% 纯静态 Markdown，零脚本、零可执行指令、零运行时依赖、纳入 Git 管理，是面向人类、外部协作者和零配置 Agent 的公开静态分享产物。
 
 ## 1. 与 `.lavatory/` 的单向边界
 
@@ -11,7 +11,7 @@
 | **运行时依赖** | Node.js `>= 24.15.0`（内置 `node:sqlite`，须含 FTS5；Node `22.13.0` 官方 Windows 构建无 FTS5，实测 `init` 失败） | **无** |
 | **数据流向** | 源头 | 仅通过本地离线 CLI `lavatory promote --apply`（或薄垫片 `node .lavatory/tools/lav.mjs promote --apply`）**单向确定性生成**，永不反向导入 L1 |
 
-`init` 不会自动创建 `.restaurant/`；公开层只能由显式 `lavatory promote --apply` 更新，不会自动上传或发布到远端，也不包含自动会话历史或自动上下文注入。若内置 SQLite 缺少 FTS5，`init` 返回 `SQLITE_FTS5_UNAVAILABLE` 且拒绝不落盘（不创建私有文件、不修改旧库）；若项目内已下沉引擎版本高于当前 CLI 版本，`init` 返回 `ENGINE_DOWNGRADE_BLOCKED` 并拒绝降级，同样不修改旧库或 `.restaurant/`。升级办法是先停写并备份整个 `.lavatory/`，升级到 Node.js >= 24.15.0 官方构建与匹配 CLI 后只用本地已安装的 `lavatory init` 重试。`doctor --json` 只读且不输出项目标识、路径、正文或环境变量，`ok:true` 只表示诊断成功，需核对各字段；`rebuild --json` 只重建 `.lavatory/` 的 `HANDOFF.md` 与域视图，不写入或回滚 `.restaurant/`。
+`init` 不会自动创建 `.restaurant/`；公开层只能由显式 `lavatory promote --apply` 更新，不会自动上传或发布到远端，也不包含自动会话历史或自动上下文注入。项目本地记忆可通过 `lavatory setup --workspace "<现存Git根绝对路径>" --json` 安装（需 Node.js `>= 24.15.0` 内置 FTS5 与 Git；可信源码可用 `node src/cli/cli.mjs` 代替 `lavatory`）；仅安装项目本地记忆，已存在时严格核验且不覆盖，旧库需另行备份升级，不修改 MCP 或 Hook。若内置 SQLite 缺少 FTS5，`init` 返回 `SQLITE_FTS5_UNAVAILABLE` 且拒绝不落盘（不创建私有文件、不修改旧库）；若项目内已下沉引擎版本高于当前 CLI 版本，`init` 返回 `ENGINE_DOWNGRADE_BLOCKED` 并拒绝降级，同样不修改旧库或 `.restaurant/`。升级办法是先停写并备份整个 `.lavatory/`，升级到 Node.js >= 24.15.0 官方构建与匹配 CLI 后只用本地已安装的 `lavatory init` 重试。`doctor --json` 只读且不输出项目标识、路径、正文或环境变量，`ok:true` 只表示诊断成功，需核对各字段；`rebuild --json` 只重建 `.lavatory/` 的 `HANDOFF.md` 与域视图，不写入或回滚 `.restaurant/`。
 
 ## 2. 生成目录结构
 

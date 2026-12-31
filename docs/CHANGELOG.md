@@ -5,11 +5,13 @@ All notable changes to `agent-lavatory` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.2] - source build (GitHub only)
+## [0.4.2]
 
-> GitHub 源码版（**未发布到 npm**，不可通过 `npx` 拉取 `0.4.2`）。公网安装继续指向已发布的 `agent-lavatory@0.4.1`；本版本 仅通过本地打包 `./agent-lavatory-0.4.2.tgz` 安装验证（Schema `v3` 不变，`ENGINE_VERSION='0.4.2'`）。
+> 本次目标版本 `0.4.2`（Schema `v3` 不变，`ENGINE_VERSION='0.4.2'`）。固定版本安装命令：`npm install -g agent-lavatory@0.4.2`；本地打包 `./agent-lavatory-0.4.2.tgz` 安装验证与历史对比仍可保留。
 
 ### 新增与最近变化
+
+- **`setup` 项目本地记忆安装入口**：固定顺序为 `lavatory setup --workspace "<现存Git根绝对路径>" --json`（需 Node.js `>= 24.15.0` 内置 FTS5 与 Git；可信源码可用 `node src/cli/cli.mjs` 代替 `lavatory`）。仅安装项目本地记忆；已存在时严格核验且不覆盖，旧库需另行备份升级；不修改 MCP 或 Hook。
 
 - **`jot "文本"` 轻量普通 `note` 入口**：提供轻量的普通 `note` 快捷记录方式，降低单句事实与踩坑的写入阻力；仅作显式写入，不触发额外模型调用，也不做自动会话采集。
 - **MCP `lav_write(action='patch')` 支持更新摘要** 过去被静默忽略的可选 `summary` 现已生效，非法摘要会使整次失败，省略则保留原摘要。
@@ -17,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`help write` 写入示例**：在现有命令列表之后补充可依次执行的新建、整卡更新、仅改摘要与严格批量 `apply` 示例，适用于刚初始化的隔离项目（勿直接在真实项目照抄；Windows 请使用 UTF-8 JSON 文件）。
 - **读取结果与版本衔接（F04）**：内联与域视图仅含 `active` 普通卡，标题 `[vN]` 供 `expected_version` 使用（紧张时仅缩短重复提示，再不够回退 `index` + `views`）；CLI `read` 与 MCP `lav_read` 完整结果本已有 `key`/`status`/`vN`，可直接带版本写入、冲突重读；`show` 与索引摘要不是完整卡。
 - **维护帮助路径**：显式维护帮助（`<维护命令> --help`/`-h`、`help <维护命令>`）不提交，`apply --help` 可直接获取最小批量示例；新项目 `init` 或更新下沉引擎后可用。
-- **`show` 本地只读检视入口**：按版本和领域汇总当前有效卡片（`node src/cli/cli.mjs show [--workspace <dir>] [--json | --html | --open]`，安装源码版后为 `lavatory show ...`）；仅在源码版提供，不在已发布的 `0.4.1` 包、项目薄垫片或 MCP 中。
+- **`show` 本地只读检视入口**：按版本和领域汇总当前有效卡片（`lavatory show [--workspace <dir>] [--json | --html | --open]`，可信源码可用 `node src/cli/cli.mjs show ...`）；不在 `0.4.1` 包、项目薄垫片或 MCP 中。
 - **MCP 单项目固定根与 `workspace` 严格断言**：每个 MCP 实例启动时仅固定单个已存在目录（优先级：`--workspace` > `LAVATORY_WORKSPACE` > 启动时 `cwd`），保留原有 3/5 工具数量、工具名、`readonly`/`full` 模式与输出结构。已废弃的非空 `LAVATORY_WORKSPACES` 启动时直接拒绝并给出迁移提示，不再用于多根路由。5 个工具（`lav_map`、`lav_search`、`lav_read` 含公开菜单、`lav_write`、`lav_focus`）均支持可选字符串参数 `workspace` 作为精确绝对路径断言（匹配启动路径或规范 `realpath`，每次调用重新核验根别名），不匹配返回 `ERROR WORKSPACE_MISMATCH`，严格 schema 拒绝未知参数键（含 `workSpace` 等大小写误写）。
 - **MCP 可选 `--client-root` 自动单根绑定与 AGY 专用配置**：显式 `--workspace` 或非空 `LAVATORY_WORKSPACE` 优先并跳过 roots 请求；未显式指定根时仅允许 `readonly`，首次工具请求通过 SDK `server.server.listRoots` 获取唯一合法本地绝对 `file` URI 工作区（禁止远程、UNC、非 `file`、无根、多根），严格验证规范化后固定为单项目；不回退 `cwd`、不自动 `init`、不由工具参数选根；发现中及绑定后收到 roots 变更通知则拒绝切换并提示重连；失败返回 `WORKSPACE_UNAVAILABLE`（`workspace` 断言错误继续返回 `WORKSPACE_MISMATCH`）。AGY 专用 `plugin/mcp_config.json` 启用 `--mode readonly --client-root`（`plugin/.mcp.json` 与其他宿主不改）；隔离 `--prefix` 且 `PATH` 仍指向 `0.4.1` 时，须改用 `node` + 已安装包 绝对 `launcher.mjs --mode readonly --client-root` 以保留自动绑定。
 - **DSH 终端提示**：新增默认关闭的 [`hitNotice`](dsh.md)，可在本地终端确认 shadow 命中，不向模型注入内容。
@@ -29,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 边界与已知限制
 
 - **Claude Code / Codex / AGY Hook 实测边界（勿夸大）**：`md-nudge` 软提醒默认关闭、`exit 0` 不阻断且不覆盖 shell 重定向。Windows Claude Code `2.1.300` 已通过实际 `--plugin-dir` + `scripts/verify-claude-local.mjs` 固定本地模拟模型端点（非真人/付费模型）实测 `PreToolUse`（默认 off `debug-notes.md` 不提示、开启 `debug-notes.md` stream 与下次请求收到提醒、开启 `README.md` 不提示，三次写入均成功）；Codex 已实测 `PreToolUse` 单目标 `apply_patch` 新增文件；Windows Antigravity CLI `1.6.6` `--no-server` 源码版已实测双单根会话 `lav_map` 与真实 `write_file` `PostToolUse` 软提醒（开启后模型逐字收到提示，正式 `README-*.md` 静默，仅确认 CLI 链，不宣称桌面或全宿主）。DSH 仍为影子观察（非注入）。
-- **公网安装不变**：npm 公网最新已发布版本仍为 `0.4.1`；如需体验 `0.4.2`，请在本地执行 `npm pack --ignore-scripts` 生成 `.tgz` 后离线安装到隔离 prefix 或测试环境。
+- **安装与本地打包**：固定安装命令为 `npm install -g agent-lavatory@0.4.2`；也可通过本地打包 `./agent-lavatory-0.4.2.tgz` 离线安装到隔离 prefix 或测试环境。
 
 ## [0.4.1] - 2026-12-28
 

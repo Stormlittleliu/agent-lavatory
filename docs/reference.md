@@ -1,7 +1,7 @@
 # 参考手册（CLI / MCP / 错误码 / 目录布局）
 
-> 适用版本：**`0.4.2`**（源码版，未发布 npm）；公网固定版本安装仍指向已发布的 `npm install -g agent-lavatory@0.4.1`，源码版仅通过本地 `.tgz` 安装（见 [宿主接入](hosts.md)）。请以本地已安装的离线 CLI（`lavatory`）或项目内薄垫片使用。Schema **`v3` 不变**（`SCHEMA_VERSION=3`），引擎常量 `ENGINE_VERSION='0.4.2'`，要求 **Node.js >= 24.15.0** 且内置 `node:sqlite` 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。
-> 实际 CLI 命令是 `lavatory`（不是 `lav`）；项目内薄垫片是 `node .lavatory/tools/lav.mjs`。两者均支持 `--workspace <dir>` 与 `--json`；`lavatory --version` 显示包版本，用 `node .lavatory/tools/lav.mjs --version` 核对项目实际使用的引擎版本。已有项目可能仍在使用旧引擎，本文的焦点时间标记等新行为以源码版引擎为准。已安装的 CLI 与薄垫片均在本地离线运行，不调用额外模型，也不提供自动会话历史采集或自动上下文/提示注入；首次离线安装本地包仍依赖本机 npm 缓存已有依赖。安装、只读/写入切换、卸载、备份恢复与脱敏反馈见 [宿主接入](hosts.md)。
+> 适用版本：**`0.4.2`**（本次目标版本；固定安装 `npm install -g agent-lavatory@0.4.2`，本地 `.tgz` 离线包仍可保留用于离线安装与历史对比，见 [宿主接入](hosts.md)）。请以本地已安装的离线 CLI（`lavatory`）或项目内薄垫片使用。Schema **`v3` 不变**（`SCHEMA_VERSION=3`），引擎常量 `ENGINE_VERSION='0.4.2'`，要求 **Node.js >= 24.15.0**（内置 `node:sqlite` 含 FTS5）及 Git；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。
+> 实际 CLI 命令是 `lavatory`（不是 `lav`）；项目内薄垫片是 `node .lavatory/tools/lav.mjs`。两者均支持 `--workspace <dir>` 与 `--json`；`lavatory --version` 显示包版本，用 `node .lavatory/tools/lav.mjs --version` 核对项目实际使用的引擎版本。已有项目可能仍在使用旧引擎，本文的焦点时间标记等新行为以 `0.4.2` 引擎为准。已安装的 CLI 与薄垫片均在本地离线运行，不调用额外模型，也不提供自动会话历史采集或自动上下文/提示注入；首次离线安装本地包仍依赖本机 npm 缓存已有依赖。安装、只读/写入切换、卸载、备份恢复与脱敏反馈见 [宿主接入](hosts.md)。
 
 ## 1. CLI 命令参考
 
@@ -9,9 +9,9 @@
 
 **如何判断焦点的新旧**：`HANDOFF.md`、`map` 和 `read --all` 的文本输出在展示焦点摘要时附上版本与更新时间，例如 `[v2 · 2025-11-20 03:14 UTC]`。时间缺失或无效时只显示有效版本。更新普通卡片不会刷新焦点时间。若与当前代码有出入，先核对工作区，再决定是否更新焦点。
 
-### 本地检视（开发版 / `0.4.2` 源码版）
+### 本地检视（`0.4.2`）
 
-`show` 目前只在源码仓库和源码版（`0.4.2`）新版 CLI 中提供，不在 `0.4.1` 已发布包、项目薄垫片（`node .lavatory/tools/lav.mjs`）或 MCP 中。源码用法：`node src/cli/cli.mjs show [--workspace <dir>] [--json | --html | --open]`（安装源码版后为 `lavatory show ...`）。
+`show` 在 `0.4.2` CLI 中提供，不在历史版本 `0.4.1` 包、项目薄垫片（`node .lavatory/tools/lav.mjs`）或 MCP 中。用法：`lavatory show [--workspace <dir>] [--json | --html | --open]`（可信源码下可用 `node src/cli/cli.mjs show ...`）。
 
 - 默认输出中文终端摘要与回执；`--json`、`--html` 与 `--open` 互斥，`--json`/`--html` 成功时只向 stdout 输出，出错时退出码非 0。
 - `--html` 与 `--open` 生成的都是一次性只读快照，包含卡片摘要等私有内容，不会自动更新，请勿提交或分享。`--open` 会把快照写入仓库外私有临时文件并尝试打开，该临时文件**不会自动删除**，需手动管理清理；若打开失败，请检查提示的文件路径并手动打开或删除。
@@ -59,13 +59,14 @@ node src/cli/cli.mjs show --json
 
 | 命令 | 语法 | 说明 |
 | :--- | :--- | :--- |
+| `setup` | `lavatory setup --workspace "<现存Git根绝对路径>" --json` | **项目本地记忆安装入口**（可信源码可用 `node src/cli/cli.mjs` 代替 `lavatory`；要求 Node.js `>= 24.15.0` 内置 FTS5 与 Git）。仅安装项目本地记忆，不改 MCP/Hook；目标已存在记忆库时严格核验、不覆盖，旧库需另行备份升级。失败时停止写入并保留现场，回退用 `lavatory doctor --json` 核验后按既有 `init` 或备份升级流程处理 |
 | `init` | `lavatory init [--project <id>] [--summary <text>] [--domain <name:desc> ...] [--force] [--json]` | 初始化 `.lavatory/`、薄垫片与内部引擎，写项目元数据到 SQLite `project_meta`，幂等更新 `.gitignore` 并生成空的 `HANDOFF.md`。只建脚手架，**不推断或自动填充项目内容**（空项目需人或 Agent 提供）；**即使不加 `--force` 也会在缺失或内容不同时刷新生成的 `.lavatory/.internal/lav-engine.mjs` 与 `.lavatory/tools/lav.mjs`**，升级前先停写并备份整个 `.lavatory/`，只用已安装的本地 `lavatory init`（勿用旧薄垫片自升级）。若项目内已下沉引擎版本高于当前 CLI 版本，返回 `ok:false, code:"ENGINE_DOWNGRADE_BLOCKED"`，拒绝降级且不覆写现有引擎/垫片或旧库。内建 SQLite 缺 FTS5 时返回 `ok:false, code:"SQLITE_FTS5_UNAVAILABLE"`，拒绝且不落盘（不创建私有文件、不修改旧库/旧 `.lavatory/`）；旧 `.internal/project.json` 只做尽力迁移，**不保证无损**，不兼容时保留原文件。Git 隐私保护失败时返回 `ok:false, code:"GIT_PRIVACY_UNSAFE"`，且不创建私有文件、不修改旧库（见第 4 节） |
 | `prep` | `lavatory prep [--json]` | **0-LLM 仓库预检**：输出 `<= 2200` 字符摘要（骨架、清单、文档，可选 git 热点与近期 fix/revert；无 git 时回退）。`init` 前后均可运行；`launcher` 入口也可转发 `prep` |
 | `apply` | `lavatory apply (--stdin \| --file <path>) [--strict] [--json]` | **1-call 原子批量写入**：接收 `{ focus?, cards?, archive? }`，在单个 `BEGIN IMMEDIATE` 事务中全量校验并提交，失败整批回滚，成功只刷新一次 `HANDOFF.md`。`apply` 按**整卡覆盖**写入，不保留遗漏字段。普通卡不得使用保留 key `current`；同一批出现两次焦点写入会被整批拒绝；已有同名普通卡不会自动覆盖（默认 `expectedVersion=0`，冲突返回 `VERSION_CONFLICT`）。`focus` 可带可选 `expectedVersion`/`expected_version`（见第 2 节）。`--strict` 在触碰 SQLite 前运行 0-LLM 质量门禁（`SECRET_TOKEN`、`SCRIPT_CONTENT`、`ABS_WINDOWS_PATH`、`ABS_POSIX_PATH`、`SOURCE_LINE_ANCHOR`、`MISSING_WAYPOINT`），失败返回 `QUALITY_GATE_FAILED` 与 `findings[]`；非 strict 提交后返回 `quality_warnings` |
 | `audit` | `lavatory audit [--stale-days <n>] [--json]` | **0-LLM 健康检查**：活跃卡片数量、`unpromoted` 未晋升增量、陈旧假设（默认 `14` 天）、`stale_focus`、`handoff` 预算与 waypoints 漂移扫描（跳过二进制与 `> 256KB` 文件，最多扫描 `500` 个文件；仅提示，不自动归档或删卡） |
 | `onboard-prompt` | `lavatory onboard-prompt` | 输出冷启动引导提示词：先 `prep`，再用单次 `apply --stdin --strict`（PowerShell 用 `--file <path> --strict`）建库，最后 `audit` |
 | `focus` | `lavatory focus --summary <text> [--expected-version <n>] [--body <t> \| --body-file <p> \| --stdin] [--next <t> ...] [--json]` | 单槽位覆写 `key='current'` 交接焦点并刷新 `HANDOFF.md`。`--expected-version` 可选：提供时校验当前焦点版本，不匹配返回 `VERSION_CONFLICT`；省略时沿用旧行为（无版本校验，最后写入者胜） |
-| `jot` | `lavatory jot "文本"` | 轻量普通 `note` 快捷写入入口并打印终端回执（`0.4.2` 源码版说明；零额外模型，不做自动采集） |
+| `jot` | `lavatory jot "文本"` | 轻量普通 `note` 快捷写入入口并打印终端回执（`0.4.2`；零额外模型，不做自动采集） |
 | `save` | `lavatory save --key <k> --category <concept\|decision\|note\|focus> --title <t> --summary <s> [--domain <d>] [--epistemic <observation\|hypothesis\|negative>] [--recheck <r>] [--waypoint <w> ...] [--promotable <true\|false>] [--expected-version <n>] [--supersedes <oldKey> ...] (--body <t> \| --body-file <p> \| --stdin) [--json]` | 新建（默认 `--expected-version 0`）或乐观锁替换卡片；已有同名普通卡不会自动覆盖（默认返回 `VERSION_CONFLICT`）；普通卡禁止 `key=current`；支持 `--body-file`/`--stdin` 避开 shell 转义。覆写只保留当前正文，不保留完整旧正文历史 |
 | `patch` | `lavatory patch --key <k> --expected-version <n> [--old <text> --new <text>] [--summary <s>] [--json]` | 精确替换正文或仅改摘要（如 `lavatory patch --key auth-policy --expected-version 2 --summary "收紧会话过期校验"`），显式 `--new=` 删除命中，契约与兼容见 [api.md](api.md) |
 | `archive` | `lavatory archive --key <k> --expected-version <n> [--json]` | 标记为 `archived`，从默认 `map`/`search` 隐藏 |
@@ -240,7 +241,7 @@ node src/cli/cli.mjs show --json
 
 ## 11. 实验功能开关（`lavatory features`）
 
-> 正式 npm 旧包（`agent-lavatory@0.4.1`）与旧项目薄垫片**不支持** `features` 命令及 `features.json`；本节仅适用于包含该改动的本地源码或后续版本。本工具不声称看到外部宿主进程状态，无权限开关，不改 GUI 或核心引擎。
+> 历史版本（`agent-lavatory@0.4.1`）与旧项目薄垫片**不支持** `features` 命令及 `features.json`；本节适用于 `0.4.2` 及后续版本。本工具不声称看到外部宿主进程状态，无权限开关，不改 GUI 或核心引擎。
 
 | 开关 | 默认 | 作用域 | 说明 |
 | :--- | :---: | :--- | :--- |

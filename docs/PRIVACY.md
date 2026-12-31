@@ -1,6 +1,6 @@
 # 隐私与数据边界
 
-`agent-lavatory` `0.4.2`（源码版，未发布 npm；版本以 `package.json` 为准，Schema 仍为 `v3`）采用本地优先、默认私有的设计原则。本文适用于 `0.4.2`（公网已发布版本仍为 `0.4.1`）；历史版本、旧隐私策略与已移除的 v0.2.1 R1 会话采集保留在 Git 历史与标签 `0.2.1`。
+`agent-lavatory` `0.4.2`（本次目标版本；版本以 `package.json` 为准，Schema 仍为 `v3`）采用本地优先、默认私有的设计原则。固定版本安装：`npm install -g agent-lavatory@0.4.2`（保留本地 `.tgz` 离线安装与历史对比）。历史版本、旧隐私策略与已移除的 v0.2.1 R1 会话采集保留在 Git 历史与标签 `0.2.1`。
 
 ## 工具本身：无遥测、不主动上传
 
@@ -22,6 +22,8 @@
 - `.lavatory/views/` — 派生的只读域视图，可重建。
 - `.lavatory/inbox/` — 无 shell Agent 投递的待处理 Markdown 草稿。
 - `.lavatory/features.json` — 可选的项目级实验开关（仅在 `.lavatory/` 为非符号链接目录且存在普通非符号链接 `HANDOFF.md` 时读取，不向上查找；格式 `{version:1,features:{键:boolean}}`，缺键继承）。用户级配置位于 `~/.config/agent-lavatory/features.json`（测试环境可用 `LAVATORY_CONFIG_DIR` 指定绝对目录直接存放 `features.json`），仅存布尔开关，不含项目内容；详情见 [参考手册](reference.md)。
+
+项目本地安装固定使用 `lavatory setup --workspace "<现存Git根绝对路径>" --json`（需 Node.js `>= 24.15.0` 内置 FTS5 与 Git；可信源码可用 `node src/cli/cli.mjs` 代替 `lavatory`）：仅安装项目本地记忆，已存在时严格核验且不覆盖，旧库需另行备份升级，不修改 MCP 或 Hook。
 
 `lavatory init` 会尝试将 `.lavatory/` 加入项目 `.gitignore`，干净克隆不包含任何本地私有状态。若检测到私有文件已被 Git 跟踪、忽略规则包含明确否定规则（例如重新纳入 `.lavatory/`），或忽略规则写入失败，`init` 会 fail-closed 返回 `ok:false`、`code:GIT_PRIVACY_UNSAFE`，不会创建私有文件，也不会修改已有私有库。若项目内已下沉引擎版本高于当前 CLI 版本，`init` 同样 fail-closed 返回 `ok:false`、`code:ENGINE_DOWNGRADE_BLOCKED`，拒绝静默降级且不覆写现有引擎、薄垫片或已有私有库。当前运行时要求 Node.js >= 24.15.0 且内置 SQLite 含 FTS5；Node `22.13.0` 官方 Windows 构建不含 FTS5，实测 `init` 失败。若内置 SQLite 缺少 FTS5，`init` 返回 `ok:false`、`code:SQLITE_FTS5_UNAVAILABLE` 并拒绝且不落盘（不创建私有文件、不修改已有私有库）；升级办法是先停写并备份整个 `.lavatory/`，升级到 Node.js >= 24.15.0 官方构建后用本地已安装的 `lavatory init` 重试。注意 `init` 即使不加 `--force` 也会刷新生成的内部引擎与薄垫片。`.gitignore` 只用于降低误提交风险，不是访问控制或加密；手动强制添加/提交 `.lavatory/` 仍会泄露私有正文与元数据。初始化不会改写用户的 `AGENTS.md`、`README.md` 或正式文档，也不会未经显式操作创建 `.restaurant/`。
 

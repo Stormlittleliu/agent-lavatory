@@ -11,7 +11,10 @@ if (preDash[0] === '--version' || preDash[0] === '-v') {
   process.exitCode = 0;
 } else {
   const commandIndex = findLeadingCommandIndex(preDash, { allowEmptyWorkspace: true });
-  if (commandIndex !== -1 && preDash[commandIndex] === 'show') {
+  if (commandIndex !== -1 && preDash[commandIndex] === 'setup') {
+    const { runSetup } = await import('./setup.mjs');
+    process.exitCode = await runSetup(argv);
+  } else if (commandIndex !== -1 && preDash[commandIndex] === 'show') {
     const { runShow } = await import('./show.mjs');
     process.exitCode = await runShow(argv, { commandIndex });
   } else if (commandIndex !== -1 && preDash[commandIndex] === 'features') {
@@ -36,7 +39,8 @@ if (preDash[0] === '--version' || preDash[0] === '-v') {
     const exitCode = runEngineCli(argv);
     if (exitCode === 0 && !preDash.some((t) => t === '--json' || t === '--json=true')) {
       process.stdout.write(
-        '\nFeature switches:\n  features [list|enable|disable|reset]  Manage global/local feature switches (`lavatory help features`)\n',
+        '\nFeature switches:\n  features [list|enable|disable|reset]  Manage global/local feature switches (`lavatory help features`)\n' +
+          '  setup --workspace <git-root> --json   Initialize or verify local .lavatory/ memory without modifying host config\n',
       );
     }
     process.exitCode = exitCode;

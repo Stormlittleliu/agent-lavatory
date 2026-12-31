@@ -25,22 +25,21 @@
 **Option 1: Send to your agent**
 
 ```text
-Set up Agent Lavatory for this project from https://github.com/Stormlittleliu/agent-lavatory.
-Confirm the project root first. If .lavatory/ exists, stop writers, back it up outside the repo, and upgrade via docs/hosts.md.
-Otherwise install agent-lavatory@0.4.1, initialize it, and run lavatory doctor --json to verify Git ignore.
-Read .lavatory/HANDOFF.md first, save durable decisions via CLI, and keep the repo root clean.
+Read docs/install-agent.md in the official repository https://github.com/Stormlittleliu/agent-lavatory and follow it to set up project-local memory for this Git project.
 ```
 
-**Option 2: Try it in 30 seconds** (Node.js >= 24.15.0 with built-in SQLite FTS5)
+> Target version: `agent-lavatory@0.4.2` (installs project-local memory only; strictly verifies existing `.lavatory/` without overwriting—back up and upgrade old stores separately; does not touch MCP/Hooks or read target-repo scripts; see the [agent installation guide](docs/install-agent.md)).
+
+**Option 2: Try it in 30 seconds** (Node.js >= 24.15.0 with built-in SQLite FTS5, plus Git)
 
 ```sh
-npm install -g agent-lavatory@0.4.1
-lavatory init && lavatory doctor --json
+npm install -g agent-lavatory@0.4.2
+lavatory setup --workspace "<existing Git root absolute path>" --json
 lavatory save --key test-db-migration --category decision --title "Test DB fixes go in migrations" --summary "Startup rebuild wipes edits; fix in migrations/" --body "Restart and verify the column remains."
 lavatory read test-db-migration
 ```
 
-> **GitHub version (`0.4.2`, not on npm)**: Public installs continue to point to published `agent-lavatory@0.4.1`. The current source is distributed only as a local `.tgz` (see [Host matrix](docs/hosts.md) and [Changelog](docs/CHANGELOG.md)). Recent additions: lightweight `jot "<text>"` normal note entry, local read-only `show` inspection (source build only, not in published `0.4.1`), and terminal receipts. The `PreToolUse` `.md` soft-nudge hook is off by default (`LAVATORY_MD_NUDGE=1` to enable); verified on Windows Claude Code `2.1.300` with a real `--plugin-dir` `PreToolUse` hook against a local mock model endpoint (`scripts/verify-claude-local.mjs`, non-human / non-paid model). AGY CLI 1.6.6 verified (CLI only); others unverified.
+> **Target version `0.4.2`**: Install via `agent-lavatory@0.4.2` or a local `.tgz`, or replace `lavatory` with `node src/cli/cli.mjs` from a trusted source checkout (see [Host matrix](docs/hosts.md) and [Changelog](docs/CHANGELOG.md)). Additions over `0.4.1`: `setup`, lightweight `jot "<text>"`, read-only `show`, and terminal receipts. The `PreToolUse` `.md` soft-nudge hook is off by default (`LAVATORY_MD_NUDGE=1` to enable); verified on Windows Claude Code `2.1.300` with a real `--plugin-dir` `PreToolUse` hook against a local mock model endpoint (`scripts/verify-claude-local.mjs`, non-human / non-paid model). AGY CLI 1.6.6 verified (CLI only); others unverified.
 
 ## How It Works
 
@@ -55,7 +54,7 @@ Instead of making the next session dig through chat logs—or letting `PLAN.md` 
 
 ### Experimental Mechanisms (Off by Default): Exploring Frictionless Help
 
-Alongside explicit notes, we're testing quieter ways for tooling to help: an off-by-default, non-blocking `PreToolUse` `.md` soft-nudge hook (`LAVATORY_MD_NUDGE=1` to enable; verified on Windows Claude Code `2.1.300` against a local mock model endpoint with writes succeeding, AGY CLI 1.6.6 verified; others unverified) and, inside DSH, a **passive path shadow observer with inference-time prefetch** that refreshes lightweight match hints while the model is thinking. The source build also provides `lavatory features` to manage these four default-off experimental switches (explicit host switches take precedence; see [Reference](docs/reference.md)). In theory, that lets a host surface relevant pitfalls right when an agent touches a file—without extra LLM calls or blocking the main path.
+Alongside explicit notes, we're testing quieter ways for tooling to help: an off-by-default, non-blocking `PreToolUse` `.md` soft-nudge hook (`LAVATORY_MD_NUDGE=1` to enable; verified on Windows Claude Code `2.1.300` against a local mock model endpoint with writes succeeding, AGY CLI 1.6.6 verified; others unverified) and, inside DSH, a **passive path shadow observer with inference-time prefetch** that refreshes lightweight match hints while the model is thinking. `0.4.2` also provides `lavatory features` to manage these four default-off experimental switches (explicit host switches take precedence; see [Reference](docs/reference.md)). In theory, that lets a host surface relevant pitfalls right when an agent touches a file—without extra LLM calls or blocking the main path.
 
 > **Local test example**: Across a replay of 3 real DSH traces (43 normalized events), enabling experimental prefetch dropped TTL-expiry snapshot skips from **5 to 0** and raised policy decisions from **24 to 29**; in a shadow pass of 106 real tool calls the main path saw zero blocking. (Local telemetry only—**zero context is injected into the model**, and this is not a causal gain claim. See the [DSH guide](docs/dsh.md).)
 

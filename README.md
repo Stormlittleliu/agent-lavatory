@@ -25,22 +25,21 @@
 **方式一：直接发给你的 Agent**
 
 ```text
-请按 https://github.com/Stormlittleliu/agent-lavatory 为当前项目接入 Agent Lavatory。
-先确认根目录；如已有 .lavatory/，停写并库外备份，按 docs/hosts.md 升级。
-新项目安装 agent-lavatory@0.4.1，初始化后运行 lavatory doctor --json 检查 Git 忽略。
-接手先读 .lavatory/HANDOFF.md，重要决定用 CLI 记录，别在根目录堆临时文档。
+请阅读官方仓库 https://github.com/Stormlittleliu/agent-lavatory 中的 docs/install-agent.md，按手册为当前 Git 项目安装本地记忆。
 ```
 
-**方式二：自己试一次**（需 Node.js >= 24.15.0，内置 SQLite FTS5）
+> 目标版本为 `agent-lavatory@0.4.2`（仅安装项目本地记忆；已存在 `.lavatory/` 严格核验不覆盖，旧库需另备份升级；不改 MCP/Hook，不读目标项目脚本；详见 [Agent 安装手册](docs/install-agent.md)）。
+
+**方式二：自己试一次**（需 Node.js >= 24.15.0，内置 SQLite FTS5，以及 Git）
 
 ```sh
-npm install -g agent-lavatory@0.4.1
-lavatory init && lavatory doctor --json
+npm install -g agent-lavatory@0.4.2
+lavatory setup --workspace "<现存Git根绝对路径>" --json
 lavatory save --key test-db-migration --category decision --title "测试库重建走迁移" --summary "启动重建会丢手改表，修在 migrations/" --body "重启后确认列还在。"
 lavatory read test-db-migration
 ```
 
-> **源码版（`0.4.2`，未发布 npm）**：公网安装仍为 `agent-lavatory@0.4.1`，源码版仅支持本地 `.tgz`（见 [宿主接入](docs/hosts.md) · [更新日志](docs/CHANGELOG.md)）。新增轻量 `jot "文本"`、只读 `show`（源码版）及终端回执；软提醒默认关闭（AGY CLI 1.6.6 已验，仅 CLI）。
+> **目标版本 `0.4.2`**：支持 `agent-lavatory@0.4.2` 或本地 `.tgz` 安装，也可从可信源码以 `node src/cli/cli.mjs` 代替 `lavatory`（见 [宿主接入](docs/hosts.md) · [更新日志](docs/CHANGELOG.md)）。相较 `0.4.1` 新增 `setup`、轻量 `jot "文本"`、只读 `show` 及终端回执；软提醒默认关闭（AGY CLI 1.6.6 已验，仅 CLI）。
 
 ## 它是怎么运作的
 
@@ -55,7 +54,7 @@ lavatory read test-db-migration
 
 ### 实验性机制（默认关闭）：为未来的“无感配合”探路
 
-除了显式读写，我们也在尝试低打扰配合：`PreToolUse` `.md` 软提醒（默认关闭，`LAVATORY_MD_NUDGE=1` 开启，提醒但不阻断写入）；以及 DSH 里的**被动路径影子观察 + 推理期预取**——趁模型思考的空档在后台备好相关记忆线索。源码版另提供 `lavatory features` 管理上述 4 个默认关闭的实验开关（宿主显式开关优先，见 [参考文档](docs/reference.md)）。理论上，未来 Agent 碰到某段代码时，可以不增额外模型调用、不卡主流程就把踩坑提示递到手边。
+除了显式读写，我们也在尝试低打扰配合：`PreToolUse` `.md` 软提醒（默认关闭，`LAVATORY_MD_NUDGE=1` 开启，提醒但不阻断写入）；以及 DSH 里的**被动路径影子观察 + 推理期预取**——趁模型思考的空档在后台备好相关记忆线索。`0.4.2` 另提供 `lavatory features` 管理上述 4 个默认关闭的实验开关（宿主显式开关优先，见 [参考文档](docs/reference.md)）。理论上，未来 Agent 碰到某段代码时，可以不增额外模型调用、不卡主流程就把踩坑提示递到手边。
 
 > **局部实测**：3 段真实 DSH 轨迹回放（43 条事件）开启预取后，过期跳过从 **5 降到 0**，策略决策从 **24 升到 29**；106 次工具调用影子观察零阻塞。（仅本地统计、**不注入上下文**，详见 [DSH 指南](docs/dsh.md)。）
 
