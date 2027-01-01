@@ -30,7 +30,36 @@ node scripts/verify-installed.mjs <temp-prefix>
 ```
 
 - 最后一条即 CI 使用的 `scripts/verify-installed.mjs` 路径：验证已安装的 `lavatory` 与 `agent-lavatory` 入口、版本、默认只读 MCP/DSH 声明，以及临时工作区中的 init、`doctor --json`、读写、冲突保护与项目文件边界。
-- `npm test` 运行 `node --test "test/**/*.test.mjs"` 测试套件。
+- `npm test` 运行 `node --test "test/**/*.test.mjs"` 测试套件（保持全量）。
+
+### 测试分组与 CI 矩阵
+
+`scripts/test-groups.mjs` 维护唯一的文件级测试分组表（与模块归属正交），仅使用 Node 内置模块，独立自校验测试 `scripts/test-groups.test.mjs` 不进入 `npm test`，由 CI 显式执行 `node --test scripts/test-groups.test.mjs`。
+
+- **分档原则**：
+  - `S`：含并发写入、故障注入/恢复、Worker 退出等重点用例的文件（不是冒烟）。
+  - `A`：跨组件集成与行为（含模拟宿主）。
+  - `B`：逻辑策略（`ci` 策略仅选其中 `hosts/` 文件）。
+  - `C`：轻量格式与冒烟。
+  - `D`：静态与元数据。
+  - `R`：评测工具自身测试，不证明 Agent 效果（`test/bench/`，仅在 `full` 或显式点选时执行）。
+  - `X` 是运行状态而非等级，不可作为分组参数传入。
+- **混合文件整文件提升**：同一测试文件若覆盖多个等级的断言，不拆分文件，而是整文件提升至所需的最高等级。注意**逐项分级**（按单条用例计）与**文件整组提升**（按整个测试文件归档）的统计口径不同。
+- **常用命令**：
+  ```sh
+  node scripts/test-groups.mjs S A         # 运行指定大写等级的并集（自动去重）
+  node scripts/test-groups.mjs B C D R     # 组合任意等级
+  node scripts/test-groups.mjs ci          # 全部 S、A、D 与 B 中所有 hosts/ 文件
+  node scripts/test-groups.mjs full        # 全量（含 R）
+  node scripts/test-groups.mjs ci --list   # 仅列出目标文件，不执行测试
+  node --test scripts/test-groups.test.mjs # 运行分组表与策略自校验
+  ```
+  空参数、未知参数（含 `X`、小写等级、`ci`/`full` 与其他参数混用）以及分组表漏组、重复或缺失文件均会以非零码退出。
+- **自动与手动矩阵**：
+  - 常规 `push` / `pull_request` 的 `verify` 仅运行 4 组合：`ubuntu-latest` Node `24`（`full`），以及 `ubuntu-latest` Node `current`、`windows-latest` Node `24.15.0`、`macos-latest` Node `24.15.0`（各 `ci`）。
+  - 手动触发 `workflow_dispatch` 时运行 `verify-full`，恢复原 7 个全量 `verify` 组合（`ubuntu-latest` / `windows-latest` / `macos-latest` × `24.15.0` / `24`，加 `ubuntu-latest` × `current`）。两个作业通过作业级 `if` 互斥，避免跳过矩阵项占用执行器。
+  - 原有 4 个 `pack-clean-install` 组合、`node2213-fts5-guard` 独立 FTS5 测试、`demo-handoff.mjs` 与 `npm pack --dry-run` 均保持不变。
+- **新增测试归组**：新增任意 `test/**/*.test.mjs` 时，必须将其相对 `test/` 的 POSIX 路径加入 `scripts/test-groups.mjs` 中唯一一个等级；漏组、重复或删除文件未同步更新都会导致自校验和 `test-groups.mjs` 失败。
 - 涉及核心引擎 `src/core/lav-engine.mjs` 时，保持**零外部依赖**（仅允许 `node:*` 内置模块），确保下沉到 `.lavatory/tools/lav.mjs` 后可独立运行。
 - 修改 `docs/` 或 `README.md` 后，请确保相对 Markdown 链接有效，不引用已移除的 v0.2.x 路径（旧版归档于 Git 标签 `0.2.1`）。
 - 只引用当前源码实际存在的 CLI 命令与脚本，不要恢复旧版已移除的文档命令。

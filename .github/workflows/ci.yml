@@ -1,20 +1,73 @@
 name: CI
 
 # Runtime minimum: Node.js >= 24.15.0 (built-in node:sqlite with FTS5).
-# CI test matrix: exact minimum 24.15.0, 24 series, and current on Linux, macOS, and Windows.
+# Push/PR verify matrix: 4 combinations (ubuntu-latest Node 24 full;
+# ubuntu-latest current, windows-latest 24.15.0, macos-latest 24.15.0 ci).
+# Manual workflow_dispatch restores the original 7 full verify combinations.
 on:
   push:
     branches:
       - main
       - release/0.4.0
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   verify:
-    name: Verify (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    if: github.event_name != 'workflow_dispatch'
+    name: Verify (${{ matrix.os }}, Node ${{ matrix.node-version }}, ${{ matrix.test-group }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node-version: "24"
+            test-group: full
+          - os: ubuntu-latest
+            node-version: "current"
+            test-group: ci
+          - os: windows-latest
+            node-version: "24.15.0"
+            test-group: ci
+          - os: macos-latest
+            node-version: "24.15.0"
+            test-group: ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check host assets are in sync
+        run: node scripts/sync-host-assets.mjs --check
+
+      - name: Test group table self-check
+        run: node --test scripts/test-groups.test.mjs
+
+      - name: Run test group (${{ matrix.test-group }})
+        run: node scripts/test-groups.mjs ${{ matrix.test-group }}
+
+      - name: Run handoff demo
+        run: node scripts/demo-handoff.mjs
+
+      - name: Verify package contents
+        run: npm pack --dry-run
+
+  verify-full:
+    if: github.event_name == 'workflow_dispatch'
+    name: Verify full (${{ matrix.os }}, Node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -48,8 +101,11 @@ jobs:
       - name: Check host assets are in sync
         run: node scripts/sync-host-assets.mjs --check
 
-      - name: Run tests
-        run: npm test
+      - name: Test group table self-check
+        run: node --test scripts/test-groups.test.mjs
+
+      - name: Run full test group
+        run: node scripts/test-groups.mjs full
 
       - name: Run handoff demo
         run: node scripts/demo-handoff.mjs
