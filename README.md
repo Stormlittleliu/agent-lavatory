@@ -24,11 +24,17 @@
 
 **方式一：直接发给你的 Agent**
 
+**当前宿主插件 + 项目记忆（推荐）**
+
 ```text
-请阅读官方仓库 https://github.com/Stormlittleliu/agent-lavatory 中的 docs/install-agent.md，按手册为当前 Git 项目安装本地记忆。
+请从 https://github.com/Stormlittleliu/agent-lavatory 按 docs/install-agent.md 安装当前宿主插件及本项目记忆并分项验收。
 ```
 
-> 目标版本为 `agent-lavatory@0.4.2`（仅安装项目本地记忆；已存在 `.lavatory/` 严格核验不覆盖，旧库需另备份升级；不改 MCP/Hook，不读目标项目脚本；详见 [Agent 安装手册](docs/install-agent.md)）。
+**仅项目记忆**
+
+```text
+请阅读 https://github.com/Stormlittleliu/agent-lavatory 的 docs/install-agent.md，仅为当前 Git 项目安装本地记忆。
+```
 
 **方式二：自己试一次**（需 Node.js >= 24.15.0，内置 SQLite FTS5，以及 Git）
 

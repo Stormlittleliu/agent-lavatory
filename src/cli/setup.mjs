@@ -45,7 +45,7 @@ function hasSafeGitConfigEnv(env) {
   return true;
 }
 
-function hasGitEnvOverride(env = process.env) {
+export function hasGitEnvOverride(env = process.env) {
   if (GIT_REDIRECT_ENV_OVERRIDES.some((k) => hasOwn(env, k) && env[k] !== undefined)) return true;
   return !hasSafeGitConfigEnv(env);
 }
@@ -64,16 +64,18 @@ function lstatOrNull(target) {
   }
 }
 
+export function isValidWorkspacePath(ws) {
+  if (typeof ws !== 'string' || ws.trim().length === 0 || ws.includes('\u0000') || !path.isAbsolute(ws)) {
+    return false;
+  }
+  return process.platform !== 'win32' || isWindowsAbsolutePath(ws);
+}
+
 function parseSetupArgs(argv) {
   if (!Array.isArray(argv) || argv.length !== 4 || argv[0] !== 'setup' || argv[1] !== '--workspace' || argv[3] !== '--json') {
     return null;
   }
-  const ws = argv[2];
-  if (typeof ws !== 'string' || ws.trim().length === 0 || ws.includes('\u0000') || !path.isAbsolute(ws)) {
-    return null;
-  }
-  if (process.platform === 'win32' && !isWindowsAbsolutePath(ws)) return null;
-  return ws;
+  return isValidWorkspacePath(argv[2]) ? argv[2] : null;
 }
 
 function verifyGitRoot(workspaceArg) {
@@ -128,13 +130,34 @@ function verifyInstalledWorkspace(workspaceReal, engine) {
   } catch { return { ok: false, code: 'MAP_WORKSPACE_MISMATCH' }; }
 }
 
+function validateGitWorkspace(workspaceArg) {
+  if (!isValidWorkspacePath(workspaceArg)) return { ok: false, code: 'INVALID_ARGS' };
+  if (!isSupportedNodeVersion()) return { ok: false, code: 'NODE_VERSION_UNSUPPORTED' };
+  if (hasGitEnvOverride()) return { ok: false, code: 'GIT_ENV_UNSAFE' };
+  return verifyGitRoot(workspaceArg);
+}
+
+export async function inspectInstalledWorkspace(workspaceArg) {
+  try {
+    const rootCheck = validateGitWorkspace(workspaceArg);
+    if (!rootCheck.ok) return rootCheck;
+    const { workspaceReal } = rootCheck;
+    const giCheck = checkGitignoreSafety(workspaceReal);
+    if (!giCheck.ok) return giCheck;
+    const engine = await import('../core/lav-engine.mjs');
+    const inspected = engine.inspectSetupFiles(workspaceReal);
+    if (!inspected?.ok) return { ok: false, code: sanitizeCode(inspected?.code, 'PRIVATE_PATH_UNSAFE') };
+    const verify = verifyInstalledWorkspace(workspaceReal, engine);
+    if (!verify.ok) return verify;
+    return { ok: true, workspaceReal };
+  } catch { return { ok: false, code: 'SETUP_FAILED' }; }
+}
+
 export async function runSetup(argv = []) {
   try {
     const workspaceArg = parseSetupArgs(argv);
     if (!workspaceArg) return fail('INVALID_ARGS');
-    if (!isSupportedNodeVersion()) return fail('NODE_VERSION_UNSUPPORTED');
-    if (hasGitEnvOverride()) return fail('GIT_ENV_UNSAFE');
-    const rootCheck = verifyGitRoot(workspaceArg);
+    const rootCheck = validateGitWorkspace(workspaceArg);
     if (!rootCheck.ok) return fail(rootCheck.code);
     const { workspaceReal } = rootCheck;
     const giCheck = checkGitignoreSafety(workspaceReal);

@@ -22,13 +22,21 @@
 
 ## Quick Start
 
-**Option 1: Send to your agent**
+**Option 1: Send to your agent** (pick one intent)
+
+- **Current host plugin + project memory (recommended)** (follows path C in `docs/install-agent.md` for your current host and repo, with item-by-item verification):
 
 ```text
-Read docs/install-agent.md in the official repository https://github.com/Stormlittleliu/agent-lavatory and follow it to set up project-local memory for this Git project.
+Install the plugin for my current host and this project's local memory from https://github.com/Stormlittleliu/agent-lavatory following docs/install-agent.md, and verify each item.
 ```
 
-> Target version: `agent-lavatory@0.4.2` (installs project-local memory only; strictly verifies existing `.lavatory/` without overwriting—back up and upgrade old stores separately; does not touch MCP/Hooks or read target-repo scripts; see the [agent installation guide](docs/install-agent.md)).
+- **Project-local memory only** (does not touch MCP/Hooks or install globally):
+
+```text
+Read docs/install-agent.md in the official repository https://github.com/Stormlittleliu/agent-lavatory and follow the "project-local memory only" flow for this Git project.
+```
+
+> Target version: `agent-lavatory@0.4.2` (strictly verifies existing `.lavatory/` without overwriting—back up and upgrade old stores separately; does not read target-repo scripts; see the [agent installation guide](docs/install-agent.md)).
 
 **Option 2: Try it in 30 seconds** (Node.js >= 24.15.0 with built-in SQLite FTS5, plus Git)
 
